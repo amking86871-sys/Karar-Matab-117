@@ -67,6 +67,7 @@ import {
   saveSupabaseProduct,
   saveSupabaseSettings,
   seedStoreDefaultsIfEmpty,
+  submitReview,
   updateContactMessageStatus,
   updateOrderStatus,
   uploadProductImage,
@@ -208,6 +209,10 @@ export function AdminDashboardPage({
 
   // Reviews
   const [reviewsList, setReviewsList] = useState<ProductReview[]>([]);
+  const [newRevProductId, setNewRevProductId] = useState(catalog[0]?.id || 'best-1');
+  const [newRevAuthor, setNewRevAuthor] = useState('');
+  const [newRevRating, setNewRevRating] = useState(5);
+  const [newRevComment, setNewRevComment] = useState('');
 
   // Messages
   const [messagesList, setMessagesList] = useState<ContactMessageItem[]>([]);
@@ -619,6 +624,33 @@ export function AdminDashboardPage({
     setReviewsList((prev) => prev.filter((r) => r.id !== id));
     await onRefreshReviews();
     onNotify('Customer review deleted from Supabase.');
+  };
+
+  const handleAddAdminReview = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newRevAuthor.trim() || newRevComment.trim().length < 4) {
+      onNotify('Author name and review comment (min 4 chars) are required.');
+      return;
+    }
+    setAdminErrorBanner(null);
+    const res = await submitReview({
+      productId: newRevProductId || catalog[0]?.id || 'best-1',
+      authorName: newRevAuthor.trim(),
+      rating: newRevRating,
+      comment: newRevComment.trim(),
+    });
+    if (!res.ok || !res.data) {
+      const msg = `Failed to save review: ${res.error}`;
+      setAdminErrorBanner(msg);
+      onNotify(msg);
+      return;
+    }
+    setReviewsList((prev) => [res.data!, ...prev]);
+    setNewRevAuthor('');
+    setNewRevComment('');
+    setNewRevRating(5);
+    await onRefreshReviews();
+    onNotify('Customer review added to Supabase and published on live website!');
   };
 
   const handleUpdateMessageStatus = async (id: string, status: ContactMessageItem['status']) => {
@@ -1859,6 +1891,61 @@ export function AdminDashboardPage({
         {/* TAB 8: CUSTOMER REVIEWS */}
         {activeTab === 'reviews' && (
           <div className="space-y-4">
+            <form
+              onSubmit={handleAddAdminReview}
+              className="bg-white dark:bg-[#13241b] rounded-2xl border border-gray-200 dark:border-emerald-900 p-5 space-y-3 text-xs"
+            >
+              <h3 className="font-display font-bold text-sm text-[#054223] dark:text-[#facc15]">
+                Add Verified Customer Review
+              </h3>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <select
+                  value={newRevProductId}
+                  onChange={(e) => setNewRevProductId(e.target.value)}
+                  className="px-3 py-2 border rounded-lg dark:bg-[#0c1811] dark:border-emerald-800"
+                >
+                  {catalog.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name}
+                    </option>
+                  ))}
+                </select>
+                <input
+                  required
+                  value={newRevAuthor}
+                  onChange={(e) => setNewRevAuthor(e.target.value)}
+                  placeholder="Customer Name & City (e.g. Bilal — Lahore)"
+                  className="px-3 py-2 border rounded-lg dark:bg-[#0c1811] dark:border-emerald-800"
+                />
+                <select
+                  value={newRevRating}
+                  onChange={(e) => setNewRevRating(Number(e.target.value))}
+                  className="px-3 py-2 border rounded-lg dark:bg-[#0c1811] dark:border-emerald-800"
+                >
+                  {[5, 4, 3, 2, 1].map((r) => (
+                    <option key={r} value={r}>
+                      {r} Stars
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="flex flex-col sm:flex-row gap-2">
+                <input
+                  required
+                  value={newRevComment}
+                  onChange={(e) => setNewRevComment(e.target.value)}
+                  placeholder="Write customer feedback..."
+                  className="flex-1 px-3 py-2 border rounded-lg dark:bg-[#0c1811] dark:border-emerald-800"
+                />
+                <button
+                  type="submit"
+                  className="px-4 py-2 rounded-lg bg-[#074d1b] hover:bg-[#053b14] text-white font-bold cursor-pointer"
+                >
+                  Publish Review
+                </button>
+              </div>
+            </form>
+
             <div className="bg-white dark:bg-[#13241b] rounded-2xl border border-gray-200 dark:border-emerald-900 p-5">
               <h3 className="font-display font-bold text-sm text-[#054223] dark:text-[#facc15] mb-3">
                 Customer Reviews Moderation ({reviewsList.length})

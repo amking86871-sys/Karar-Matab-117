@@ -8,12 +8,14 @@ import {
   HeartHandshake,
   Instagram,
   Loader2,
+  MessageSquarePlus,
   ShieldCheck,
   ShoppingCart,
   Sparkles,
   Star,
   TrendingUp,
   Wand2,
+  X,
 } from 'lucide-react';
 import {
   ALL_PRODUCTS,
@@ -22,6 +24,7 @@ import {
   TOP_BRANDS,
   formatStorePrice,
 } from '../data/products';
+import { submitReview } from '../lib/supabaseService';
 import { StoreLanguage, getTranslations } from '../i18n/translations';
 import {
   AmbientBotanicalBackdrop,
@@ -490,24 +493,190 @@ export function CustomerReviewsSection({
   catalog,
   lang,
   onOpenProduct,
+  onReviewAdded,
+  onNotify,
 }: {
   reviews: ProductReview[];
   catalog: Product[];
   lang: StoreLanguage;
   onOpenProduct: (p: Product) => void;
+  onReviewAdded?: () => Promise<void> | void;
+  onNotify?: (msg: string) => void;
 }) {
   const t = getTranslations(lang);
-  if (reviews.length === 0) return null;
+  const [showForm, setShowForm] = useState(false);
+  const [showAll, setShowAll] = useState(false);
+  const [selectedProdId, setSelectedProdId] = useState(catalog[0]?.id || 'best-1');
+  const [authorName, setAuthorName] = useState('');
+  const [rating, setRating] = useState(5);
+  const [comment, setComment] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (catalog.length > 0 && !catalog.some((p) => p.id === selectedProdId)) {
+      setSelectedProdId(catalog[0].id);
+    }
+  }, [catalog, selectedProdId]);
+
+  const handleHomepageReviewSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!authorName.trim() || comment.trim().length < 4) {
+      setFormError('Please enter your name and at least a short review.');
+      return;
+    }
+    setSubmitting(true);
+    setFormError(null);
+    try {
+      const res = await submitReview({
+        productId: selectedProdId || catalog[0]?.id || 'best-1',
+        authorName: authorName.trim(),
+        rating,
+        comment: comment.trim(),
+      });
+      if (!res.ok) {
+        const errText = res.error || 'Could not save review.';
+        setFormError(errText);
+        onNotify?.(`Review error: ${errText}`);
+        return;
+      }
+      setAuthorName('');
+      setComment('');
+      setRating(5);
+      setShowForm(false);
+      await onReviewAdded?.();
+      onNotify?.('Thank you! Your review is now live.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const visibleReviews = showAll ? reviews.slice(0, 8) : reviews.slice(0, 4);
 
   return (
-    <ScrollRevealSection className="bg-[#f4f6f5] dark:bg-[#0b1610] py-6">
+    <ScrollRevealSection id="customer-reviews" className="bg-[#f4f6f5] dark:bg-[#0b1610] py-6">
       <div className="max-w-[980px] mx-auto px-4">
-        <h2 className="section-heading-lines font-display font-bold text-[17px] text-gray-900 dark:text-gray-100 text-center mb-4">
-          <MaskedTextReveal>{t.customerReviewsTitle}</MaskedTextReveal>
-        </h2>
+        <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+          <h2 className="section-heading-lines font-display font-bold text-[17px] text-gray-900 dark:text-gray-100">
+            <MaskedTextReveal>{t.customerReviewsTitle}</MaskedTextReveal>
+          </h2>
+          <div className="flex items-center gap-2">
+            {reviews.length > 4 && (
+              <button
+                type="button"
+                onClick={() => setShowAll((v) => !v)}
+                className="text-xs font-bold text-[#074d1b] dark:text-[#facc15] hover:underline cursor-pointer"
+              >
+                {showAll ? 'Show Less' : `View All (${reviews.length})`}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                setShowForm((v) => !v);
+                setFormError(null);
+              }}
+              className="btn-sheen inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#074d1b] hover:bg-[#053b14] text-white text-xs font-bold cursor-pointer"
+            >
+              {showForm ? <X className="w-3.5 h-3.5" /> : <MessageSquarePlus className="w-3.5 h-3.5" />}
+              <span>{showForm ? 'Close Form' : 'Write a Review'}</span>
+            </button>
+          </div>
+        </div>
 
+        {showForm && (
+          <form
+            onSubmit={handleHomepageReviewSubmit}
+            className="mb-5 p-4 rounded-xl bg-white dark:bg-[#13241b] border border-[#b5dcb0] dark:border-emerald-800 shadow-xs space-y-3"
+          >
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div>
+                <label className="block text-[11px] font-bold text-gray-700 dark:text-gray-200 mb-1">
+                  Product
+                </label>
+                <select
+                  value={selectedProdId}
+                  onChange={(e) => setSelectedProdId(e.target.value)}
+                  className="w-full px-3 py-2 text-xs rounded-lg border border-gray-300 dark:border-emerald-800 bg-white dark:bg-[#0b1610] text-gray-900 dark:text-white"
+                >
+                  {(catalog.length > 0 ? catalog : ALL_PRODUCTS).map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold text-gray-700 dark:text-gray-200 mb-1">
+                  Your Name &amp; City *
+                </label>
+                <input
+                  required
+                  value={authorName}
+                  onChange={(e) => setAuthorName(e.target.value)}
+                  placeholder="e.g. Tariq Mahmood — Lahore"
+                  className="w-full px-3 py-2 text-xs rounded-lg border border-gray-300 dark:border-emerald-800 bg-white dark:bg-[#0b1610] text-gray-900 dark:text-white"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold text-gray-700 dark:text-gray-200 mb-1">
+                  Rating
+                </label>
+                <div className="flex items-center gap-1 h-[34px] px-2 rounded-lg border border-gray-200 dark:border-emerald-800 bg-[#f9fbf9] dark:bg-[#0b1610]">
+                  {[1, 2, 3, 4, 5].map((starVal) => (
+                    <button
+                      key={starVal}
+                      type="button"
+                      onClick={() => setRating(starVal)}
+                      className="p-0.5 cursor-pointer"
+                      aria-label={`Rate ${starVal} stars`}
+                    >
+                      <Star
+                        className={`w-4 h-4 ${
+                          starVal <= rating ? 'fill-[#f59e0b] text-[#f59e0b]' : 'text-gray-300'
+                        }`}
+                      />
+                    </button>
+                  ))}
+                  <span className="ml-1.5 text-[11px] font-bold text-gray-600 dark:text-gray-300">
+                    {rating}/5
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            <textarea
+              required
+              rows={2}
+              value={comment}
+              onChange={(e) => setComment(e.target.value)}
+              placeholder="Share your experience with Karar Matab herbal remedies..."
+              className="w-full px-3 py-2 text-xs rounded-lg border border-gray-300 dark:border-emerald-800 bg-white dark:bg-[#0b1610] text-gray-900 dark:text-white"
+            />
+
+            {formError && (
+              <p className="text-xs font-semibold text-red-600 dark:text-red-400">{formError}</p>
+            )}
+
+            <div className="flex justify-end">
+              <button
+                type="submit"
+                disabled={submitting}
+                className="btn-sheen px-5 py-2 rounded-lg bg-[#074d1b] hover:bg-[#053b14] disabled:opacity-50 text-white text-xs font-bold cursor-pointer"
+              >
+                {submitting ? 'Submitting...' : 'Submit Verified Review'}
+              </button>
+            </div>
+          </form>
+        )}
+
+        {visibleReviews.length === 0 ? (
+          <div className="bg-white dark:bg-[#13241b] rounded-xl border border-gray-200 dark:border-emerald-900/70 p-6 text-center text-xs text-gray-600 dark:text-gray-300">
+            No customer reviews yet. Click &ldquo;Write a Review&rdquo; above to share your feedback.
+          </div>
+        ) : (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
-          {reviews.slice(0, 4).map((rev) => {
+          {visibleReviews.map((rev) => {
             const product = catalog.find((p) => p.id === rev.productId) || ALL_PRODUCTS[0];
             return (
               <div
@@ -551,6 +720,7 @@ export function CustomerReviewsSection({
             );
           })}
         </div>
+        )}
       </div>
     </ScrollRevealSection>
   );

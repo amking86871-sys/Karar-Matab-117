@@ -26,6 +26,7 @@ import {
   BUNDLE_DEALS,
   BUY_AGAIN_PRODUCTS,
   CUSTOM_BASKETS,
+  CUSTOMER_REVIEWS_SEED,
   DEFAULT_STORE_CONFIG,
   FLASH_OFFER_PRODUCTS,
   HEALTH_CATEGORIES,
@@ -121,7 +122,7 @@ export default function App() {
   const [catalog, setCatalog] = useState<Product[]>(ALL_PRODUCTS);
   const [storeConfig, setStoreConfig] = useState<StoreConfig>(DEFAULT_STORE_CONFIG);
   const [liveCategories, setLiveCategories] = useState<CategoryRecord[]>(HEALTH_CATEGORIES);
-  const [reviews, setReviews] = useState<ProductReview[]>([]);
+  const [reviews, setReviews] = useState<ProductReview[]>(CUSTOMER_REVIEWS_SEED);
   const [darkMode, setDarkMode] = useState<boolean>(() => {
     try {
       return localStorage.getItem('karar_matab_theme') === 'dark';
@@ -2298,6 +2299,8 @@ export default function App() {
           catalog={catalog}
           lang={language}
           onOpenProduct={(p) => openProductPage(p)}
+          onReviewAdded={refreshReviews}
+          onNotify={showToast}
         />
       )}
 
@@ -2496,9 +2499,9 @@ export default function App() {
           </div>
         </div>
 
-        {/* Bottom Copyright + Social Strip */}
+        {/* Bottom Copyright + Payment Methods + Social Strip */}
         <div className="bg-[#022714] border-t border-white/10 py-2.5">
-          <div className="max-w-[980px] mx-auto px-4 flex flex-wrap items-center justify-between gap-2 text-[11px] text-green-100/80">
+          <div className="max-w-[980px] mx-auto px-4 flex flex-wrap items-center justify-between gap-3 text-[11px] text-green-100/80">
             <div className="flex items-center gap-3">
               <p>&copy; 2026 Karar Matab. All Rights Reserved.</p>
               <button
@@ -2508,6 +2511,13 @@ export default function App() {
               >
                 Admin
               </button>
+            </div>
+            <div className="flex items-center justify-center">
+              <img
+                src="/assets/aistudio/image_271945f7.png"
+                alt="Visa, Mastercard, Discover accepted payment methods"
+                className="h-7 w-auto object-contain rounded"
+              />
             </div>
             <div className="flex items-center gap-2">
               <a
