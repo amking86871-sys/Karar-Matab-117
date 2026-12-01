@@ -8,13 +8,17 @@ import {
   EyeOff,
   HelpCircle,
   Leaf,
+  Loader2,
   Lock,
   LogOut,
   Mail,
   MapPin,
   MessageCircle,
+  Package,
   PackageCheck,
   Phone,
+  RefreshCw,
+  Search,
   ShieldCheck,
   ShoppingCart,
   SlidersHorizontal,
@@ -22,6 +26,7 @@ import {
   Star,
   Truck,
   UserCheck,
+  XCircle,
 } from 'lucide-react';
 import {
   ALL_PRODUCTS,
@@ -172,6 +177,7 @@ export function SitePages({
   currency = 'PKR',
   orders,
   user,
+  initialTrackOrderId,
   onLogin,
   onLogout,
   onBackHome,
@@ -188,6 +194,7 @@ export function SitePages({
   currency?: 'PKR' | 'USD' | 'AED';
   orders: PlacedOrder[];
   user: { name: string; email: string } | null;
+  initialTrackOrderId?: string | null;
   onLogin: (user: { name: string; email: string }, token: string) => void;
   onLogout: () => void;
   onBackHome: () => void;
@@ -224,9 +231,11 @@ export function SitePages({
   const [expandedBlogId, setExpandedBlogId] = useState<string | null>(BLOG_ARTICLES[0].id);
 
   // Track order lookup
-  const [trackInput, setTrackInput] = useState('');
+  const [trackInput, setTrackInput] = useState(initialTrackOrderId || '');
   const [remoteTrackedOrder, setRemoteTrackedOrder] = useState<PlacedOrder | null>(null);
   const [trackingLookupBusy, setTrackingLookupBusy] = useState(false);
+  const [trackingSearched, setTrackingSearched] = useState(false);
+  const [selectedStepIdx, setSelectedStepIdx] = useState<number | null>(null);
 
   // Contact form
   const [contactName, setContactName] = useState('');
@@ -268,41 +277,103 @@ export function SitePages({
     };
   }, [page, user]);
 
-  useEffect(() => {
-    if (page !== 'track') return;
-    const cleaned = trackInput.trim();
+  const runOrderLookup = async (rawQuery: string) => {
+    const cleaned = rawQuery.trim().replace(/^#/, '').trim();
     if (!cleaned) {
       setRemoteTrackedOrder(null);
+      setTrackingSearched(false);
       return;
     }
-    const localHit = orders.find((o) => o.orderId.toLowerCase() === cleaned.toLowerCase());
-    if (localHit) {
+    setTrackingLookupBusy(true);
+    setTrackingSearched(true);
+    try {
+      const supaOrd = await trackSupabaseOrder(cleaned);
+      if (supaOrd) {
+        setRemoteTrackedOrder(supaOrd);
+        return;
+      }
+      const res = await fetch(`/api/orders/${encodeURIComponent(cleaned)}`);
+      if (res.ok) {
+        const data = (await res.json()) as { order?: PlacedOrder };
+        setRemoteTrackedOrder(data.order || null);
+      } else {
+        setRemoteTrackedOrder(null);
+      }
+    } catch {
+      setRemoteTrackedOrder(null);
+    } finally {
+      setTrackingLookupBusy(false);
+    }
+  };
+
+  useEffect(() => {
+    if (page === 'track' && initialTrackOrderId) {
+      setTrackInput(initialTrackOrderId);
+    }
+  }, [page, initialTrackOrderId]);
+
+  useEffect(() => {
+    if (page !== 'track') return;
+    const cleaned = trackInput.trim().replace(/^#/, '').trim();
+    if (!cleaned) {
+      setTrackingSearched(false);
+      if (orders.length > 0) {
+        let active = true;
+        const refreshLatest = () => {
+          trackSupabaseOrder(orders[0].orderId)
+            .then((supaOrd) => {
+              if (active && supaOrd) setRemoteTrackedOrder(supaOrd);
+            })
+            .catch(() => {});
+        };
+        refreshLatest();
+        const pollId = window.setInterval(refreshLatest, 6000);
+        return () => {
+          active = false;
+          window.clearInterval(pollId);
+        };
+      }
       setRemoteTrackedOrder(null);
       return;
     }
-    const timer = window.setTimeout(async () => {
-      setTrackingLookupBusy(true);
-      try {
-        const supaOrd = await trackSupabaseOrder(cleaned);
-        if (supaOrd) {
-          setRemoteTrackedOrder(supaOrd);
-          return;
-        }
-        const res = await fetch(`/api/orders/${encodeURIComponent(cleaned)}`);
-        if (res.ok) {
-          const data = (await res.json()) as { order?: PlacedOrder };
-          setRemoteTrackedOrder(data.order || null);
-        } else {
-          setRemoteTrackedOrder(null);
-        }
-      } catch {
-        setRemoteTrackedOrder(null);
-      } finally {
-        setTrackingLookupBusy(false);
-      }
-    }, 320);
-    return () => window.clearTimeout(timer);
+
+    const timer = window.setTimeout(() => {
+      void runOrderLookup(cleaned);
+    }, 300);
+    const pollId = window.setInterval(() => {
+      void trackSupabaseOrder(cleaned).then((supaOrd) => {
+        if (supaOrd) setRemoteTrackedOrder(supaOrd);
+      });
+    }, 6000);
+    return () => {
+      window.clearTimeout(timer);
+      window.clearInterval(pollId);
+    };
   }, [page, trackInput, orders]);
+
+  useEffect(() => {
+    if (page !== 'track' || !supabase) return;
+    const activeCode = (remoteTrackedOrder?.orderId || trackInput.trim().replace(/^#/, '') || orders[0]?.orderId || '').trim();
+    if (!activeCode) return;
+
+    const channel = supabase
+      .channel(`order-track-${activeCode}`)
+      .on(
+        'postgres_changes',
+        { event: 'UPDATE', schema: 'public', table: 'orders' },
+        (payload) => {
+          const updatedCode = String((payload.new as Record<string, unknown>)?.order_code || '');
+          if (updatedCode.toLowerCase() === activeCode.toLowerCase()) {
+            void runOrderLookup(activeCode);
+          }
+        }
+      )
+      .subscribe();
+
+    return () => {
+      void supabase?.removeChannel(channel);
+    };
+  }, [page, remoteTrackedOrder?.orderId, trackInput, orders]);
 
   const filteredRemedies = useMemo(() => {
     const base =
@@ -1016,70 +1087,376 @@ export function SitePages({
 
   /* ------------------------------ 6. TRACK ORDER PAGE ------------------------ */
   if (page === 'track') {
+    const normalizedInput = trackInput.trim().replace(/^#/, '').toLowerCase();
+    const localMatched = normalizedInput
+      ? orders.find((o) => o.orderId.replace(/^#/, '').toLowerCase() === normalizedInput) || null
+      : orders.length > 0
+      ? orders[0]
+      : null;
     const matched =
-      orders.find((o) => o.orderId.toLowerCase() === trackInput.trim().toLowerCase()) ||
-      remoteTrackedOrder ||
-      (trackInput.trim() === '' && orders.length > 0 ? orders[0] : null);
+      remoteTrackedOrder &&
+      (!normalizedInput ||
+        remoteTrackedOrder.orderId.replace(/^#/, '').toLowerCase() === normalizedInput)
+        ? remoteTrackedOrder
+        : remoteTrackedOrder || localMatched;
+
+    const trackingSteps = [
+      {
+        key: 'Confirmed',
+        label: 'Order Confirmed',
+        icon: CheckCircle2,
+        detail:
+          'Your order has been logged at Karar Matab Dispensary and queued for Unani quality verification.',
+      },
+      {
+        key: 'Preparing Herbal Pack',
+        label: 'Preparing Pack',
+        icon: Package,
+        detail:
+          'Our Hakeem & packing desk is freshly measuring, sealing, and tamper-checking your herbal remedies.',
+      },
+      {
+        key: 'Dispatched',
+        label: 'Dispatched',
+        icon: Truck,
+        detail:
+          'Your parcel has been handed over to our courier partner for nationwide Cash on Delivery transit.',
+      },
+      {
+        key: 'Delivered',
+        label: 'Delivered',
+        icon: PackageCheck,
+        detail:
+          'Parcel delivered to the customer address. Thank you for trusting Karar Matab Pure Unani Care.',
+      },
+    ] as const;
+
+    const statusLower = (matched?.status || 'Confirmed').toLowerCase();
+    const isCancelled = statusLower.includes('cancel');
+    const isAwaitingAdmin = Boolean(
+      !isCancelled &&
+        (matched?.awaitingConfirmation ||
+          (matched?.notes?.includes('Awaiting Admin Confirmation') &&
+            statusLower === 'confirmed'))
+    );
+    const activeStepIndex =
+      isCancelled || isAwaitingAdmin
+        ? -1
+        : statusLower.includes('deliver')
+        ? 3
+        : statusLower.includes('dispatch') || statusLower.includes('ship')
+        ? 2
+        : statusLower.includes('prepar') || statusLower.includes('pack')
+        ? 1
+        : 0;
+    const focusedStepIdx = selectedStepIdx ?? (activeStepIndex >= 0 ? activeStepIndex : 0);
+    const focusedStep = trackingSteps[focusedStepIdx] || trackingSteps[0];
+    const progressPct =
+      activeStepIndex < 0
+        ? 0
+        : activeStepIndex === 0
+        ? 16
+        : activeStepIndex === 1
+        ? 45
+        : activeStepIndex === 2
+        ? 75
+        : 100;
 
     return (
       <main className="flex-1 bg-[#f7f9f7] dark:bg-[#0b1610]">
         <PageBreadcrumb title="Track Your Order" onBackHome={onBackHome} />
         <ScrollRevealSection className="py-8">
-          <div className="max-w-[720px] mx-auto px-4 space-y-5">
+          <div className="max-w-[760px] mx-auto px-4 space-y-5">
             <div className="bg-white dark:bg-[#13241b] rounded-2xl border border-gray-200 dark:border-emerald-900 p-6 shadow-xs">
-              <h1 className="font-display font-extrabold text-xl text-[#054223] dark:text-white mb-1">
-                <MaskedTextReveal>Track Your Karar Matab Order</MaskedTextReveal>
-              </h1>
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
+                <h1 className="font-display font-extrabold text-xl text-[#054223] dark:text-white">
+                  <MaskedTextReveal>Track Your Karar Matab Order</MaskedTextReveal>
+                </h1>
+                <button
+                  type="button"
+                  onClick={() => onNavigatePage('remedies')}
+                  className="text-xs font-bold text-[#074d1b] dark:text-[#facc15] hover:underline cursor-pointer"
+                >
+                  Continue Shopping →
+                </button>
+              </div>
               <p className="text-xs text-gray-600 dark:text-gray-300 mb-4">
-                Enter your Order ID (e.g. KM-2026-XXXX) to check packing and Cash on Delivery dispatch status.
+                Enter your Order ID (e.g. KM-3497) to check live packing and Cash on Delivery dispatch status.
               </p>
-              <div className="flex gap-2">
-                <input
-                  value={trackInput}
-                  onChange={(e) => setTrackInput(e.target.value)}
-                  placeholder="Enter your Order ID..."
-                  className="flex-1 px-3.5 py-2 text-sm border border-gray-300 dark:border-emerald-800 rounded-lg bg-white dark:bg-[#0b1610] text-gray-900 dark:text-white focus:outline-none focus:border-[#074d1b]"
-                />
+
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  setSelectedStepIdx(null);
+                  void runOrderLookup(trackInput);
+                }}
+                className="flex flex-col sm:flex-row gap-2"
+              >
+                <div className="relative flex-1">
+                  <Search className="w-4 h-4 text-gray-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                  <input
+                    value={trackInput}
+                    onChange={(e) => setTrackInput(e.target.value)}
+                    placeholder="Enter your Order ID (e.g. KM-3497)..."
+                    className="w-full pl-10 pr-3.5 py-2.5 text-sm border border-gray-300 dark:border-emerald-800 rounded-lg bg-white dark:bg-[#0b1610] text-gray-900 dark:text-white focus:outline-none focus:border-[#074d1b]"
+                  />
+                </div>
                 <motion.button
+                  type="submit"
+                  disabled={trackingLookupBusy || !trackInput.trim()}
                   whileHover={{ scale: 1.02 }}
                   whileTap={{ scale: 0.96 }}
-                  onClick={() => onNavigatePage('remedies')}
-                  className="btn-sheen bg-[#074d1b] text-white text-xs font-bold px-4 py-2 rounded-lg cursor-pointer"
+                  className="btn-sheen bg-[#074d1b] hover:bg-[#053b14] disabled:opacity-50 text-white text-xs font-bold px-5 py-2.5 rounded-lg inline-flex items-center justify-center gap-1.5 shrink-0 cursor-pointer"
                 >
-                  Shop More
+                  {trackingLookupBusy ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <PackageCheck className="w-4 h-4" />
+                  )}
+                  <span>{trackingLookupBusy ? 'Checking...' : 'Track Order'}</span>
                 </motion.button>
-              </div>
+              </form>
+
+              {orders.length > 0 && (
+                <div className="mt-3 flex flex-wrap items-center gap-1.5">
+                  <span className="text-[11px] font-semibold text-gray-500 dark:text-gray-400">
+                    Your recent orders:
+                  </span>
+                  {orders.slice(0, 4).map((recent) => (
+                    <button
+                      key={`chip-${recent.orderId}`}
+                      type="button"
+                      onClick={() => {
+                        setSelectedStepIdx(null);
+                        setTrackInput(recent.orderId);
+                        void runOrderLookup(recent.orderId);
+                      }}
+                      className={`text-[11px] font-bold px-2.5 py-0.5 rounded-full border transition-colors cursor-pointer ${
+                        matched?.orderId === recent.orderId
+                          ? 'bg-[#074d1b] text-[#facc15] border-[#074d1b]'
+                          : 'bg-[#f3fbf1] dark:bg-[#0e1e15] text-[#054223] dark:text-emerald-200 border-[#c7e8bd] dark:border-emerald-800 hover:bg-[#074d1b] hover:text-white'
+                      }`}
+                    >
+                      #{recent.orderId}
+                    </button>
+                  ))}
+                </div>
+              )}
 
               {trackingLookupBusy && (
-                <p className="text-xs text-[#074d1b] dark:text-[#facc15] mt-3 font-semibold">
-                  Searching live order records...
+                <p className="text-xs text-[#074d1b] dark:text-[#facc15] mt-3 font-semibold flex items-center gap-1.5">
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  <span>Fetching live order status from Karar Matab...</span>
                 </p>
               )}
 
               {matched ? (
-                <div className="mt-5 p-4 rounded-xl bg-[#f3fbf1] dark:bg-[#0e1e15] border border-[#c7e8bd] dark:border-emerald-800 space-y-3">
-                  <div className="flex items-center justify-between">
-                    <span className="font-bold text-sm text-[#054223] dark:text-[#facc15] flex items-center gap-1.5">
-                      <PackageCheck className="w-4 h-4" />
-                      {matched.orderId}
-                    </span>
-                    <span className="text-xs font-bold px-2.5 py-0.5 rounded-full bg-[#074d1b] text-white">
-                      {matched.status}
-                    </span>
+                <div className="mt-5 p-4 sm:p-5 rounded-xl bg-[#f3fbf1] dark:bg-[#0e1e15] border border-[#c7e8bd] dark:border-emerald-800 space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[#c7e8bd]/80 dark:border-emerald-800/80">
+                    <div>
+                      <span className="font-extrabold text-base text-[#054223] dark:text-[#facc15] flex items-center gap-1.5">
+                        <PackageCheck className="w-4 h-4" />
+                        Order #{matched.orderId}
+                      </span>
+                      <p className="text-[11px] text-gray-500 dark:text-gray-400 mt-0.5">
+                        Placed on{' '}
+                        {matched.createdAt
+                          ? new Date(matched.createdAt).toLocaleString()
+                          : 'Recently'}{' '}
+                        · {matched.paymentMethod || 'Cash on Delivery'}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => void runOrderLookup(matched.orderId)}
+                        disabled={trackingLookupBusy}
+                        className="px-2.5 py-1 rounded-full bg-white dark:bg-[#13241b] border border-[#c7e8bd] dark:border-emerald-800 text-[11px] font-bold text-[#054223] dark:text-emerald-200 hover:bg-[#e3f7df] inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <RefreshCw className={`w-3 h-3 ${trackingLookupBusy ? 'animate-spin' : ''}`} />
+                        <span>Refresh</span>
+                      </button>
+                      <span
+                        className={`text-xs font-bold px-3 py-1 rounded-full ${
+                          isCancelled
+                            ? 'bg-red-600 text-white'
+                            : isAwaitingAdmin
+                            ? 'bg-amber-400 text-[#142611]'
+                            : 'bg-[#074d1b] text-[#facc15]'
+                        }`}
+                      >
+                        {isAwaitingAdmin ? 'Pending Confirmation' : matched.status}
+                      </span>
+                    </div>
                   </div>
-                  <p className="text-xs text-gray-700 dark:text-gray-300">
-                    <strong>Customer:</strong> {matched.customerName} ({matched.phone}) · {matched.city}
-                  </p>
-                  <p className="text-xs text-gray-700 dark:text-gray-300">
-                    <strong>Address:</strong> {matched.address}
-                  </p>
-                  <p className="text-sm font-extrabold text-[#054223] dark:text-emerald-300 tabular-nums">
-                    Total Payable: {formatStorePrice(matched.total, currency)}
-                  </p>
+
+                  {/* Live 4-Step Delivery Progress */}
+                  {isCancelled ? (
+                    <div className="p-3 rounded-lg bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 flex items-center gap-2 text-xs font-semibold text-red-700 dark:text-red-300">
+                      <XCircle className="w-4 h-4 shrink-0" />
+                      <span>This order has been cancelled. Contact Karar Matab support for help.</span>
+                    </div>
+                  ) : (
+                    <div className="space-y-3">
+                      {isAwaitingAdmin && (
+                        <div className="p-3 rounded-lg bg-amber-50 dark:bg-amber-950/35 border border-amber-300 dark:border-amber-800 flex items-center gap-2 text-xs font-semibold text-amber-900 dark:text-amber-200">
+                          <Clock className="w-4 h-4 shrink-0 text-amber-600 dark:text-amber-400" />
+                          <span>
+                            Waiting for Admin confirmation. Once confirmed, an email update will be sent to you and Step 1 (Order Confirmed) will fill automatically.
+                          </span>
+                        </div>
+                      )}
+                      {/* Animated Progress Bar */}
+                      <div className="w-full h-1.5 bg-white dark:bg-[#0b1610] rounded-full overflow-hidden border border-[#c7e8bd] dark:border-emerald-900">
+                        <motion.div
+                          initial={{ width: 0 }}
+                          animate={{ width: `${progressPct}%` }}
+                          transition={{ duration: 0.5, ease: EASE_PREMIUM }}
+                          className="h-full bg-gradient-to-r from-[#074d1b] via-[#19b34a] to-[#facc15] rounded-full"
+                        />
+                      </div>
+
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                        {trackingSteps.map((step, idx) => {
+                          const StepIcon = step.icon;
+                          const completed = idx <= activeStepIndex;
+                          const current = idx === activeStepIndex;
+                          const isSelected = idx === focusedStepIdx;
+                          return (
+                            <button
+                              key={step.key}
+                              type="button"
+                              onClick={() => setSelectedStepIdx(idx)}
+                              className={`p-2.5 rounded-lg border text-center transition-all cursor-pointer relative ${
+                                current
+                                  ? 'bg-white dark:bg-[#13241b] border-[#074d1b] dark:border-[#facc15] shadow-xs'
+                                  : completed
+                                  ? 'bg-[#e3f7df] dark:bg-emerald-950/60 border-[#a8d69c] dark:border-emerald-800 hover:border-[#074d1b]'
+                                  : 'bg-white/75 dark:bg-[#0b1610]/75 border-gray-200 dark:border-emerald-950 opacity-75 hover:opacity-100 hover:border-[#a8d69c]'
+                              } ${isSelected ? 'ring-2 ring-[#074d1b]/30 dark:ring-[#facc15]/40' : ''}`}
+                            >
+                              {current && (
+                                <span
+                                  aria-hidden="true"
+                                  className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-[#19b34a] animate-ping"
+                                />
+                              )}
+                              <StepIcon
+                                className={`w-4 h-4 mx-auto mb-1 ${
+                                  completed
+                                    ? 'text-[#074d1b] dark:text-[#facc15]'
+                                    : 'text-gray-400'
+                                }`}
+                              />
+                              <p
+                                className={`text-[11px] font-bold leading-tight ${
+                                  completed
+                                    ? 'text-[#054223] dark:text-white'
+                                    : 'text-gray-500 dark:text-gray-400'
+                                }`}
+                              >
+                                {step.label}
+                              </p>
+                              <span
+                                className={`mt-1 inline-block text-[9.5px] font-bold px-1.5 py-0.5 rounded-full ${
+                                  current
+                                    ? 'bg-[#074d1b] text-[#facc15]'
+                                    : completed
+                                    ? 'bg-[#c7e8bd] text-[#054223]'
+                                    : 'bg-gray-100 dark:bg-emerald-950 text-gray-500 dark:text-gray-400'
+                                }`}
+                              >
+                                {current ? 'Active Now' : completed ? 'Completed' : 'Pending'}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      {/* Selected Stage Live Details */}
+                      <div className="p-3 rounded-lg bg-white dark:bg-[#13241b] border border-[#c7e8bd] dark:border-emerald-800/80 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                        <div className="space-y-0.5">
+                          <p className="font-bold text-[#054223] dark:text-[#facc15]">
+                            Stage {focusedStepIdx + 1}: {focusedStep.label} —{' '}
+                            {focusedStepIdx < activeStepIndex
+                              ? 'Completed'
+                              : focusedStepIdx === activeStepIndex
+                              ? 'In Progress'
+                              : 'Upcoming'}
+                          </p>
+                          <p className="text-[11.5px] text-gray-600 dark:text-gray-300 leading-relaxed">
+                            {focusedStep.detail}
+                          </p>
+                        </div>
+                        <div className="shrink-0 text-[11px] text-gray-600 dark:text-gray-300 sm:text-right">
+                          <p className="font-bold text-[#054223] dark:text-emerald-300">
+                            {matched.courierPartner || 'TCS / Leopards Courier'}
+                          </p>
+                          <p>
+                            {matched.trackingNumber
+                              ? `AWB: ${matched.trackingNumber}`
+                              : `Est. Delivery: 2–4 Working Days`}
+                          </p>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="grid sm:grid-cols-2 gap-3 text-xs text-gray-700 dark:text-gray-300">
+                    <div className="p-3 rounded-lg bg-white/80 dark:bg-[#13241b] border border-gray-200/80 dark:border-emerald-900/70 space-y-1">
+                      <p className="font-bold text-[#054223] dark:text-[#facc15]">Delivery Details</p>
+                      <p>
+                        <strong>Customer:</strong> {matched.customerName}
+                      </p>
+                      <p>
+                        <strong>Phone:</strong> {matched.phone}
+                      </p>
+                      <p>
+                        <strong>Address:</strong> {matched.address}, {matched.city}
+                      </p>
+                    </div>
+                    <div className="p-3 rounded-lg bg-white/80 dark:bg-[#13241b] border border-gray-200/80 dark:border-emerald-900/70 space-y-1">
+                      <p className="font-bold text-[#054223] dark:text-[#facc15]">Order Summary</p>
+                      <p>
+                        <strong>Shipping:</strong> {matched.shippingMethod || 'Standard Courier'}
+                      </p>
+                      <p>
+                        <strong>Items:</strong> {matched.items?.length || 0} item(s)
+                      </p>
+                      <p className="text-sm font-extrabold text-[#054223] dark:text-emerald-300 tabular-nums pt-0.5">
+                        Total Payable: {formatStorePrice(matched.total, currency)}
+                      </p>
+                    </div>
+                  </div>
+
+                  {matched.items && matched.items.length > 0 && (
+                    <div className="pt-2 border-t border-[#c7e8bd]/70 dark:border-emerald-800/70 space-y-1.5">
+                      <p className="text-[11px] font-bold uppercase tracking-wider text-gray-500 dark:text-gray-400">
+                        Packed Herbal Items
+                      </p>
+                      <div className="divide-y divide-gray-200/70 dark:divide-emerald-900/60 bg-white/80 dark:bg-[#13241b] rounded-lg border border-gray-200/80 dark:border-emerald-900/70 px-3">
+                        {matched.items.map((item, idx) => (
+                          <div
+                            key={`${item.id}-${idx}`}
+                            className="py-2 flex items-center justify-between gap-2 text-xs"
+                          >
+                            <span className="font-semibold text-gray-800 dark:text-gray-100">
+                              {item.name} × {item.quantity}
+                            </span>
+                            <span className="font-bold text-[#054223] dark:text-emerald-300 tabular-nums">
+                              {formatStorePrice(item.price * item.quantity, currency)}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
                 </div>
               ) : (
                 <div className="mt-5 p-4 rounded-xl bg-[#fef4d0]/70 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 text-xs text-gray-700 dark:text-amber-100">
-                  No orders found matching that ID yet. Place an order through your shopping basket to generate a live tracking number!
+                  {trackingSearched && trackInput.trim()
+                    ? `No order found matching "${trackInput.trim()}". Please check your Order ID (e.g. KM-3497) and try again.`
+                    : 'No orders found yet. Enter your Order ID above or place an order through your shopping basket to generate a live tracking number!'}
                 </div>
               )}
             </div>

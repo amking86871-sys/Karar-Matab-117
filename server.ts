@@ -922,6 +922,134 @@ async function startServer() {
     return res.json({ ok: true, orderId, status });
   });
 
+  app.post('/api/orders/notify-email', async (req: Request, res: Response) => {
+    const authHeader = req.headers.authorization || '';
+    const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+    if (!token) {
+      return res.status(401).json({ error: 'Missing admin authorization token.' });
+    }
+
+    const supaUrl =
+      process.env.NEXT_PUBLIC_SUPABASE_URL ||
+      process.env.VITE_SUPABASE_URL ||
+      process.env.SUPABASE_URL ||
+      '';
+    const supaKey =
+      process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY ||
+      process.env.VITE_SUPABASE_PUBLISHABLE_KEY ||
+      process.env.SUPABASE_ANON_KEY ||
+      '';
+
+    let verifiedAdmin = false;
+    if (verifySessionToken(token)) {
+      verifiedAdmin = true;
+    } else if (supaUrl && supaKey) {
+      try {
+        const userRes = await fetch(`${supaUrl}/auth/v1/user`, {
+          headers: { apikey: supaKey, Authorization: `Bearer ${token}` },
+        });
+        if (userRes.ok) {
+          const u = (await userRes.json()) as { email?: string };
+          if (u.email?.toLowerCase() === 'mushahidrafiqe744@gmail.com') {
+            verifiedAdmin = true;
+          }
+        }
+      } catch {
+        verifiedAdmin = false;
+      }
+    }
+
+    if (!verifiedAdmin) {
+      return res.status(403).json({ error: 'Only authorized admin can send customer order emails.' });
+    }
+
+    const body = req.body as {
+      orderId?: string;
+      customerName?: string;
+      email?: string;
+      status?: string;
+      total?: number;
+      city?: string;
+      address?: string;
+      items?: { name: string; quantity: number; price: number }[];
+    };
+
+    const recipient = typeof body.email === 'string' ? body.email.trim() : '';
+    if (!recipient || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(recipient)) {
+      return res.json({ ok: true, sent: false, reason: 'Customer has no valid email address.' });
+    }
+
+    const resendKey = process.env.RESEND_API_KEY?.trim() || '';
+    if (!resendKey) {
+      return res.json({
+        ok: true,
+        sent: false,
+        reason: 'RESEND_API_KEY not configured on server',
+      });
+    }
+
+    const orderId = String(body.orderId || '').trim();
+    const status = String(body.status || 'Confirmed').trim();
+    const customerName = String(body.customerName || 'Valued Customer').trim();
+    const total = Number(body.total || 0);
+    const itemsHtml = Array.isArray(body.items)
+      ? body.items
+          .map(
+            (it) =>
+              `<li>${String(it.name).replace(/[<>&]/g, '')} × ${Number(it.quantity)} — PKR ${(
+                Number(it.price) * Number(it.quantity)
+              ).toLocaleString()}</li>`
+          )
+          .join('')
+      : '';
+
+    const html = `
+      <div style="font-family:sans-serif;max-width:560px;margin:auto;border:1px solid #d1e7dd;border-radius:12px;overflow:hidden;">
+        <div style="background:#054223;color:#ffffff;padding:18px 24px;">
+          <h2 style="margin:0;color:#facc15;">Karar Matab — Order Update</h2>
+          <p style="margin:4px 0 0;font-size:13px;color:#d1fae5;">100% Pure Unani Herbal Care</p>
+        </div>
+        <div style="padding:20px 24px;color:#111827;font-size:14px;line-height:1.6;">
+          <p>Assalam-o-Alaikum <strong>${customerName.replace(/[<>&]/g, '')}</strong>,</p>
+          <p>Your Karar Matab order <strong>#${orderId.replace(/[<>&]/g, '')}</strong> status is now: <strong style="color:#074d1b;">${status.replace(/[<>&]/g, '')}</strong>.</p>
+          ${itemsHtml ? `<ul style="padding-left:18px;">${itemsHtml}</ul>` : ''}
+          <p><strong>Total Payable:</strong> PKR ${total.toLocaleString()}</p>
+          <p><strong>Delivery Address:</strong> ${String(body.address || '').replace(/[<>&]/g, '')}, ${String(body.city || '').replace(/[<>&]/g, '')}</p>
+          <p style="margin-top:16px;font-size:12px;color:#4b5563;">You can track your live order progress anytime on the Track Order page of Karar Matab.</p>
+        </div>
+      </div>
+    `;
+
+    try {
+      const fromEmail =
+        process.env.RESEND_FROM_EMAIL?.trim() || 'Karar Matab <onboarding@resend.dev>';
+      const emailRes = await fetch('https://api.resend.com/emails', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${resendKey}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          from: fromEmail,
+          to: [recipient],
+          subject: `Karar Matab — Order #${orderId} is ${status}`,
+          html,
+        }),
+      });
+      if (!emailRes.ok) {
+        const errText = await emailRes.text();
+        return res.json({ ok: true, sent: false, reason: errText });
+      }
+      return res.json({ ok: true, sent: true, provider: 'resend' });
+    } catch (err) {
+      return res.json({
+        ok: true,
+        sent: false,
+        reason: err instanceof Error ? err.message : 'Email dispatch failed',
+      });
+    }
+  });
+
   app.put('/api/settings', requireAdmin, (req: Request, res: Response) => {
     const current = getStoreConfig();
     const incoming = (req.body?.settings || req.body || {}) as Partial<StoreConfig>;

@@ -35,7 +35,12 @@ import {
 } from '../data/products';
 import type { SavedCustomerAddress } from './CustomerDashboardPage';
 import { EASE_PREMIUM } from './MotionPrimitives';
-import { validateCoupon, CategoryRecord, submitContactMessage } from '../lib/supabaseService';
+import {
+  validateCoupon,
+  CategoryRecord,
+  submitContactMessage,
+  trackSupabaseOrder,
+} from '../lib/supabaseService';
 
 export interface CartItem {
   id: string;
@@ -68,6 +73,11 @@ export interface PlacedOrder {
   items: CartItem[];
   total: number;
   createdAt: string;
+  updatedAt?: string;
+  trackingNumber?: string;
+  courierPartner?: string;
+  notes?: string;
+  awaitingConfirmation?: boolean;
   status: 'Confirmed' | 'Preparing Herbal Pack' | 'Dispatched' | 'Delivered' | 'Cancelled';
 }
 
@@ -2597,13 +2607,49 @@ export function UtilityModal({
   onLogout: () => void;
 }) {
   const [orderQuery, setOrderQuery] = useState('');
+  const [remoteModalOrder, setRemoteModalOrder] = useState<PlacedOrder | null>(null);
+  const [modalTrackBusy, setModalTrackBusy] = useState(false);
   const [authName, setAuthName] = useState('');
   const [authEmail, setAuthEmail] = useState('');
   const [isRegister, setIsRegister] = useState(false);
 
+  const normalizedModalQ = orderQuery.trim().replace(/^#/, '').toLowerCase();
+  const localModalOrder = normalizedModalQ
+    ? orders.find((o) => o.orderId.replace(/^#/, '').toLowerCase() === normalizedModalQ) || null
+    : orders.length > 0
+    ? orders[0]
+    : null;
   const matchedOrder =
-    orders.find((o) => o.orderId.toLowerCase() === orderQuery.trim().toLowerCase()) ||
-    (orderQuery.trim() === '' && orders.length > 0 ? orders[0] : null);
+    remoteModalOrder &&
+    (!normalizedModalQ ||
+      remoteModalOrder.orderId.replace(/^#/, '').toLowerCase() === normalizedModalQ)
+      ? remoteModalOrder
+      : remoteModalOrder || localModalOrder;
+
+  const handleModalTrack = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    const cleaned = orderQuery.trim().replace(/^#/, '').trim();
+    if (!cleaned) return;
+    setModalTrackBusy(true);
+    try {
+      const supaOrd = await trackSupabaseOrder(cleaned);
+      if (supaOrd) {
+        setRemoteModalOrder(supaOrd);
+        return;
+      }
+      const res = await fetch(`/api/orders/${encodeURIComponent(cleaned)}`);
+      if (res.ok) {
+        const data = (await res.json()) as { order?: PlacedOrder };
+        setRemoteModalOrder(data.order || null);
+      } else {
+        setRemoteModalOrder(null);
+      }
+    } catch {
+      setRemoteModalOrder(null);
+    } finally {
+      setModalTrackBusy(false);
+    }
+  };
 
   return (
     <AnimatePresence>
@@ -2646,14 +2692,21 @@ export function UtilityModal({
         <div className="p-5 max-h-[75vh] overflow-y-auto space-y-4 text-sm text-gray-700">
           {type === 'track' && (
             <>
-              <div className="flex gap-2">
+              <form onSubmit={handleModalTrack} className="flex gap-2">
                 <input
                   value={orderQuery}
                   onChange={(e) => setOrderQuery(e.target.value)}
-                  placeholder="Enter Order ID (e.g. KM-2663)"
+                  placeholder="Enter Order ID (e.g. KM-3497)"
                   className="flex-1 px-3 py-2 text-sm border border-gray-300 rounded-lg focus:outline-none focus:border-[#074d1b]"
                 />
-              </div>
+                <button
+                  type="submit"
+                  disabled={modalTrackBusy || !orderQuery.trim()}
+                  className="bg-[#074d1b] hover:bg-[#053b14] disabled:opacity-50 text-white text-xs font-bold px-4 py-2 rounded-lg cursor-pointer"
+                >
+                  {modalTrackBusy ? 'Checking...' : 'Track'}
+                </button>
+              </form>
               {matchedOrder ? (
                 <div className="p-4 rounded-xl bg-[#f3fbf1] border border-[#c7e8bd] space-y-2">
                   <div className="flex items-center justify-between">

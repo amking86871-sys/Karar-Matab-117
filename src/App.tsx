@@ -162,6 +162,7 @@ export default function App() {
     }
     return null;
   });
+  const [preselectedTrackOrderId, setPreselectedTrackOrderId] = useState<string | null>(null);
   const [activeAdminPage, setActiveAdminPage] = useState<boolean>(() => {
     const hash = window.location.hash;
     const path = window.location.pathname;
@@ -572,12 +573,14 @@ export default function App() {
       orderId: `KM-${Math.floor(1000 + Math.random() * 9000)}`,
       createdAt: new Date().toISOString(),
       status: 'Confirmed',
+      awaitingConfirmation: true,
+      notes: 'Awaiting Admin Confirmation',
     };
     setOrders((prev) => [newOrder, ...prev]);
     if (clearCart) {
       setCart([]);
     }
-    showToast(`Order #${newOrder.orderId} placed successfully!`);
+    showToast(`Order #${newOrder.orderId} placed! Pending admin confirmation.`);
 
     // 1. Persist to Supabase orders, order_items, payments, and update stock
     if (supabase) {
@@ -1494,7 +1497,10 @@ export default function App() {
           onMoveSavedToCart={handleMoveSavedToCart}
           onToggleSave={handleToggleSaveProduct}
           onOpenProduct={(p) => openProductPage(p)}
-          onTrackOrder={() => openSitePage('track')}
+          onTrackOrder={(orderId) => {
+            setPreselectedTrackOrderId(orderId || null);
+            openSitePage('track');
+          }}
           onBackHome={() => goHome()}
           onNotify={showToast}
         />
@@ -1556,6 +1562,7 @@ export default function App() {
           currency={storeConfig.currency}
           orders={orders}
           user={user}
+          initialTrackOrderId={preselectedTrackOrderId}
           onLogin={(loggedUser, token) => {
             setAuthToken(token);
             setUser(loggedUser);

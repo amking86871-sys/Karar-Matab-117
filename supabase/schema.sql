@@ -622,7 +622,11 @@ RETURNS TABLE (
   items JSONB,
   total NUMERIC,
   status TEXT,
-  created_at TIMESTAMPTZ
+  notes TEXT,
+  tracking_number TEXT,
+  courier_partner TEXT,
+  created_at TIMESTAMPTZ,
+  updated_at TIMESTAMPTZ
 )
 LANGUAGE sql
 STABLE
@@ -648,7 +652,11 @@ AS $$
     o.items,
     o.total,
     o.status,
-    o.created_at
+    o.notes,
+    o.tracking_number,
+    o.courier_partner,
+    o.created_at,
+    o.updated_at
   FROM public.orders o
   WHERE LOWER(o.order_code) = LOWER(TRIM(p_order_code))
   LIMIT 1;

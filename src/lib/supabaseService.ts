@@ -100,6 +100,10 @@ export function inferCategoryIconType(item: {
 }
 
 function mapOrderRow(r: Record<string, unknown>): PlacedOrder {
+  const notesStr = r.notes ? String(r.notes) : '';
+  const statusStr = (r.status as PlacedOrder['status']) || 'Confirmed';
+  const awaitingConfirmation =
+    notesStr.includes('Awaiting Admin Confirmation') && statusStr === 'Confirmed';
   return {
     orderId: String(r.order_code || ''),
     customerName: String(r.customer_name || 'Customer'),
@@ -119,7 +123,12 @@ function mapOrderRow(r: Record<string, unknown>): PlacedOrder {
     items: Array.isArray(r.items) ? (r.items as CartItem[]) : [],
     total: Number(r.total ?? 0),
     createdAt: String(r.created_at || new Date().toISOString()),
-    status: (r.status as PlacedOrder['status']) || 'Confirmed',
+    updatedAt: r.updated_at ? String(r.updated_at) : undefined,
+    trackingNumber: r.tracking_number ? String(r.tracking_number) : undefined,
+    courierPartner: r.courier_partner ? String(r.courier_partner) : undefined,
+    notes: notesStr || undefined,
+    awaitingConfirmation,
+    status: statusStr,
   };
 }
 
@@ -459,6 +468,9 @@ export async function createSupabaseOrder(
         coupon_code: order.couponCode || '',
         items: order.items,
         status: order.status || 'Confirmed',
+        notes: order.awaitingConfirmation
+          ? 'Awaiting Admin Confirmation'
+          : order.notes || '',
       })
       .select('id, order_code')
       .single();
@@ -571,7 +583,7 @@ export async function fetchUserOrders(userId: string): Promise<PlacedOrder[]> {
 }
 
 export async function trackSupabaseOrder(orderCode: string): Promise<PlacedOrder | null> {
-  const clean = orderCode.trim();
+  const clean = orderCode.trim().replace(/^#/, '').trim();
   if (!supabase || !clean) return null;
   try {
     const { data: rpcData, error: rpcErr } = await supabase.rpc('get_order_by_code', {
@@ -592,6 +604,16 @@ export async function trackSupabaseOrder(orderCode: string): Promise<PlacedOrder
     if (!error && data) {
       return mapOrderRow(data as Record<string, unknown>);
     }
+
+    const { data: byTracking, error: trackErr } = await supabase
+      .from('orders')
+      .select('*')
+      .ilike('tracking_number', clean)
+      .maybeSingle();
+    if (!trackErr && byTracking) {
+      return mapOrderRow(byTracking as Record<string, unknown>);
+    }
+
     return null;
   } catch {
     return null;
@@ -613,12 +635,20 @@ export async function fetchAllAdminOrders(): Promise<PlacedOrder[]> {
   }
 }
 
-export async function updateOrderStatus(orderCode: string, status: string): Promise<ActionResult> {
+export async function updateOrderStatus(
+  orderCode: string,
+  status: string,
+  notesText?: string
+): Promise<ActionResult> {
   if (!supabase) return { ok: false, error: 'Supabase client is not configured.' };
   try {
     const { data, error } = await supabase
       .from('orders')
-      .update({ status, updated_at: new Date().toISOString() })
+      .update({
+        status,
+        notes: notesText ?? `Confirmed by Admin (${new Date().toLocaleString()})`,
+        updated_at: new Date().toISOString(),
+      })
       .eq('order_code', orderCode)
       .select('order_code');
 
