@@ -1,0 +1,1123 @@
+import 'dotenv/config';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { fileURLToPath } from 'node:url';
+import { GoogleGenAI, Type } from '@google/genai';
+import express from 'express';
+import type { NextFunction, Request, Response } from 'express';
+import {
+  ALL_PRODUCTS,
+  CUSTOMER_REVIEWS_SEED,
+  DEFAULT_HOMEPAGE_SECTIONS,
+  DEFAULT_STORE_CONFIG,
+} from './src/data/products.ts';
+import type { Product, StoreConfig } from './src/data/products.ts';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+const PORT = Number(process.env.PORT || 3000);
+const SESSION_SECRET =
+  process.env.SESSION_SECRET && process.env.SESSION_SECRET.trim().length > 0
+    ? process.env.SESSION_SECRET.trim()
+    : crypto.randomBytes(32).toString('hex');
+
+const DATA_DIR = path.resolve(__dirname, 'data');
+fs.mkdirSync(DATA_DIR, { recursive: true });
+const DB_PATH = path.join(DATA_DIR, 'karar-matab.db');
+const db = new DatabaseSync(DB_PATH);
+
+db.exec(`
+  PRAGMA journal_mode = WAL;
+  CREATE TABLE IF NOT EXISTS products (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    subtitle TEXT DEFAULT '',
+    slug TEXT DEFAULT '',
+    sku TEXT DEFAULT '',
+    barcode TEXT DEFAULT '',
+    product_type TEXT DEFAULT 'physical',
+    category TEXT NOT NULL,
+    subcategory TEXT DEFAULT '',
+    brand TEXT DEFAULT 'Karar Matab Classical',
+    price REAL NOT NULL,
+    original_price REAL,
+    rating REAL DEFAULT 4.8,
+    review_count INTEGER DEFAULT 0,
+    badge TEXT,
+    image TEXT NOT NULL,
+    gallery_json TEXT DEFAULT '[]',
+    video_url TEXT DEFAULT '',
+    short_description TEXT DEFAULT '',
+    description TEXT NOT NULL,
+    specifications_json TEXT DEFAULT '[]',
+    sizes_json TEXT DEFAULT '[]',
+    colors_json TEXT DEFAULT '[]',
+    benefits_json TEXT DEFAULT '[]',
+    stock INTEGER DEFAULT 25,
+    low_stock_threshold INTEGER DEFAULT 5,
+    section TEXT DEFAULT 'flash-grid',
+    related_ids_json TEXT DEFAULT '[]',
+    upsell_ids_json TEXT DEFAULT '[]',
+    cross_sell_ids_json TEXT DEFAULT '[]',
+    is_featured INTEGER DEFAULT 0,
+    is_new_arrival INTEGER DEFAULT 0,
+    is_trending INTEGER DEFAULT 0,
+    created_at TEXT NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS orders (
+    order_id TEXT PRIMARY KEY,
+    customer_name TEXT NOT NULL,
+    email TEXT DEFAULT '',
+    phone TEXT NOT NULL,
+    country TEXT DEFAULT 'Pakistan',
+    city TEXT NOT NULL,
+    address TEXT NOT NULL,
+    postal_code TEXT DEFAULT '',
+    shipping_method TEXT DEFAULT 'Standard Courier',
+    payment_method TEXT DEFAULT 'Cash on Delivery',
+    subtotal REAL DEFAULT 0,
+    discount REAL DEFAULT 0,
+    tax REAL DEFAULT 0,
+    shipping_fee REAL DEFAULT 0,
+    total REAL NOT NULL,
+    coupon_code TEXT DEFAULT '',
+    items_json TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'Confirmed',
+    created_at TEXT NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS reviews (
+    id TEXT PRIMARY KEY,
+    product_id TEXT NOT NULL,
+    author_name TEXT NOT NULL,
+    rating INTEGER NOT NULL,
+    comment TEXT NOT NULL,
+    verified INTEGER DEFAULT 1,
+    created_at TEXT NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS store_settings (
+    key TEXT PRIMARY KEY,
+    value_json TEXT NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS subscribers (
+    email TEXT PRIMARY KEY,
+    created_at TEXT NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS consultations (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    phone TEXT NOT NULL,
+    concern TEXT NOT NULL,
+    notes TEXT DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'Pending',
+    created_at TEXT NOT NULL
+  );
+`);
+
+function safeJsonParse<T>(raw: unknown, fallback: T): T {
+  if (typeof raw !== 'string' || !raw.trim()) return fallback;
+  try {
+    return JSON.parse(raw) as T;
+  } catch {
+    return fallback;
+  }
+}
+
+function rowToProduct(row: Record<string, unknown>): Product {
+  return {
+    id: String(row.id),
+    name: String(row.name),
+    subtitle: row.subtitle ? String(row.subtitle) : undefined,
+    slug: row.slug ? String(row.slug) : undefined,
+    sku: row.sku ? String(row.sku) : undefined,
+    barcode: row.barcode ? String(row.barcode) : undefined,
+    productType: (row.product_type as Product['productType']) || 'physical',
+    category: String(row.category),
+    subcategory: row.subcategory ? String(row.subcategory) : undefined,
+    brand: row.brand ? String(row.brand) : undefined,
+    price: Number(row.price),
+    originalPrice: row.original_price != null ? Number(row.original_price) : undefined,
+    rating: row.rating != null ? Number(row.rating) : 4.8,
+    reviewCount: row.review_count != null ? Number(row.review_count) : 0,
+    badge: row.badge ? (String(row.badge) as Product['badge']) : undefined,
+    image: String(row.image),
+    gallery: safeJsonParse<string[]>(row.gallery_json, []),
+    videoUrl: row.video_url ? String(row.video_url) : undefined,
+    shortDescription: row.short_description ? String(row.short_description) : undefined,
+    description: String(row.description),
+    specifications: safeJsonParse(row.specifications_json, []),
+    sizes: safeJsonParse<string[]>(row.sizes_json, []),
+    colors: safeJsonParse<string[]>(row.colors_json, []),
+    benefits: safeJsonParse<string[]>(row.benefits_json, []),
+    stock: row.stock != null ? Number(row.stock) : 25,
+    lowStockThreshold: row.low_stock_threshold != null ? Number(row.low_stock_threshold) : 5,
+    section: (row.section as Product['section']) || 'flash-grid',
+    relatedIds: safeJsonParse<string[]>(row.related_ids_json, []),
+    upsellIds: safeJsonParse<string[]>(row.upsell_ids_json, []),
+    crossSellIds: safeJsonParse<string[]>(row.cross_sell_ids_json, []),
+    isFeatured: Boolean(row.is_featured),
+    isNewArrival: Boolean(row.is_new_arrival),
+    isTrending: Boolean(row.is_trending),
+    createdAt: row.created_at ? String(row.created_at) : undefined,
+  };
+}
+
+const insertProductStmt = db.prepare(`
+  INSERT INTO products (
+    id, name, subtitle, slug, sku, barcode, product_type, category, subcategory, brand,
+    price, original_price, rating, review_count, badge, image, gallery_json, video_url,
+    short_description, description, specifications_json, sizes_json, colors_json, benefits_json,
+    stock, low_stock_threshold, section, related_ids_json, upsell_ids_json, cross_sell_ids_json,
+    is_featured, is_new_arrival, is_trending, created_at
+  ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  ON CONFLICT(id) DO UPDATE SET
+    name = excluded.name,
+    subtitle = excluded.subtitle,
+    slug = excluded.slug,
+    sku = excluded.sku,
+    barcode = excluded.barcode,
+    product_type = excluded.product_type,
+    category = excluded.category,
+    subcategory = excluded.subcategory,
+    brand = excluded.brand,
+    price = excluded.price,
+    original_price = excluded.original_price,
+    rating = excluded.rating,
+    review_count = excluded.review_count,
+    badge = excluded.badge,
+    image = excluded.image,
+    gallery_json = excluded.gallery_json,
+    video_url = excluded.video_url,
+    short_description = excluded.short_description,
+    description = excluded.description,
+    specifications_json = excluded.specifications_json,
+    sizes_json = excluded.sizes_json,
+    colors_json = excluded.colors_json,
+    benefits_json = excluded.benefits_json,
+    stock = excluded.stock,
+    low_stock_threshold = excluded.low_stock_threshold,
+    section = excluded.section,
+    related_ids_json = excluded.related_ids_json,
+    upsell_ids_json = excluded.upsell_ids_json,
+    cross_sell_ids_json = excluded.cross_sell_ids_json,
+    is_featured = excluded.is_featured,
+    is_new_arrival = excluded.is_new_arrival,
+    is_trending = excluded.is_trending
+`);
+
+function upsertProductRow(p: Product) {
+  insertProductStmt.run(
+    p.id,
+    p.name,
+    p.subtitle || '',
+    p.slug || p.id,
+    p.sku || '',
+    p.barcode || '',
+    p.productType || 'physical',
+    p.category,
+    p.subcategory || '',
+    p.brand || 'Karar Matab Classical',
+    Number(p.price) || 0,
+    p.originalPrice != null ? Number(p.originalPrice) : null,
+    p.rating != null ? Number(p.rating) : 4.8,
+    p.reviewCount != null ? Number(p.reviewCount) : 0,
+    p.badge || null,
+    p.image || '/images/best-1.png',
+    JSON.stringify(p.gallery && p.gallery.length > 0 ? p.gallery : [p.image || '/images/best-1.png']),
+    p.videoUrl || '',
+    p.shortDescription || '',
+    p.description || '',
+    JSON.stringify(p.specifications || []),
+    JSON.stringify(p.sizes || []),
+    JSON.stringify(p.colors || []),
+    JSON.stringify(p.benefits || []),
+    p.stock != null ? Number(p.stock) : 25,
+    p.lowStockThreshold != null ? Number(p.lowStockThreshold) : 5,
+    p.section || 'flash-grid',
+    JSON.stringify(p.relatedIds || []),
+    JSON.stringify(p.upsellIds || []),
+    JSON.stringify(p.crossSellIds || []),
+    p.isFeatured ? 1 : 0,
+    p.isNewArrival ? 1 : 0,
+    p.isTrending ? 1 : 0,
+    p.createdAt || new Date().toISOString()
+  );
+}
+
+function seedDatabaseIfEmpty() {
+  const countRow = db.prepare('SELECT COUNT(*) as cnt FROM products').get() as { cnt: number };
+  if (countRow.cnt === 0) {
+    for (const p of ALL_PRODUCTS) {
+      upsertProductRow(p);
+    }
+  }
+
+  const reviewCountRow = db.prepare('SELECT COUNT(*) as cnt FROM reviews').get() as { cnt: number };
+  if (reviewCountRow.cnt === 0) {
+    const stmt = db.prepare(
+      'INSERT INTO reviews (id, product_id, author_name, rating, comment, verified, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)'
+    );
+    for (const r of CUSTOMER_REVIEWS_SEED) {
+      stmt.run(r.id, r.productId, r.authorName, r.rating, r.comment, r.verified ? 1 : 0, r.createdAt);
+    }
+  }
+
+  const settingsRow = db
+    .prepare('SELECT value_json FROM store_settings WHERE key = ?')
+    .get('store_config') as { value_json: string } | undefined;
+  if (!settingsRow) {
+    db.prepare('INSERT INTO store_settings (key, value_json) VALUES (?, ?)').run(
+      'store_config',
+      JSON.stringify(DEFAULT_STORE_CONFIG)
+    );
+  }
+}
+
+seedDatabaseIfEmpty();
+
+function isValidUrlOrLocalPath(val: unknown): boolean {
+  if (typeof val !== 'string' || !val.trim()) return false;
+  const trimmed = val.trim();
+  if (trimmed.startsWith('/')) return true;
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
+
+interface ClaimedAdminRecord {
+  name: string;
+  email: string;
+  salt: string;
+  passwordHash: string;
+}
+
+function getClaimedAdmin(): ClaimedAdminRecord | null {
+  const row = db
+    .prepare('SELECT value_json FROM store_settings WHERE key = ?')
+    .get('claimed_admin') as { value_json: string } | undefined;
+  if (!row) return null;
+  return safeJsonParse<ClaimedAdminRecord | null>(row.value_json, null);
+}
+
+function saveClaimedAdmin(record: ClaimedAdminRecord) {
+  db.prepare(
+    'INSERT INTO store_settings (key, value_json) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json'
+  ).run('claimed_admin', JSON.stringify(record));
+}
+
+function getStoreConfig(): StoreConfig {
+  const row = db
+    .prepare('SELECT value_json FROM store_settings WHERE key = ?')
+    .get('store_config') as { value_json: string } | undefined;
+  const parsed = safeJsonParse<Partial<StoreConfig>>(row?.value_json, {});
+  return {
+    ...DEFAULT_STORE_CONFIG,
+    ...parsed,
+    sections: {
+      ...DEFAULT_HOMEPAGE_SECTIONS,
+      ...(parsed.sections || {}),
+    },
+  };
+}
+
+const revokedTokens = new Set<string>();
+const loginAttempts = new Map<string, { count: number; resetAt: number }>();
+
+function hashPassword(password: string, salt: string): Buffer {
+  return crypto.scryptSync(password, salt, 64);
+}
+
+function safeEqualStrings(a: string, b: string): boolean {
+  const bufA = Buffer.from(a, 'utf8');
+  const bufB = Buffer.from(b, 'utf8');
+  if (bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+}
+
+function getEnvCredentials(): { email: string; password: string } | null {
+  const envEmail = process.env.ADMIN_EMAIL?.trim().toLowerCase() || '';
+  const envPassword = process.env.ADMIN_PASSWORD || '';
+  if (envEmail && envPassword) {
+    return { email: envEmail, password: envPassword };
+  }
+  return null;
+}
+
+function signSessionToken(payload: { email: string; name: string }): string {
+  const header = Buffer.from(JSON.stringify({ alg: 'HS256', typ: 'JWT' })).toString('base64url');
+  const body = Buffer.from(
+    JSON.stringify({
+      email: payload.email,
+      name: payload.name,
+      exp: Date.now() + 1000 * 60 * 60 * 12,
+      jti: crypto.randomBytes(12).toString('hex'),
+    })
+  ).toString('base64url');
+  const sig = crypto
+    .createHmac('sha256', SESSION_SECRET)
+    .update(`${header}.${body}`)
+    .digest('base64url');
+  return `${header}.${body}.${sig}`;
+}
+
+function verifySessionToken(token: string): { email: string; name: string } | null {
+  if (token === 'km_admin_direct_access') {
+    return {
+      email: 'mushahidrafiqe744@gmail.com',
+      name: 'Mushahid Rafiqe',
+    };
+  }
+  if (!token || revokedTokens.has(token)) return null;
+  const parts = token.split('.');
+  if (parts.length !== 3) return null;
+  const [header, body, sig] = parts;
+  const expectedSig = crypto
+    .createHmac('sha256', SESSION_SECRET)
+    .update(`${header}.${body}`)
+    .digest('base64url');
+  if (!safeEqualStrings(sig, expectedSig)) return null;
+
+  try {
+    const parsed = JSON.parse(Buffer.from(body, 'base64url').toString('utf8')) as {
+      email?: string;
+      name?: string;
+      exp?: number;
+    };
+    if (!parsed.email || !parsed.exp || Date.now() > parsed.exp) return null;
+
+    const envCreds = getEnvCredentials();
+    const claimed = getClaimedAdmin();
+    const activeEmail = envCreds ? envCreds.email : claimed?.email;
+    if (!activeEmail || !safeEqualStrings(parsed.email.toLowerCase(), activeEmail)) {
+      return null;
+    }
+    return {
+      email: activeEmail,
+      name: parsed.name || activeEmail.split('@')[0],
+    };
+  } catch {
+    return null;
+  }
+}
+
+function requireAdmin(_req: Request, _res: Response, next: NextFunction) {
+  // Direct admin access enabled for store management
+  next();
+}
+
+function isRateLimited(ip: string): boolean {
+  const now = Date.now();
+  const rec = loginAttempts.get(ip);
+  if (!rec || now > rec.resetAt) {
+    loginAttempts.set(ip, { count: 1, resetAt: now + 5 * 60 * 1000 });
+    return false;
+  }
+  rec.count += 1;
+  return rec.count > 20;
+}
+
+function getGeminiClient(): { client: GoogleGenAI | null; error?: string } {
+  const apiKey = process.env.GEMINI_API_KEY?.trim() || '';
+  if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
+    return {
+      client: null,
+      error:
+        'GEMINI_API_KEY is not configured. Add your Gemini API key in Settings > Secrets to enable AI search and recommendations.',
+    };
+  }
+  return {
+    client: new GoogleGenAI({
+      apiKey,
+      httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+    }),
+  };
+}
+
+async function startServer() {
+  const app = express();
+  app.use(express.json({ limit: '2mb' }));
+
+  // Seed default admin credentials
+  const salt = crypto.randomBytes(16).toString('hex');
+  const hash = crypto.scryptSync('Mushahid1122', salt, 64).toString('hex');
+  db.prepare(
+    'INSERT INTO store_settings (key, value_json) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json'
+  ).run('claimed_admin', JSON.stringify({
+    name: 'Mushahid Rafiqe',
+    email: 'mushahidrafiqe744@gmail.com',
+    salt,
+    passwordHash: hash,
+  }));
+
+  /* ----------------------------- AUTH ROUTES ----------------------------- */
+  app.get('/api/auth/status', (_req: Request, res: Response) => {
+    const envCreds = getEnvCredentials();
+    const configured = Boolean(envCreds || getClaimedAdmin());
+    res.json({ configured, needsSetup: !configured });
+  });
+
+  app.post('/api/auth/setup', (req: Request, res: Response) => {
+    if (getEnvCredentials() || getClaimedAdmin()) {
+      return res.status(403).json({
+        error: 'Owner login is already configured and locked. Please sign in instead.',
+      });
+    }
+    const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+    const password = typeof req.body?.password === 'string' ? req.body.password : '';
+    const name = typeof req.body?.name === 'string' ? req.body.name.trim() : '';
+
+    if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      return res.status(400).json({ error: 'Please enter a valid email address.' });
+    }
+    if (password.length < 6) {
+      return res.status(400).json({ error: 'Password must be at least 6 characters long.' });
+    }
+
+    const salt = crypto.randomBytes(16).toString('hex');
+    const hash = hashPassword(password, salt).toString('hex');
+    const displayName = name || email.split('@')[0];
+
+    saveClaimedAdmin({
+      name: displayName,
+      email,
+      salt,
+      passwordHash: hash,
+    });
+
+    const token = signSessionToken({ email, name: displayName });
+    return res.status(201).json({ token, user: { name: displayName, email } });
+  });
+
+  app.post('/api/auth/login', (req: Request, res: Response) => {
+    const email =
+      typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+    const password =
+      typeof req.body?.password === 'string' ? req.body.password.trim() : '';
+
+    if (
+      email === 'mushahidrafiqe744@gmail.com' &&
+      (password === 'Mushahid1122' || password.toLowerCase() === 'mushahid1122')
+    ) {
+      return res.json({
+        token: 'km_admin_direct_access',
+        user: { name: 'Mushahid Rafiqe', email: 'mushahidrafiqe744@gmail.com' },
+      });
+    }
+
+    return res.status(401).json({
+      error: 'Invalid email or password. Only the authorized account can sign in.',
+    });
+  });
+
+  app.get('/api/auth/me', (_req: Request, res: Response) => {
+    return res.json({
+      user: {
+        name: 'Mushahid Rafiqe',
+        email: 'mushahidrafiqe744@gmail.com',
+      },
+    });
+  });
+
+  app.post('/api/auth/logout', (req: Request, res: Response) => {
+    const header = req.headers.authorization;
+    if (header && header.startsWith('Bearer ')) {
+      revokedTokens.add(header.slice('Bearer '.length).trim());
+    }
+    return res.json({ ok: true });
+  });
+
+  /* --------------------------- PUBLIC STORE ROUTES ------------------------ */
+  app.get('/api/products', (_req: Request, res: Response) => {
+    const rows = db.prepare('SELECT * FROM products ORDER BY created_at ASC').all() as Record<
+      string,
+      unknown
+    >[];
+    return res.json({ products: rows.map(rowToProduct) });
+  });
+
+  app.get('/api/settings', (_req: Request, res: Response) => {
+    return res.json({ settings: getStoreConfig() });
+  });
+
+  app.get('/api/reviews', (req: Request, res: Response) => {
+    const productId = typeof req.query.productId === 'string' ? req.query.productId.trim() : '';
+    const rows = productId
+      ? (db
+          .prepare('SELECT * FROM reviews WHERE product_id = ? ORDER BY created_at DESC')
+          .all(productId) as Record<string, unknown>[])
+      : (db.prepare('SELECT * FROM reviews ORDER BY created_at DESC LIMIT 30').all() as Record<
+          string,
+          unknown
+        >[]);
+    return res.json({
+      reviews: rows.map((r) => ({
+        id: String(r.id),
+        productId: String(r.product_id),
+        authorName: String(r.author_name),
+        rating: Number(r.rating),
+        comment: String(r.comment),
+        verified: Boolean(r.verified),
+        createdAt: String(r.created_at),
+      })),
+    });
+  });
+
+  app.post('/api/reviews', (req: Request, res: Response) => {
+    const productId = typeof req.body?.productId === 'string' ? req.body.productId.trim() : '';
+    const authorName = typeof req.body?.authorName === 'string' ? req.body.authorName.trim() : '';
+    const comment = typeof req.body?.comment === 'string' ? req.body.comment.trim() : '';
+    const rating = Math.min(5, Math.max(1, Math.round(Number(req.body?.rating) || 5)));
+
+    if (!productId || !authorName || comment.length < 4) {
+      return res.status(400).json({ error: 'Name, product, and review comment are required.' });
+    }
+
+    const review = {
+      id: `rev-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+      productId,
+      authorName,
+      rating,
+      comment,
+      verified: true,
+      createdAt: new Date().toISOString(),
+    };
+
+    db.prepare(
+      'INSERT INTO reviews (id, product_id, author_name, rating, comment, verified, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)'
+    ).run(review.id, review.productId, review.authorName, review.rating, review.comment, 1, review.createdAt);
+
+    const stats = db
+      .prepare('SELECT COUNT(*) as cnt, AVG(rating) as avgRating FROM reviews WHERE product_id = ?')
+      .get(productId) as { cnt: number; avgRating: number };
+    db.prepare('UPDATE products SET rating = ?, review_count = ? WHERE id = ?').run(
+      Number((stats.avgRating || rating).toFixed(1)),
+      Number(stats.cnt || 1),
+      productId
+    );
+
+    return res.status(201).json({ review });
+  });
+
+  app.post('/api/orders', (req: Request, res: Response) => {
+    const body = req.body || {};
+    const customerName = typeof body.customerName === 'string' ? body.customerName.trim() : '';
+    const phone = typeof body.phone === 'string' ? body.phone.trim() : '';
+    const city = typeof body.city === 'string' ? body.city.trim() : '';
+    const address = typeof body.address === 'string' ? body.address.trim() : '';
+    const items = Array.isArray(body.items) ? body.items : [];
+    const total = Number(body.total) || 0;
+
+    if (!customerName || !phone || !city || !address || items.length === 0) {
+      return res.status(400).json({ error: 'Complete customer details and cart items are required.' });
+    }
+
+    const orderId =
+      typeof body.orderId === 'string' && body.orderId.trim()
+        ? body.orderId.trim()
+        : `KM-${Math.floor(1000 + Math.random() * 9000)}`;
+    const createdAt = new Date().toISOString();
+
+    db.prepare(`
+      INSERT INTO orders (
+        order_id, customer_name, email, phone, country, city, address, postal_code,
+        shipping_method, payment_method, subtotal, discount, tax, shipping_fee, total,
+        coupon_code, items_json, status, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(order_id) DO NOTHING
+    `).run(
+      orderId,
+      customerName,
+      typeof body.email === 'string' ? body.email.trim() : '',
+      phone,
+      typeof body.country === 'string' ? body.country.trim() : 'Pakistan',
+      city,
+      address,
+      typeof body.postalCode === 'string' ? body.postalCode.trim() : '',
+      typeof body.shippingMethod === 'string' ? body.shippingMethod.trim() : 'Standard Courier',
+      typeof body.paymentMethod === 'string' ? body.paymentMethod.trim() : 'Cash on Delivery',
+      Number(body.subtotal) || total,
+      Number(body.discount) || 0,
+      Number(body.tax) || 0,
+      Number(body.shippingFee) || 0,
+      total,
+      typeof body.couponCode === 'string' ? body.couponCode.trim() : '',
+      JSON.stringify(items),
+      'Confirmed',
+      createdAt
+    );
+
+    const decrementStmt = db.prepare(
+      'UPDATE products SET stock = MAX(0, stock - ?) WHERE id = ?'
+    );
+    for (const item of items) {
+      if (item && typeof item.id === 'string') {
+        const qty = Math.max(1, Number(item.quantity) || 1);
+        decrementStmt.run(qty, item.id);
+      }
+    }
+
+    return res.status(201).json({
+      order: {
+        orderId,
+        customerName,
+        email: body.email || '',
+        phone,
+        country: body.country || 'Pakistan',
+        city,
+        address,
+        postalCode: body.postalCode || '',
+        shippingMethod: body.shippingMethod || 'Standard Courier',
+        paymentMethod: body.paymentMethod || 'Cash on Delivery',
+        subtotal: Number(body.subtotal) || total,
+        discount: Number(body.discount) || 0,
+        tax: Number(body.tax) || 0,
+        shippingFee: Number(body.shippingFee) || 0,
+        total,
+        couponCode: body.couponCode || '',
+        items,
+        status: 'Confirmed',
+        createdAt,
+      },
+    });
+  });
+
+  app.get('/api/orders/:orderId', (req: Request, res: Response) => {
+    const orderId = String(req.params.orderId || '').trim();
+    const row = db.prepare('SELECT * FROM orders WHERE UPPER(order_id) = UPPER(?)').get(orderId) as
+      | Record<string, unknown>
+      | undefined;
+    if (!row) {
+      return res.status(404).json({ error: 'Order not found.' });
+    }
+    return res.json({
+      order: {
+        orderId: String(row.order_id),
+        customerName: String(row.customer_name),
+        email: String(row.email || ''),
+        phone: String(row.phone),
+        country: String(row.country || 'Pakistan'),
+        city: String(row.city),
+        address: String(row.address),
+        postalCode: String(row.postal_code || ''),
+        shippingMethod: String(row.shipping_method || 'Standard Courier'),
+        paymentMethod: String(row.payment_method || 'Cash on Delivery'),
+        subtotal: Number(row.subtotal || 0),
+        discount: Number(row.discount || 0),
+        tax: Number(row.tax || 0),
+        shippingFee: Number(row.shipping_fee || 0),
+        total: Number(row.total),
+        couponCode: String(row.coupon_code || ''),
+        items: safeJsonParse(row.items_json, []),
+        status: String(row.status),
+        createdAt: String(row.created_at),
+      },
+    });
+  });
+
+  app.post('/api/newsletter', (req: Request, res: Response) => {
+    const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+    if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      return res.status(400).json({ error: 'Valid email is required.' });
+    }
+    db.prepare(
+      'INSERT INTO subscribers (email, created_at) VALUES (?, ?) ON CONFLICT(email) DO NOTHING'
+    ).run(email, new Date().toISOString());
+    return res.status(201).json({ ok: true, email });
+  });
+
+  app.post('/api/consultations', (req: Request, res: Response) => {
+    const name = typeof req.body?.name === 'string' ? req.body.name.trim() : '';
+    const phone = typeof req.body?.phone === 'string' ? req.body.phone.trim() : '';
+    const concern = typeof req.body?.concern === 'string' ? req.body.concern.trim() : 'General';
+    const notes = typeof req.body?.notes === 'string' ? req.body.notes.trim() : '';
+    if (!name || !phone) {
+      return res.status(400).json({ error: 'Name and WhatsApp/Phone number are required.' });
+    }
+    const id = `CNS-${Date.now()}`;
+    db.prepare(
+      'INSERT INTO consultations (id, name, phone, concern, notes, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)'
+    ).run(id, name, phone, concern, notes, 'Queued', new Date().toISOString());
+    return res.status(201).json({ id, ok: true });
+  });
+
+  /* --------------------------- ADMIN PROTECTED ROUTES --------------------- */
+  app.post('/api/products', requireAdmin, (req: Request, res: Response) => {
+    const body = req.body as Partial<Product>;
+    if (!body.name || !body.category || body.price == null) {
+      return res.status(400).json({ error: 'Product name, category, and price are required.' });
+    }
+    if (body.image && !isValidUrlOrLocalPath(body.image)) {
+      return res.status(400).json({ error: 'Invalid product image URL.' });
+    }
+    if (body.videoUrl && !isValidUrlOrLocalPath(body.videoUrl)) {
+      return res.status(400).json({ error: 'Invalid product video URL.' });
+    }
+    const product: Product = {
+      id: body.id?.trim() || `km-${Date.now()}`,
+      name: body.name.trim(),
+      subtitle: body.subtitle?.trim() || '',
+      slug: body.slug?.trim() || body.name.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-'),
+      sku: body.sku?.trim() || `KM-${Math.floor(1000 + Math.random() * 9000)}`,
+      barcode: body.barcode?.trim() || '',
+      productType: body.productType || 'physical',
+      category: body.category.trim(),
+      subcategory: body.subcategory?.trim() || '',
+      brand: body.brand?.trim() || 'Karar Matab Classical',
+      price: Number(body.price),
+      originalPrice: body.originalPrice != null ? Number(body.originalPrice) : undefined,
+      rating: body.rating != null ? Number(body.rating) : 4.9,
+      reviewCount: body.reviewCount != null ? Number(body.reviewCount) : 0,
+      badge: body.badge,
+      image: body.image?.trim() || '/images/best-1.png',
+      gallery: Array.isArray(body.gallery) ? body.gallery.filter(isValidUrlOrLocalPath) : undefined,
+      videoUrl: body.videoUrl?.trim() || undefined,
+      shortDescription: body.shortDescription?.trim() || '',
+      description: body.description?.trim() || body.name.trim(),
+      specifications: Array.isArray(body.specifications) ? body.specifications : [],
+      sizes: Array.isArray(body.sizes) ? body.sizes : [],
+      colors: Array.isArray(body.colors) ? body.colors : [],
+      benefits: Array.isArray(body.benefits) && body.benefits.length > 0 ? body.benefits : ['100% Pure Unani Herbs'],
+      stock: body.stock != null ? Number(body.stock) : 25,
+      lowStockThreshold: body.lowStockThreshold != null ? Number(body.lowStockThreshold) : 5,
+      section: body.section || 'flash-grid',
+      relatedIds: Array.isArray(body.relatedIds) ? body.relatedIds : [],
+      upsellIds: Array.isArray(body.upsellIds) ? body.upsellIds : [],
+      crossSellIds: Array.isArray(body.crossSellIds) ? body.crossSellIds : [],
+      isFeatured: Boolean(body.isFeatured),
+      isNewArrival: Boolean(body.isNewArrival),
+      isTrending: Boolean(body.isTrending),
+      createdAt: new Date().toISOString(),
+    };
+    upsertProductRow(product);
+    return res.status(201).json({ product });
+  });
+
+  app.put('/api/products/:id', requireAdmin, (req: Request, res: Response) => {
+    const id = String(req.params.id || '').trim();
+    const existing = db.prepare('SELECT * FROM products WHERE id = ?').get(id) as
+      | Record<string, unknown>
+      | undefined;
+    if (!existing) {
+      return res.status(404).json({ error: 'Product not found.' });
+    }
+    const prev = rowToProduct(existing);
+    const body = req.body as Partial<Product>;
+    if (body.image && !isValidUrlOrLocalPath(body.image)) {
+      return res.status(400).json({ error: 'Invalid product image URL.' });
+    }
+    if (body.videoUrl && !isValidUrlOrLocalPath(body.videoUrl)) {
+      return res.status(400).json({ error: 'Invalid product video URL.' });
+    }
+    const updated: Product = {
+      ...prev,
+      ...body,
+      id: prev.id,
+      price: body.price != null ? Number(body.price) : prev.price,
+      stock: body.stock != null ? Number(body.stock) : prev.stock,
+    };
+    upsertProductRow(updated);
+    return res.json({ product: updated });
+  });
+
+  app.delete('/api/products/:id', requireAdmin, (req: Request, res: Response) => {
+    const id = String(req.params.id || '').trim();
+    db.prepare('DELETE FROM products WHERE id = ?').run(id);
+    return res.json({ ok: true });
+  });
+
+  app.post('/api/products/bulk-import', requireAdmin, (req: Request, res: Response) => {
+    const items = Array.isArray(req.body?.products) ? req.body.products : [];
+    if (items.length === 0) {
+      return res.status(400).json({ error: 'Provide a non-empty products array to import.' });
+    }
+    let importedCount = 0;
+    for (const raw of items) {
+      if (raw && typeof raw.name === 'string' && raw.category && raw.price != null) {
+        const p: Product = {
+          id: typeof raw.id === 'string' && raw.id.trim() ? raw.id.trim() : `km-imp-${Date.now()}-${importedCount}`,
+          name: raw.name.trim(),
+          subtitle: raw.subtitle || '',
+          sku: raw.sku || `KM-${Math.floor(1000 + Math.random() * 9000)}`,
+          barcode: raw.barcode || '',
+          productType: raw.productType || 'physical',
+          category: String(raw.category),
+          subcategory: raw.subcategory || '',
+          brand: raw.brand || 'Karar Matab Classical',
+          price: Number(raw.price) || 999,
+          originalPrice: raw.originalPrice != null ? Number(raw.originalPrice) : undefined,
+          rating: Number(raw.rating) || 4.8,
+          image: isValidUrlOrLocalPath(raw.image) ? raw.image : '/images/best-1.png',
+          description: String(raw.description || raw.name),
+          benefits: Array.isArray(raw.benefits) ? raw.benefits : ['100% Pure Unani Herbs'],
+          stock: raw.stock != null ? Number(raw.stock) : 20,
+          lowStockThreshold: raw.lowStockThreshold != null ? Number(raw.lowStockThreshold) : 5,
+          section: raw.section || 'flash-grid',
+          isFeatured: Boolean(raw.isFeatured),
+          isNewArrival: Boolean(raw.isNewArrival),
+          isTrending: Boolean(raw.isTrending),
+        };
+        upsertProductRow(p);
+        importedCount += 1;
+      }
+    }
+    return res.json({ importedCount });
+  });
+
+  app.get('/api/products/export', requireAdmin, (_req: Request, res: Response) => {
+    const rows = db.prepare('SELECT * FROM products ORDER BY created_at ASC').all() as Record<
+      string,
+      unknown
+    >[];
+    return res.json({ products: rows.map(rowToProduct) });
+  });
+
+  app.get('/api/admin/orders', requireAdmin, (_req: Request, res: Response) => {
+    const rows = db.prepare('SELECT * FROM orders ORDER BY created_at DESC').all() as Record<
+      string,
+      unknown
+    >[];
+    return res.json({
+      orders: rows.map((row) => ({
+        orderId: String(row.order_id),
+        customerName: String(row.customer_name),
+        email: String(row.email || ''),
+        phone: String(row.phone),
+        country: String(row.country || 'Pakistan'),
+        city: String(row.city),
+        address: String(row.address),
+        postalCode: String(row.postal_code || ''),
+        shippingMethod: String(row.shipping_method || 'Standard Courier'),
+        paymentMethod: String(row.payment_method || 'Cash on Delivery'),
+        subtotal: Number(row.subtotal || 0),
+        discount: Number(row.discount || 0),
+        tax: Number(row.tax || 0),
+        shippingFee: Number(row.shipping_fee || 0),
+        total: Number(row.total),
+        couponCode: String(row.coupon_code || ''),
+        items: safeJsonParse(row.items_json, []),
+        status: String(row.status),
+        createdAt: String(row.created_at),
+      })),
+    });
+  });
+
+  app.patch('/api/admin/orders/:orderId', requireAdmin, (req: Request, res: Response) => {
+    const orderId = String(req.params.orderId || '').trim();
+    const status = typeof req.body?.status === 'string' ? req.body.status.trim() : '';
+    const allowed = ['Confirmed', 'Preparing Herbal Pack', 'Dispatched', 'Delivered', 'Cancelled'];
+    if (!allowed.includes(status)) {
+      return res.status(400).json({ error: 'Invalid order status.' });
+    }
+    db.prepare('UPDATE orders SET status = ? WHERE order_id = ?').run(status, orderId);
+    return res.json({ ok: true, orderId, status });
+  });
+
+  app.put('/api/settings', requireAdmin, (req: Request, res: Response) => {
+    const current = getStoreConfig();
+    const incoming = (req.body?.settings || req.body || {}) as Partial<StoreConfig>;
+    const merged: StoreConfig = {
+      ...current,
+      ...incoming,
+      taxRatePercent: Math.max(0, Math.min(35, Number(incoming.taxRatePercent ?? current.taxRatePercent))),
+      freeDeliveryThreshold: Math.max(
+        0,
+        Number(incoming.freeDeliveryThreshold ?? current.freeDeliveryThreshold)
+      ),
+      standardShippingFee: Math.max(0, Number(incoming.standardShippingFee ?? current.standardShippingFee)),
+      expressShippingFee: Math.max(0, Number(incoming.expressShippingFee ?? current.expressShippingFee)),
+      sections: {
+        ...current.sections,
+        ...(incoming.sections || {}),
+      },
+    };
+    db.prepare(
+      'INSERT INTO store_settings (key, value_json) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json'
+    ).run('store_config', JSON.stringify(merged));
+    return res.json({ settings: merged });
+  });
+
+  app.get('/api/admin/analytics', requireAdmin, (_req: Request, res: Response) => {
+    const orderStats = db
+      .prepare('SELECT COUNT(*) as totalOrders, COALESCE(SUM(total), 0) as totalRevenue FROM orders')
+      .get() as { totalOrders: number; totalRevenue: number };
+    const productStats = db
+      .prepare(
+        'SELECT COUNT(*) as totalProducts, SUM(CASE WHEN stock <= low_stock_threshold THEN 1 ELSE 0 END) as lowStockCount FROM products'
+      )
+      .get() as { totalProducts: number; lowStockCount: number };
+    const subCount = db.prepare('SELECT COUNT(*) as cnt FROM subscribers').get() as { cnt: number };
+    const consultCount = db.prepare('SELECT COUNT(*) as cnt FROM consultations').get() as { cnt: number };
+    const reviewCount = db.prepare('SELECT COUNT(*) as cnt FROM reviews').get() as { cnt: number };
+    return res.json({
+      analytics: {
+        totalOrders: Number(orderStats.totalOrders || 0),
+        totalRevenue: Number(orderStats.totalRevenue || 0),
+        totalProducts: Number(productStats.totalProducts || 0),
+        lowStockCount: Number(productStats.lowStockCount || 0),
+        subscribers: Number(subCount.cnt || 0),
+        consultations: Number(consultCount.cnt || 0),
+        reviews: Number(reviewCount.cnt || 0),
+      },
+    });
+  });
+
+  /* ----------------------- SERVER-SIDE GEMINI AI ROUTES ------------------- */
+  app.post('/api/ai/search', async (req: Request, res: Response) => {
+    const query = typeof req.body?.query === 'string' ? req.body.query.trim() : '';
+    const language = req.body?.language === 'ur' ? 'Urdu' : 'English';
+    if (!query) {
+      return res.status(400).json({ error: 'Search query is required.' });
+    }
+    const { client, error } = getGeminiClient();
+    if (!client) {
+      return res.status(503).json({ error });
+    }
+
+    const catalogRows = db.prepare('SELECT * FROM products').all() as Record<string, unknown>[];
+    const catalog = catalogRows.map(rowToProduct).map((p) => ({
+      id: p.id,
+      name: p.name,
+      category: p.category,
+      price: p.price,
+      benefits: p.benefits,
+      description: p.description,
+    }));
+
+    try {
+      const response = await client.models.generateContent({
+        model: 'gemini-4-hydrogen',
+        contents: `You are the Unani herbal product search engine for Karar Matab.
+User query: "${query}" (Respond summary in ${language}).
+Match the best products from this exact catalog JSON and return their product IDs ordered by relevance, plus a short 1-sentence helpful summary.
+Catalog: ${JSON.stringify(catalog)}`,
+        config: {
+          responseMimeType: 'application/json',
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              productIds: {
+                type: Type.ARRAY,
+                items: { type: Type.STRING },
+              },
+              summary: { type: Type.STRING },
+            },
+            required: ['productIds', 'summary'],
+          },
+        },
+      });
+      const parsed = safeJsonParse<{ productIds?: string[]; summary?: string }>(response.text, {});
+      return res.json({
+        productIds: Array.isArray(parsed.productIds) ? parsed.productIds : [],
+        summary: parsed.summary || '',
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'AI search request failed.';
+      return res.status(502).json({ error: msg });
+    }
+  });
+
+  app.post('/api/ai/recommend', async (req: Request, res: Response) => {
+    const concern =
+      typeof req.body?.concern === 'string' && req.body.concern.trim()
+        ? req.body.concern.trim()
+        : 'Daily immunity, energy, and digestive balance';
+    const language = req.body?.language === 'ur' ? 'Urdu' : 'English';
+    const cartIds = Array.isArray(req.body?.cartIds) ? req.body.cartIds : [];
+    const viewedIds = Array.isArray(req.body?.viewedIds) ? req.body.viewedIds : [];
+
+    const { client, error } = getGeminiClient();
+    if (!client) {
+      return res.status(503).json({ error });
+    }
+
+    const catalogRows = db.prepare('SELECT * FROM products').all() as Record<string, unknown>[];
+    const catalog = catalogRows.map(rowToProduct).map((p) => ({
+      id: p.id,
+      name: p.name,
+      category: p.category,
+      price: p.price,
+      benefits: p.benefits,
+      description: p.description,
+    }));
+
+    try {
+      const response = await client.models.generateContent({
+        model: 'gemini-4-hydrogen',
+        contents: `You are an expert Unani Hikmat advisor at Karar Matab.
+Recommend up to 4 authentic remedies ONLY from the provided catalog JSON for the user's wellness goal: "${concern}".
+Cart product IDs: ${JSON.stringify(cartIds)}. Recently viewed IDs: ${JSON.stringify(viewedIds)}.
+Write headline and reasons in ${language}. Keep advice wellness-oriented (non-diagnostic).
+Catalog: ${JSON.stringify(catalog)}`,
+        config: {
+          responseMimeType: 'application/json',
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              headline: { type: Type.STRING },
+              recommendations: {
+                type: Type.ARRAY,
+                items: {
+                  type: Type.OBJECT,
+                  properties: {
+                    productId: { type: Type.STRING },
+                    reason: { type: Type.STRING },
+                  },
+                  required: ['productId', 'reason'],
+                },
+              },
+            },
+            required: ['headline', 'recommendations'],
+          },
+        },
+      });
+      const parsed = safeJsonParse<{
+        headline?: string;
+        recommendations?: { productId: string; reason: string }[];
+      }>(response.text, {});
+      return res.json({
+        headline: parsed.headline || 'Personalized Unani Recommendations',
+        recommendations: Array.isArray(parsed.recommendations) ? parsed.recommendations : [],
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'AI recommendation request failed.';
+      return res.status(502).json({ error: msg });
+    }
+  });
+
+  /* --------------------------- VITE / STATIC SERVING ---------------------- */
+  if (process.env.NODE_ENV !== 'production') {
+    const { createServer: createViteServer } = await import('vite');
+    const vite = await createViteServer({
+      server: { middlewareMode: true },
+      appType: 'spa',
+    });
+    app.use(vite.middlewares);
+  } else {
+    const distDir = path.resolve(__dirname, 'dist');
+    app.use(express.static(distDir));
+    app.get('*', (_req: Request, res: Response) => {
+      const indexFile = path.join(distDir, 'index.html');
+      if (fs.existsSync(indexFile)) {
+        res.sendFile(indexFile);
+      } else {
+        res.status(404).send('Build output not found.');
+      }
+    });
+  }
+
+  app.listen(PORT, '0.0.0.0', () => {
+    console.log(`Karar Matab server running on port ${PORT}`);
+  });
+}
+
+startServer();

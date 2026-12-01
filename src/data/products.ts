@@ -1,0 +1,1046 @@
+export type ProductType = 'simple' | 'variable' | 'digital' | 'physical';
+
+export interface ProductSpecification {
+  label: string;
+  value: string;
+}
+
+export interface Product {
+  id: string;
+  name: string;
+  subtitle?: string;
+  slug?: string;
+  sku?: string;
+  barcode?: string;
+  productType?: ProductType;
+  category: string;
+  subcategory?: string;
+  brand?: string;
+  price: number;
+  originalPrice?: number;
+  rating?: number;
+  reviewCount?: number;
+  badge?: 'OFFER' | 'BEST SELLER' | 'FLASH DEAL' | 'NEW' | 'TRENDING';
+  image: string;
+  gallery?: string[];
+  videoUrl?: string;
+  shortDescription?: string;
+  description: string;
+  specifications?: ProductSpecification[];
+  sizes?: string[];
+  colors?: string[];
+  benefits: string[];
+  stock?: number;
+  lowStockThreshold?: number;
+  section: 'bundle' | 'super' | 'bestselling-top' | 'buy-again' | 'flash-grid';
+  relatedIds?: string[];
+  upsellIds?: string[];
+  crossSellIds?: string[];
+  isFeatured?: boolean;
+  isNewArrival?: boolean;
+  isTrending?: boolean;
+  createdAt?: string;
+}
+
+export interface BasketDeal {
+  id: string;
+  name: string;
+  price: number;
+  originalPrice: number;
+  image: string;
+  defaultItems: string[];
+  description: string;
+}
+
+export interface UpcomingProduct {
+  id: string;
+  name: string;
+  image: string;
+  releaseNote: string;
+}
+
+export interface ProductReview {
+  id: string;
+  productId: string;
+  authorName: string;
+  rating: number;
+  comment: string;
+  verified: boolean;
+  createdAt: string;
+}
+
+export type HomepageSectionKey =
+  | 'announcementBar'
+  | 'hero'
+  | 'categories'
+  | 'todaysDeals'
+  | 'flashCountdown'
+  | 'customBaskets'
+  | 'trustBar'
+  | 'featuredProducts'
+  | 'bestsellingAndRecent'
+  | 'newArrivals'
+  | 'trendingProducts'
+  | 'flashGrid'
+  | 'recommendedProducts'
+  | 'aiRecommended'
+  | 'topBrands'
+  | 'customerReviews'
+  | 'upcomingFormulations'
+  | 'socialShowcase';
+
+export interface HomepageSectionsConfig {
+  announcementBar: boolean;
+  hero: boolean;
+  categories: boolean;
+  todaysDeals: boolean;
+  flashCountdown: boolean;
+  customBaskets: boolean;
+  trustBar: boolean;
+  featuredProducts: boolean;
+  bestsellingAndRecent: boolean;
+  newArrivals: boolean;
+  trendingProducts: boolean;
+  flashGrid: boolean;
+  recommendedProducts: boolean;
+  aiRecommended: boolean;
+  topBrands: boolean;
+  customerReviews: boolean;
+  upcomingFormulations: boolean;
+  socialShowcase: boolean;
+}
+
+export interface StoreConfig {
+  storeName: string;
+  announcementText: string;
+  currency: 'PKR' | 'USD' | 'AED';
+  taxRatePercent: number;
+  freeDeliveryThreshold: number;
+  standardShippingFee: number;
+  expressShippingFee: number;
+  flashSaleEndsAt: string;
+  whatsappNumber?: string;
+  supportEmail?: string;
+  sections: HomepageSectionsConfig;
+}
+
+export const DEFAULT_HOMEPAGE_SECTIONS: HomepageSectionsConfig = {
+  announcementBar: true,
+  hero: true,
+  categories: true,
+  todaysDeals: true,
+  flashCountdown: true,
+  customBaskets: true,
+  trustBar: true,
+  featuredProducts: true,
+  bestsellingAndRecent: true,
+  newArrivals: true,
+  trendingProducts: true,
+  flashGrid: true,
+  recommendedProducts: true,
+  aiRecommended: true,
+  topBrands: true,
+  customerReviews: true,
+  upcomingFormulations: true,
+  socialShowcase: true,
+};
+
+export const DEFAULT_STORE_CONFIG: StoreConfig = {
+  storeName: 'Karar Matab',
+  announcementText: 'Free Delivery Over Rs. 2000 | 100% Pure Unani Herbal Care',
+  currency: 'PKR',
+  taxRatePercent: 0,
+  freeDeliveryThreshold: 2000,
+  standardShippingFee: 200,
+  expressShippingFee: 350,
+  flashSaleEndsAt: new Date(Date.now() + 1000 * 60 * 60 * 36).toISOString(),
+  sections: DEFAULT_HOMEPAGE_SECTIONS,
+};
+
+export const CURRENCY_RATES: Record<'PKR' | 'USD' | 'AED', { symbol: string; multiplier: number }> = {
+  PKR: { symbol: 'Rs.', multiplier: 1 },
+  USD: { symbol: '$', multiplier: 0.0036 },
+  AED: { symbol: 'AED', multiplier: 0.0132 },
+};
+
+export function formatStorePrice(amountPkr: number, currency: 'PKR' | 'USD' | 'AED' = 'PKR'): string {
+  const cfg = CURRENCY_RATES[currency] || CURRENCY_RATES.PKR;
+  if (currency === 'PKR') {
+    return `Rs. ${Math.round(amountPkr).toLocaleString()}`;
+  }
+  const converted = amountPkr * cfg.multiplier;
+  return `${cfg.symbol} ${converted.toFixed(2)}`;
+}
+
+export const HERO_SLIDES = [
+  {
+    id: 'slide-1',
+    titleTop: 'Pure Hikmat,',
+    titleHighlight: 'Proven Relief',
+    badgeTop: 'FLAT',
+    badgeMain: '25%',
+    badgeBottom: 'OFF',
+    primaryCta: 'Shop Herbal Deals',
+    secondaryCta: 'Book Your Remedy Today!',
+    image: '/images/hero-herbs.png',
+  },
+  {
+    id: 'slide-2',
+    titleTop: '100% Pure Unani,',
+    titleHighlight: 'Daily Vitality',
+    badgeTop: 'SAVE',
+    badgeMain: '30%',
+    badgeBottom: 'NOW',
+    primaryCta: 'Shop Herbal Deals',
+    secondaryCta: 'Book Your Remedy Today!',
+    image: '/src/assets/images/hero_slide_unani_oils_1795867640787.jpg',
+  },
+  {
+    id: 'slide-3',
+    titleTop: 'Traditional Herbs,',
+    titleHighlight: 'Modern Care',
+    badgeTop: 'FREE',
+    badgeMain: 'COD',
+    badgeBottom: '2000+',
+    primaryCta: 'Shop Herbal Deals',
+    secondaryCta: 'Book Your Remedy Today!',
+    image: '/src/assets/images/hero_slide_immunity_jars_1795867639411.jpg',
+  },
+];
+
+export const HEALTH_CATEGORIES = [
+  { id: 'pain-gut', name: 'Piles & Gut Care', iconType: 'gut' as const },
+  { id: 'joint-pain', name: 'Joint & Pain Relief', iconType: 'joint' as const },
+  { id: 'mens-vitality', name: "Men's Vitality", iconType: 'vitality' as const },
+  { id: 'immunity', name: 'Immunity & Stamina', iconType: 'immunity' as const },
+  {
+    id: 'pure-herbs',
+    name: 'Pure Raw Herbs',
+    iconType: 'herbs-img' as const,
+    image: '/src/assets/images/cat_pure_raw_herbs_1795874986147.jpg',
+  },
+  { id: 'herbal-oils', name: 'Herbal Oils', iconType: 'oil' as const },
+];
+
+export const BUNDLE_DEALS: Product[] = [
+  {
+    id: 'bundle-1',
+    name: 'Complete Unani Trio Pack',
+    slug: 'complete-unani-trio-pack',
+    sku: 'KM-BND-001',
+    barcode: '896400100101',
+    productType: 'variable',
+    category: 'Immunity & Stamina',
+    subcategory: 'Wellness Bundles',
+    brand: 'Karar Matab Classical',
+    price: 1999,
+    originalPrice: 3000,
+    rating: 4.8,
+    reviewCount: 42,
+    image: '/images/bundle-1.png',
+    gallery: ['/images/bundle-1.png', '/images/best-2.png', '/images/best-3.png'],
+    section: 'bundle',
+    shortDescription: '3-jar botanical regimen for daily stamina & gut balance.',
+    description:
+      'Traditional 3-jar herbal formulation pack prepared with slow-infused botanicals for daily wellness and digestive balance.',
+    specifications: [
+      { label: 'Form', value: '3-Jar Herbal Combo' },
+      { label: 'Net Weight', value: '450g Total (150g x 3)' },
+      { label: 'Shelf Life', value: '24 Months' },
+      { label: 'Origin', value: 'Lahore, Pakistan' },
+    ],
+    sizes: ['Standard Pack (3 Jars)', 'Family Pack (6 Jars)'],
+    colors: ['Classic Amber Jar', 'Matte Herbal Pack'],
+    benefits: ['100% pure Unani herbs', 'Supports daily stamina & gut comfort', 'No artificial preservatives'],
+    stock: 28,
+    lowStockThreshold: 6,
+    relatedIds: ['bundle-2', 'best-2', 'buy-2'],
+    upsellIds: ['bundle-3', 'best-1'],
+    crossSellIds: ['super-1', 'buy-1'],
+    isFeatured: true,
+    isTrending: true,
+  },
+  {
+    id: 'bundle-2',
+    name: 'Family Wellness & Syrup Bundle',
+    slug: 'family-wellness-syrup-bundle',
+    sku: 'KM-BND-002',
+    barcode: '896400100102',
+    productType: 'variable',
+    category: 'Piles & Gut Care',
+    subcategory: 'Digestive Packs',
+    brand: 'Karar Matab Classical',
+    price: 1999,
+    originalPrice: 3150,
+    rating: 4.7,
+    reviewCount: 36,
+    image: '/images/bundle-2.png',
+    gallery: ['/images/bundle-2.png', '/images/super-1.png', '/images/flash-2.png'],
+    section: 'bundle',
+    shortDescription: 'Herbal syrups + 3 restorative capsules for family immunity.',
+    description:
+      'Comprehensive Unani family pack combining herbal syrups and natural capsules for immunity and throat comfort.',
+    specifications: [
+      { label: 'Includes', value: '1 Herbal Syrup + 3 Jar Packs' },
+      { label: 'Suitability', value: 'Adults & Seniors' },
+      { label: 'Formulation', value: 'Sugar-Balanced Unani Base' },
+    ],
+    sizes: ['Regular Family Bundle', 'Large Value Bundle'],
+    colors: ['Natural Botanical'],
+    benefits: ['Includes herbal syrup & 3 jars', 'Ideal for seasonal immunity', 'Authentic Karar Matab recipe'],
+    stock: 22,
+    lowStockThreshold: 5,
+    relatedIds: ['bundle-1', 'flash-2', 'buy-4'],
+    upsellIds: ['bundle-3'],
+    crossSellIds: ['super-2'],
+    isFeatured: true,
+  },
+  {
+    id: 'bundle-3',
+    name: 'Joint & Immunity Herbal Combo',
+    slug: 'joint-immunity-herbal-combo',
+    sku: 'KM-BND-003',
+    barcode: '896400100103',
+    productType: 'variable',
+    category: 'Joint & Pain Relief',
+    subcategory: 'Joint Care Packs',
+    brand: 'Dar-ul-Shifa Extracts',
+    price: 1999,
+    originalPrice: 3100,
+    rating: 4.8,
+    reviewCount: 51,
+    image: '/images/bundle-3.png',
+    gallery: ['/images/bundle-3.png', '/images/flash-4.png', '/images/super-2.png'],
+    section: 'bundle',
+    shortDescription: 'Warming herbal balm, capsules, and raw extracts for knee comfort.',
+    description:
+      'Targeted Unani blend pairing warming herbal balm, strengthening capsules, and raw botanical extracts.',
+    specifications: [
+      { label: 'Application', value: 'Oral Capsules + Topical Balm' },
+      { label: 'Course Duration', value: '30 Days' },
+      { label: 'Steroid Free', value: 'Yes — 100% Herbal' },
+    ],
+    sizes: ['30-Day Kit', '60-Day Intensive Kit'],
+    colors: ['Warming Herbal'],
+    benefits: ['Relieves stiffness & joint fatigue', 'Boosts natural recovery', 'Lab-tested purity'],
+    stock: 19,
+    lowStockThreshold: 5,
+    relatedIds: ['flash-4', 'flash-1', 'super-2'],
+    upsellIds: ['best-1'],
+    crossSellIds: ['flash-4'],
+    isFeatured: true,
+    isTrending: true,
+  },
+];
+
+export const SUPER_DEALS: Product[] = [
+  {
+    id: 'super-1',
+    name: 'Sharbat-e-Faulad Herbal Tonic',
+    slug: 'sharbat-e-faulad-herbal-tonic',
+    sku: 'KM-SUP-001',
+    barcode: '896400100201',
+    productType: 'physical',
+    category: 'Immunity & Stamina',
+    subcategory: 'Herbal Syrups',
+    brand: 'Karar Matab Classical',
+    price: 499,
+    originalPrice: 799,
+    rating: 4.9,
+    reviewCount: 64,
+    badge: 'OFFER',
+    image: '/images/super-1.png',
+    gallery: ['/images/super-1.png', '/images/bundle-2.png'],
+    section: 'super',
+    shortDescription: 'Iron-rich traditional Unani tonic for blood vitality & energy.',
+    description:
+      'Iron-rich traditional Unani herbal syrup formulated to restore energy, vitality, and healthy appetite.',
+    specifications: [
+      { label: 'Volume', value: '250 ml Glass Bottle' },
+      { label: 'Dosage', value: '2 Teaspoons twice daily' },
+      { label: 'Category', value: 'Blood & Stamina Syrup' },
+    ],
+    sizes: ['250ml Bottle', '500ml Family Bottle'],
+    colors: ['Deep Herbal Amber'],
+    benefits: ['Supports blood strength & energy', 'Gentle on digestion', 'Traditional slow-brewed syrup'],
+    stock: 44,
+    lowStockThreshold: 8,
+    relatedIds: ['best-1', 'buy-1', 'bundle-2'],
+    isNewArrival: false,
+    isTrending: true,
+  },
+  {
+    id: 'super-2',
+    name: 'Haldi & Herbal Mortar Churna',
+    slug: 'haldi-herbal-mortar-churna',
+    sku: 'KM-SUP-002',
+    barcode: '896400100202',
+    productType: 'physical',
+    category: 'Pure Raw Herbs',
+    subcategory: 'Raw Powders',
+    brand: 'Hamdani Organics',
+    price: 599,
+    originalPrice: 990,
+    rating: 4.7,
+    reviewCount: 29,
+    badge: 'OFFER',
+    image: '/images/super-2.png',
+    gallery: ['/images/super-2.png', '/images/best-3.png', '/images/buy-1.png'],
+    section: 'super',
+    shortDescription: 'Stone-ground turmeric & healing roots blend for natural immunity.',
+    description:
+      'Stone-ground turmeric and healing roots blend crafted to calm inflammation and fortify natural immunity.',
+    specifications: [
+      { label: 'Net Weight', value: '200g Resealable Pouch' },
+      { label: 'Grind', value: 'Cold Stone-Milled' },
+      { label: 'Additives', value: 'None (100% Pure Root)' },
+    ],
+    sizes: ['200g Pack', '400g Pack'],
+    colors: ['Golden Curcumin'],
+    benefits: ['High-curcumin pure herbs', 'Stone-ground freshness', 'Zero fillers or dyes'],
+    stock: 35,
+    lowStockThreshold: 8,
+    relatedIds: ['best-3', 'best-4', 'buy-1'],
+    isNewArrival: true,
+  },
+  {
+    id: 'super-3',
+    name: 'Khamira & Saffron Gold Jar',
+    slug: 'khamira-saffron-gold-jar',
+    sku: 'KM-SUP-003',
+    barcode: '896400100203',
+    productType: 'variable',
+    category: "Men's Vitality",
+    subcategory: 'Khamira & Majoon',
+    brand: 'Karar Matab Classical',
+    price: 1250,
+    originalPrice: 1750,
+    rating: 4.9,
+    reviewCount: 53,
+    badge: 'OFFER',
+    image: '/images/super-3.png',
+    gallery: ['/images/super-3.png', '/images/best-1.png', '/images/flash-2.png'],
+    section: 'super',
+    shortDescription: 'Heart & nerve tonic infused with pure Kashmiri saffron and honey.',
+    description:
+      'Rich Unani golden herbal preserve crafted with pure honey, saffron, and rejuvenating tonics.',
+    specifications: [
+      { label: 'Net Weight', value: '150g Sealed Glass Jar' },
+      { label: 'Key Ingredient', value: 'Kashmiri Saffron & Wild Honey' },
+      { label: 'Dosage', value: '5g Morning on Empty Stomach' },
+    ],
+    sizes: ['150g Gold Jar', '300g Reserve Jar'],
+    colors: ['Royal Saffron Gold'],
+    benefits: ['Restores vigor & mental clarity', 'Heart and nerve tonic', 'Pure raw herbal base'],
+    stock: 14,
+    lowStockThreshold: 5,
+    relatedIds: ['best-1', 'buy-3', 'flash-2'],
+    isFeatured: true,
+    isTrending: true,
+  },
+];
+
+export const CUSTOM_BASKETS: BasketDeal[] = [
+  {
+    id: 'basket-1',
+    name: 'Capsule & Pills Care Basket (3 Pieces)',
+    price: 2997,
+    originalPrice: 4280,
+    image: '/images/basket-1.png',
+    defaultItems: ['Herbal Capsules', 'Tulsi Capsules', 'Capsule Anjeerbal'],
+    description: 'Pick any 3 daily herbal capsule jars or tablets and save 30% instantly.',
+  },
+  {
+    id: 'basket-2',
+    name: 'Complete Family Immunity Basket (3 Pieces)',
+    price: 3997,
+    originalPrice: 5710,
+    image: '/images/basket-2.png',
+    defaultItems: ['Amla Powder', 'Pure Shilajit', 'Majoon e Ajeeb'],
+    description: 'Build a 3-piece household Unani care kit tailored for seasonal protection and vitality.',
+  },
+  {
+    id: 'basket-3',
+    name: "Men's Vitality & Stamina Basket (3 Pieces)",
+    price: 3497,
+    originalPrice: 4995,
+    image: '/images/basket-3.png',
+    defaultItems: ['Pure Shilajit', 'Ashwagandha', 'Majoon e Ajeeb'],
+    description: 'Choose 3 energizing Unani tonics and roots to support strength, endurance, and focus.',
+  },
+];
+
+export const BEST_SELLING_TOP: Product[] = [
+  {
+    id: 'best-1',
+    name: 'Pure Shilajit',
+    slug: 'pure-himalayan-shilajit',
+    sku: 'KM-BST-001',
+    barcode: '896400100301',
+    productType: 'variable',
+    category: "Men's Vitality",
+    subcategory: 'Resins & Minerals',
+    brand: 'Himalayan Pure',
+    price: 1499,
+    originalPrice: 1999,
+    rating: 4.9,
+    reviewCount: 118,
+    badge: 'BEST SELLER',
+    image: '/images/best-1.png',
+    gallery: ['/images/best-1.png', '/images/super-3.png', '/images/buy-3.png'],
+    section: 'bestselling-top',
+    shortDescription: 'Sun-purified Himalayan Shilajit resin with 84+ trace minerals.',
+    description:
+      'Purified Himalayan Shilajit resin packed with fulvic minerals for lasting energy and stamina.',
+    specifications: [
+      { label: 'Source', value: 'Skardu & Gilgit Mountains (14,000 ft)' },
+      { label: 'Form', value: 'Soft Purified Resin' },
+      { label: 'Net Weight', value: '20g / 30g Amber Jar' },
+      { label: 'Fulvic Acid', value: '> 72% Natural Assay' },
+    ],
+    sizes: ['20g Jar', '30g Jar', '50g Twin Pack'],
+    colors: ['Pure Black Resin'],
+    benefits: ['100% purified resin', 'Rich in 84+ trace minerals', 'Boosts stamina & vitality'],
+    stock: 32,
+    lowStockThreshold: 6,
+    relatedIds: ['super-3', 'buy-3', 'bundle-1'],
+    upsellIds: ['super-3', 'bundle-3'],
+    crossSellIds: ['buy-3', 'best-2'],
+    isFeatured: true,
+    isTrending: true,
+  },
+  {
+    id: 'best-2',
+    name: 'Herbal Capsules',
+    slug: 'herbal-capsules',
+    sku: 'KM-BST-002',
+    barcode: '896400100302',
+    productType: 'physical',
+    category: 'Immunity & Stamina',
+    subcategory: 'Capsules',
+    brand: 'Karar Matab Classical',
+    price: 1499,
+    originalPrice: 1850,
+    rating: 4.8,
+    reviewCount: 74,
+    badge: 'BEST SELLER',
+    image: '/images/best-2.png',
+    gallery: ['/images/best-2.png', '/images/buy-2.png'],
+    section: 'bestselling-top',
+    shortDescription: '60 vegetarian herbal capsules for daily gut & immunity balance.',
+    description:
+      'Convenient daily herbal capsules supporting digestive balance and everyday natural immunity.',
+    specifications: [
+      { label: 'Count', value: '60 Vegetarian Capsules' },
+      { label: 'Dosage', value: '1 Capsule morning & evening' },
+      { label: 'Shell', value: '100% Plant Cellulose' },
+    ],
+    sizes: ['60 Capsules', '120 Capsules'],
+    colors: ['Natural Olive'],
+    benefits: ['Vegetarian capsule shells', 'Gentle daily formula', 'Standardized pure extracts'],
+    stock: 41,
+    lowStockThreshold: 8,
+    relatedIds: ['buy-2', 'flash-5', 'bundle-2'],
+    isFeatured: true,
+  },
+  {
+    id: 'best-3',
+    name: 'Amla Powder',
+    slug: 'amla-powder',
+    sku: 'KM-BST-003',
+    barcode: '896400100303',
+    productType: 'physical',
+    category: 'Pure Raw Herbs',
+    subcategory: 'Raw Powders',
+    brand: 'Hamdani Organics',
+    price: 1999,
+    originalPrice: 2450,
+    rating: 4.8,
+    reviewCount: 62,
+    badge: 'BEST SELLER',
+    image: '/images/best-3.png',
+    gallery: ['/images/best-3.png', '/images/buy-1.png', '/images/super-2.png'],
+    section: 'bestselling-top',
+    shortDescription: 'Wild sun-dried Amla powder rich in natural Vitamin C.',
+    description:
+      'Sun-dried wild Indian gooseberry powder rich in natural Vitamin C for hair, skin, and gut health.',
+    specifications: [
+      { label: 'Net Weight', value: '250g Airtight Jar' },
+      { label: 'Processing', value: 'Shade-Dried Seedless Pulp' },
+      { label: 'Use', value: 'Internal Drink or Hair Mask' },
+    ],
+    sizes: ['250g Jar', '500g Value Pack'],
+    colors: ['Earthy Amla'],
+    benefits: ['Supports hair & digestion', 'Natural antioxidant boost', 'Finely milled & sifted'],
+    stock: 25,
+    lowStockThreshold: 6,
+    relatedIds: ['best-4', 'buy-1', 'flash-3'],
+    isTrending: true,
+  },
+  {
+    id: 'best-4',
+    name: 'Neem Powder',
+    slug: 'neem-powder',
+    sku: 'KM-BST-004',
+    barcode: '896400100304',
+    productType: 'physical',
+    category: 'Piles & Gut Care',
+    subcategory: 'Blood Purifiers',
+    brand: 'Hamdani Organics',
+    price: 1499,
+    originalPrice: 1899,
+    rating: 4.7,
+    reviewCount: 45,
+    badge: 'BEST SELLER',
+    image: '/images/best-4.png',
+    gallery: ['/images/best-4.png', '/images/buy-4.png'],
+    section: 'bestselling-top',
+    shortDescription: 'Shade-dried pure Neem leaf powder for blood & skin purity.',
+    description:
+      'Pure shade-dried Neem leaf powder for natural blood purification, skin clarity, and gut wellness.',
+    specifications: [
+      { label: 'Net Weight', value: '200g Jar' },
+      { label: 'Part Used', value: '100% Young Neem Leaves' },
+      { label: 'Origin', value: 'Multan, Pakistan' },
+    ],
+    sizes: ['200g Jar', '400g Pack'],
+    colors: ['Leaf Green'],
+    benefits: ['Supports clear skin', 'Traditional blood purifier', '100% pure neem leaves'],
+    stock: 4,
+    lowStockThreshold: 5,
+    relatedIds: ['buy-4', 'flash-2', 'best-3'],
+    isNewArrival: false,
+  },
+];
+
+export const BUY_AGAIN_PRODUCTS: Product[] = [
+  {
+    id: 'buy-1',
+    name: 'Moringa Powder',
+    slug: 'organic-moringa-powder',
+    sku: 'KM-BUY-001',
+    barcode: '896400100401',
+    productType: 'variable',
+    category: 'Pure Raw Herbs',
+    subcategory: 'Superfood Greens',
+    brand: 'Hamdani Organics',
+    price: 999,
+    originalPrice: 1450,
+    rating: 4.9,
+    reviewCount: 83,
+    badge: 'FLASH DEAL',
+    image: '/images/buy-1.png',
+    gallery: ['/images/buy-1.png', '/images/best-3.png', '/images/super-2.png'],
+    section: 'buy-again',
+    shortDescription: 'Shade-dried organic Moringa leaf powder rich in plant protein.',
+    description:
+      'Nutrient-dense organic Moringa oleifera leaf powder packed with plant protein and greens.',
+    specifications: [
+      { label: 'Net Weight', value: '250g / 500g Pouch' },
+      { label: 'Harvest', value: 'Fresh 2026 Shade-Dried' },
+      { label: 'Nutrition', value: '92 Nutrients & 46 Antioxidants' },
+    ],
+    sizes: ['250g Pack', '500g Bulk Pouch'],
+    colors: ['Vibrant Chlorophyll Green'],
+    benefits: ['Daily natural multivitamin', 'Sustained clean energy', 'Fresh vibrant green harvest'],
+    stock: 38,
+    lowStockThreshold: 7,
+    relatedIds: ['best-3', 'super-2', 'buy-2'],
+    isNewArrival: true,
+    isTrending: true,
+  },
+  {
+    id: 'buy-2',
+    name: 'Tulsi Capsules',
+    slug: 'tulsi-capsules',
+    sku: 'KM-BUY-002',
+    barcode: '896400100402',
+    productType: 'physical',
+    category: 'Immunity & Stamina',
+    subcategory: 'Capsules',
+    brand: 'Dar-ul-Shifa Extracts',
+    price: 1499,
+    originalPrice: 1890,
+    rating: 4.8,
+    reviewCount: 39,
+    badge: 'FLASH DEAL',
+    image: '/images/buy-2.png',
+    gallery: ['/images/buy-2.png', '/images/best-2.png'],
+    section: 'buy-again',
+    shortDescription: 'Sacred Basil extract capsules for respiratory & stress support.',
+    description:
+      'Sacred Basil (Tulsi) extract capsules to soothe respiratory wellness and calm daily stress.',
+    specifications: [
+      { label: 'Count', value: '60 Extract Capsules' },
+      { label: 'Potency', value: '500mg Whole-Leaf Extract' },
+    ],
+    sizes: ['60 Capsules', '120 Capsules'],
+    colors: ['Botanical Olive'],
+    benefits: ['Supports clear breathing', 'Adaptogenic stress relief', 'Pure whole-leaf extract'],
+    stock: 27,
+    lowStockThreshold: 6,
+    relatedIds: ['best-2', 'super-1', 'bundle-1'],
+    isNewArrival: true,
+  },
+  {
+    id: 'buy-3',
+    name: 'Ashwagandha',
+    slug: 'ashwagandha-root-powder',
+    sku: 'KM-BUY-003',
+    barcode: '896400100403',
+    productType: 'physical',
+    category: "Men's Vitality",
+    subcategory: 'Adaptogenic Roots',
+    brand: 'Himalayan Pure',
+    price: 1499,
+    originalPrice: 1950,
+    rating: 4.9,
+    reviewCount: 68,
+    badge: 'FLASH DEAL',
+    image: '/images/buy-3.png',
+    gallery: ['/images/buy-3.png', '/images/best-1.png'],
+    section: 'buy-again',
+    shortDescription: '100% pure Asgand Nagori root formulation for sleep & stamina.',
+    description:
+      'Authentic root-only Ashwagandha powder for restorative sleep, calmness, and muscle strength.',
+    specifications: [
+      { label: 'Unani Name', value: 'Asgand Nagori (Withania somnifera)' },
+      { label: 'Net Weight', value: '200g Amber Jar' },
+    ],
+    sizes: ['200g Jar', '400g Jar'],
+    colors: ['Natural Root Cream'],
+    benefits: ['Pure root formulation', 'Promotes restful sleep', 'Supports strength & focus'],
+    stock: 30,
+    lowStockThreshold: 6,
+    relatedIds: ['best-1', 'super-3', 'bundle-3'],
+    isTrending: true,
+  },
+  {
+    id: 'buy-4',
+    name: 'Triphala Churna',
+    slug: 'triphala-churna',
+    sku: 'KM-BUY-004',
+    barcode: '896400100404',
+    productType: 'physical',
+    category: 'Piles & Gut Care',
+    subcategory: 'Digestive Churna',
+    brand: 'Karar Matab Classical',
+    price: 1499,
+    originalPrice: 1850,
+    rating: 4.8,
+    reviewCount: 54,
+    badge: 'FLASH DEAL',
+    image: '/images/buy-4.png',
+    gallery: ['/images/buy-4.png', '/images/flash-2.png', '/images/flash-5.png'],
+    section: 'buy-again',
+    shortDescription: 'Classical Amla, Haritaki & Bibhitaki detox blend for gut comfort.',
+    description:
+      'Classic three-fruit Unani & Ayurvedic blend of Amla, Haritaki, and Bibhitaki for gentle detox.',
+    specifications: [
+      { label: 'Ratio', value: 'Classical 1:2:4 Balanced Blend' },
+      { label: 'Net Weight', value: '250g Jar' },
+    ],
+    sizes: ['250g Jar', '500g Pack'],
+    colors: ['Warm Amber Herb'],
+    benefits: ['Overnight gut comfort', 'Non-habit forming', 'Balances digestion naturally'],
+    stock: 21,
+    lowStockThreshold: 5,
+    relatedIds: ['flash-2', 'flash-5', 'best-4'],
+    isNewArrival: true,
+  },
+];
+
+export const FLASH_OFFER_PRODUCTS: Product[] = [
+  {
+    id: 'flash-1',
+    name: 'Corn Resistance Care',
+    subtitle: '(3 Pieces)',
+    slug: 'corn-resistance-care',
+    sku: 'KM-FLS-001',
+    barcode: '896400100501',
+    productType: 'physical',
+    category: 'Joint & Pain Relief',
+    subcategory: 'Skin & Foot Relief',
+    brand: 'Dar-ul-Shifa Extracts',
+    price: 1499,
+    originalPrice: 1999,
+    rating: 4.7,
+    reviewCount: 22,
+    badge: 'OFFER',
+    image: '/images/flash-1.png',
+    gallery: ['/images/flash-1.png', '/images/bundle-3.png'],
+    section: 'flash-grid',
+    shortDescription: '3-piece targeted herbal foot & callus softening regimen.',
+    description:
+      'Targeted Unani 3-piece foot & skin resistance formulation that softens hardened calluses naturally.',
+    specifications: [
+      { label: 'Pack Size', value: '3 Botanical Tubes/Bottles' },
+      { label: 'Use', value: 'Topical Application' },
+    ],
+    sizes: ['3-Piece Kit'],
+    colors: ['Natural Cream'],
+    benefits: ['3-piece complete care kit', 'Soothing botanical extracts', 'Visible comfort in days'],
+    stock: 16,
+    lowStockThreshold: 5,
+    relatedIds: ['bundle-3', 'flash-4'],
+  },
+  {
+    id: 'flash-2',
+    name: 'Majoon e Ajeeb',
+    subtitle: '(Strong Care)',
+    slug: 'majoon-e-ajeeb',
+    sku: 'KM-FLS-002',
+    barcode: '896400100502',
+    productType: 'variable',
+    category: 'Piles & Gut Care',
+    subcategory: 'Khamira & Majoon',
+    brand: 'Karar Matab Classical',
+    price: 1499,
+    originalPrice: 1999,
+    rating: 4.9,
+    reviewCount: 91,
+    badge: 'OFFER',
+    image: '/images/flash-2.png',
+    gallery: ['/images/flash-2.png', '/images/buy-4.png'],
+    section: 'flash-grid',
+    shortDescription: 'Classical herbal electuary for rapid digestive & seasonal relief.',
+    description:
+      'Renowned classical Unani herbal paste for rapid digestive comfort, seasonal relief, and strength.',
+    specifications: [
+      { label: 'Form', value: 'Classical Herbal Paste (Majoon)' },
+      { label: 'Pack Size', value: '3 Jars Course Pack' },
+    ],
+    sizes: ['Single Jar', '3-Jar Strong Care'],
+    colors: ['Rich Herbal Dark'],
+    benefits: ['Authentic classical Majoon', 'Fast-acting gut & chest relief', 'Prepared in small batches'],
+    stock: 18,
+    lowStockThreshold: 5,
+    relatedIds: ['buy-4', 'flash-5', 'bundle-2'],
+    isFeatured: true,
+    isTrending: true,
+  },
+  {
+    id: 'flash-3',
+    name: 'Juniper Hair Relief',
+    subtitle: '(3 Pieces)',
+    slug: 'juniper-hair-relief',
+    sku: 'KM-FLS-003',
+    barcode: '896400100503',
+    productType: 'physical',
+    category: 'Herbal Oils',
+    subcategory: 'Scalp & Hair Oils',
+    brand: 'Tibbi Cold-Press',
+    price: 1499,
+    originalPrice: 1999,
+    rating: 4.8,
+    reviewCount: 47,
+    badge: 'OFFER',
+    image: '/images/flash-3.png',
+    gallery: ['/images/flash-3.png', '/images/flash-4.png'],
+    section: 'flash-grid',
+    shortDescription: 'Cold-pressed juniper berry oil regimen for stronger roots.',
+    description:
+      'Nourishing 3-piece juniper berry and herbal oil kit formulated to strengthen roots and calm scalp dryness.',
+    specifications: [
+      { label: 'Extraction', value: 'Cold-Pressed Botanical Infusion' },
+      { label: 'Volume', value: '3 x 100ml Bottles' },
+    ],
+    sizes: ['3 x 100ml Pack'],
+    colors: ['Golden Botanical Oil'],
+    benefits: ['Reduces hair fall & dryness', 'Cold-pressed herbal oils', '3-piece regimen pack'],
+    stock: 24,
+    lowStockThreshold: 6,
+    relatedIds: ['flash-4', 'best-3'],
+    isNewArrival: true,
+  },
+  {
+    id: 'flash-4',
+    name: 'Argan & Karishar Oil',
+    subtitle: '(3 Pieces)',
+    slug: 'argan-karishar-oil',
+    sku: 'KM-FLS-004',
+    barcode: '896400100504',
+    productType: 'physical',
+    category: 'Herbal Oils',
+    subcategory: 'Massage & Skin Oils',
+    brand: 'Tibbi Cold-Press',
+    price: 1499,
+    originalPrice: 1999,
+    rating: 4.8,
+    reviewCount: 58,
+    badge: 'OFFER',
+    image: '/images/flash-4.png',
+    gallery: ['/images/flash-4.png', '/images/flash-3.png', '/images/bundle-3.png'],
+    section: 'flash-grid',
+    shortDescription: 'Dual-action Argan & warming Karishar pain-relief oil set.',
+    description:
+      'Dual-action pure botanical oil blend combining Argan nourishment with warming Unani pain-relief herbs.',
+    specifications: [
+      { label: 'Mineral Oil', value: '0% — 100% Pure Cold-Pressed' },
+      { label: 'Pack', value: '3 x 100ml Bottles' },
+    ],
+    sizes: ['3 x 100ml Pack'],
+    colors: ['Warm Amber'],
+    benefits: ['Deep joint & muscle massage', 'Also nourishes skin & hair', 'Zero mineral oil'],
+    stock: 20,
+    lowStockThreshold: 5,
+    relatedIds: ['bundle-3', 'flash-3'],
+    isTrending: true,
+  },
+  {
+    id: 'flash-5',
+    name: 'Capsule Anjeerbal',
+    subtitle: '(3 Pieces)',
+    slug: 'capsule-anjeerbal',
+    sku: 'KM-FLS-005',
+    barcode: '896400100505',
+    productType: 'physical',
+    category: 'Piles & Gut Care',
+    subcategory: 'Digestive Capsules',
+    brand: 'Dar-ul-Shifa Extracts',
+    price: 1499,
+    originalPrice: 1999,
+    rating: 4.8,
+    reviewCount: 34,
+    badge: 'OFFER',
+    image: '/images/flash-5.png',
+    gallery: ['/images/flash-5.png', '/images/best-2.png'],
+    section: 'flash-grid',
+    shortDescription: 'Fig & honey botanical capsules for smooth gut comfort.',
+    description:
+      'Fig and honey-infused herbal capsule pack supporting digestion, vitality, and natural fiber balance.',
+    specifications: [
+      { label: 'Key Herb', value: 'Anjeer (Wild Fig) & Senna Leaf' },
+      { label: 'Pack', value: '3 Bottles (180 Capsules Total)' },
+    ],
+    sizes: ['3-Bottle Course'],
+    colors: ['Fig Amber'],
+    benefits: ['Infused with pure fig extract', 'Gentle digestive relief', '3-pack value bundle'],
+    stock: 29,
+    lowStockThreshold: 6,
+    relatedIds: ['flash-2', 'buy-4', 'best-2'],
+    isNewArrival: true,
+  },
+  {
+    id: 'flash-6',
+    name: 'Jow Shah Jamun',
+    subtitle: '(3 Pieces)',
+    slug: 'jow-shah-jamun',
+    sku: 'KM-FLS-006',
+    barcode: '896400100506',
+    productType: 'physical',
+    category: 'Immunity & Stamina',
+    subcategory: 'Metabolic Wellness',
+    brand: 'Karar Matab Classical',
+    price: 1499,
+    originalPrice: 1999,
+    rating: 4.8,
+    reviewCount: 41,
+    badge: 'OFFER',
+    image: '/images/flash-6.png',
+    gallery: ['/images/flash-6.png', '/images/buy-1.png'],
+    section: 'flash-grid',
+    shortDescription: 'Roasted barley & Jamun seed formula for metabolic balance.',
+    description:
+      'Barley and Jamun seed traditional Unani blend formulated to support balanced metabolism and wellness.',
+    specifications: [
+      { label: 'Ingredients', value: 'Jow (Barley), Maghz-e-Jamun, Gurmar' },
+      { label: 'Pack', value: '3 Course Jars' },
+    ],
+    sizes: ['3-Piece Pack'],
+    colors: ['Roasted Earth'],
+    benefits: ['Pure Jamun seed & barley', 'Supports metabolic balance', '3-piece course pack'],
+    stock: 3,
+    lowStockThreshold: 5,
+    relatedIds: ['buy-1', 'best-2'],
+  },
+];
+
+export const UPCOMING_FORMULATIONS: UpcomingProduct[] = [
+  {
+    id: 'upcoming-1',
+    name: 'Silver Care & Memory Herbal',
+    image: '/images/upcoming-1.png',
+    releaseNote: 'Traditional brain & memory tonic launching next month.',
+  },
+  {
+    id: 'upcoming-2',
+    name: 'Health Sugar Control Care',
+    image: '/images/upcoming-2.png',
+    releaseNote: 'Bitter gourd, Jamun & Gurmar botanical complex coming soon.',
+  },
+  {
+    id: 'upcoming-3',
+    name: 'Pure Ghee Fiber Herb',
+    image: '/images/upcoming-3.png',
+    releaseNote: 'Desi ghee & psyllium restorative herbal blend in final batch testing.',
+  },
+];
+
+export const ALL_PRODUCTS: Product[] = [
+  ...BUNDLE_DEALS,
+  ...SUPER_DEALS,
+  ...BEST_SELLING_TOP,
+  ...BUY_AGAIN_PRODUCTS,
+  ...FLASH_OFFER_PRODUCTS,
+];
+
+export const BASKET_PICK_OPTIONS = [
+  { id: 'opt-1', name: 'Pure Shilajit', price: 1499, image: '/images/best-1.png' },
+  { id: 'opt-2', name: 'Herbal Capsules', price: 1499, image: '/images/best-2.png' },
+  { id: 'opt-3', name: 'Amla Powder', price: 1999, image: '/images/best-3.png' },
+  { id: 'opt-4', name: 'Neem Powder', price: 1499, image: '/images/best-4.png' },
+  { id: 'opt-5', name: 'Moringa Powder', price: 999, image: '/images/buy-1.png' },
+  { id: 'opt-6', name: 'Tulsi Capsules', price: 1499, image: '/images/buy-2.png' },
+  { id: 'opt-7', name: 'Ashwagandha', price: 1499, image: '/images/buy-3.png' },
+  { id: 'opt-8', name: 'Triphala Churna', price: 1499, image: '/images/buy-4.png' },
+  { id: 'opt-9', name: 'Majoon e Ajeeb', price: 1499, image: '/images/flash-2.png' },
+  { id: 'opt-10', name: 'Capsule Anjeerbal', price: 1499, image: '/images/flash-5.png' },
+];
+
+export const TOP_BRANDS = [
+  { id: 'brand-1', name: 'Karar Matab Classical', specialty: 'Authentic Unani Syrups & Majoon', origin: 'Lahore' },
+  { id: 'brand-2', name: 'Himalayan Pure', specialty: 'Skardu Shilajit & Mountain Roots', origin: 'Gilgit-Baltistan' },
+  { id: 'brand-3', name: 'Dar-ul-Shifa Extracts', specialty: 'Standardized Herbal Capsules', origin: 'Karachi' },
+  { id: 'brand-4', name: 'Hamdani Organics', specialty: 'Shade-Dried Raw Powders', origin: 'Multan' },
+  { id: 'brand-5', name: 'Tibbi Cold-Press', specialty: 'Pure Cold-Pressed Botanical Oils', origin: 'Islamabad' },
+];
+
+export const CUSTOMER_REVIEWS_SEED: ProductReview[] = [
+  {
+    id: 'rev-1',
+    productId: 'best-1',
+    authorName: 'Tariq Mahmood (Islamabad)',
+    rating: 5,
+    comment: 'Pure Shilajit dissolved completely in warm milk — genuine Himalayan quality and noticeable energy within 5 days.',
+    verified: true,
+    createdAt: '2026-10-18T10:00:00.000Z',
+  },
+  {
+    id: 'rev-2',
+    productId: 'flash-2',
+    authorName: 'Sadia Kamran (Lahore)',
+    rating: 5,
+    comment: 'Majoon e Ajeeb helped our whole family with digestion. Neatly sealed glass jars and fast COD delivery.',
+    verified: true,
+    createdAt: '2026-10-24T14:30:00.000Z',
+  },
+  {
+    id: 'rev-3',
+    productId: 'bundle-3',
+    authorName: 'Haji Abdul Razaq (Faisalabad)',
+    rating: 5,
+    comment: 'Ordered the Joint & Immunity Herbal Combo for my father. Knee stiffness reduced significantly after two weeks.',
+    verified: true,
+    createdAt: '2026-11-02T09:15:00.000Z',
+  },
+  {
+    id: 'rev-4',
+    productId: 'buy-1',
+    authorName: 'Ayesha Siddiqa (Karachi)',
+    rating: 5,
+    comment: 'Very fresh bright green Moringa powder — no stem grit at all. Already on my second pouch.',
+    verified: true,
+    createdAt: '2026-11-12T16:45:00.000Z',
+  },
+];

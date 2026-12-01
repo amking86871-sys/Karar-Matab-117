@@ -1,0 +1,2543 @@
+import React, { useMemo, useState, useEffect, useCallback } from 'react';
+import {
+  Search,
+  ShoppingCart,
+  MessageCircle,
+  Truck,
+  ChevronLeft,
+  ChevronRight,
+  ChevronDown,
+  Star,
+  Leaf,
+  Wallet,
+  Headphones,
+  Sparkles,
+  Check,
+  X,
+  Mic,
+  Sun,
+  Moon,
+  LayoutDashboard,
+  User,
+} from 'lucide-react';
+import {
+  ALL_PRODUCTS,
+  BEST_SELLING_TOP,
+  BUNDLE_DEALS,
+  BUY_AGAIN_PRODUCTS,
+  CUSTOM_BASKETS,
+  DEFAULT_STORE_CONFIG,
+  FLASH_OFFER_PRODUCTS,
+  HEALTH_CATEGORIES,
+  HERO_SLIDES,
+  ProductReview,
+  SUPER_DEALS,
+  StoreConfig,
+  UPCOMING_FORMULATIONS,
+  BasketDeal,
+  Product,
+  formatStorePrice,
+} from './data/products';
+import { StoreLanguage, getTranslations } from './i18n/translations';
+import { CategoryIcon, ScallopedDiscountBadge } from './components/CategoryIcons';
+import { CategoryPage } from './components/CategoryPage';
+import { OnlinePaymentDraft, OnlinePaymentPage } from './components/OnlinePaymentPage';
+import { SitePages, SitePageId } from './components/SitePages';
+import { AdminDashboardPage } from './components/AdminDashboardPage';
+import { CustomerDashboardPage } from './components/CustomerDashboardPage';
+import {
+  FlashSaleCountdownBar,
+  ProductShowcaseSection,
+  AiRecommendedSection,
+  TopBrandsSection,
+  CustomerReviewsSection,
+  SocialShowcaseSection,
+} from './components/StorefrontSections';
+import {
+  ProductDetailPage,
+  SearchResultsPage,
+  rankSearchProducts,
+} from './components/SearchAndProductPage';
+import {
+  BookRemedyModal,
+  CartDrawer,
+  CartItem,
+  CustomizeBasketModal,
+  OnlineOrderContext,
+  OnlineOrderModal,
+  PlacedOrder,
+  ProductQuickViewModal,
+  UtilityModal,
+  UtilityModalType,
+} from './components/StoreModals';
+import { motion, AnimatePresence, MotionConfig } from 'motion/react';
+import {
+  AmbientBotanicalBackdrop,
+  AnimatedImageReveal,
+  EASE_PREMIUM,
+  MaskedTextReveal,
+  PageLoadCurtain,
+  ScrollRevealSection,
+  StaggerGrid,
+  StaggerItem,
+} from './components/MotionPrimitives';
+import { supabase } from './lib/supabase';
+import {
+  fetchSupabaseProducts,
+  fetchSupabaseSettings,
+  fetchReviews,
+  createSupabaseOrder,
+  fetchUserOrders,
+  fetchUserCart,
+  syncUserCart,
+  toggleWishlistItem,
+  subscribeToOrders,
+  subscribeToProducts,
+} from './lib/supabaseService';
+
+const VALID_SITE_PAGES: SitePageId[] = [
+  'remedies',
+  'deals',
+  'baskets',
+  'consult',
+  'blog',
+  'track',
+  'about',
+  'contact',
+  'faq',
+  'privacy',
+  'terms',
+  'login',
+];
+
+export default function App() {
+  const [catalog, setCatalog] = useState<Product[]>(ALL_PRODUCTS);
+  const [storeConfig, setStoreConfig] = useState<StoreConfig>(DEFAULT_STORE_CONFIG);
+  const [reviews, setReviews] = useState<ProductReview[]>([]);
+  const [darkMode, setDarkMode] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('karar_matab_theme') === 'dark';
+    } catch {
+      return false;
+    }
+  });
+  const [language, setLanguage] = useState<StoreLanguage>(() => {
+    try {
+      return localStorage.getItem('karar_matab_lang') === 'ur' ? 'ur' : 'en';
+    } catch {
+      return 'en';
+    }
+  });
+
+  const [heroIndex, setHeroIndex] = useState(0);
+  const [isHeroPaused, setIsHeroPaused] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [isSearchFocused, setIsSearchFocused] = useState(false);
+  const [isVoiceListening, setIsVoiceListening] = useState(false);
+  const [megaMenuOpen, setMegaMenuOpen] = useState(false);
+  const [activeCategory, setActiveCategory] = useState<string | null>(null);
+  const [activeCategoryPage, setActiveCategoryPage] = useState<string | null>(() => {
+    const hash = window.location.hash;
+    if (hash.startsWith('#category/')) {
+      const slug = hash.replace('#category/', '');
+      const found = HEALTH_CATEGORIES.find((c) => c.id === slug);
+      return found ? found.name : null;
+    }
+    return null;
+  });
+  const [activeSitePage, setActiveSitePage] = useState<SitePageId | null>(() => {
+    const hash = window.location.hash;
+    if (hash.startsWith('#page/')) {
+      const id = hash.replace('#page/', '') as SitePageId;
+      return VALID_SITE_PAGES.includes(id) ? id : null;
+    }
+    return null;
+  });
+  const [activeAdminPage, setActiveAdminPage] = useState<boolean>(() => {
+    const hash = window.location.hash;
+    const path = window.location.pathname;
+    return (
+      hash === '#page/admin' ||
+      hash === '#page/adman' ||
+      hash === '#admin' ||
+      hash === '#adman' ||
+      path === '/admin' ||
+      path === '/adman' ||
+      path.endsWith('/admin') ||
+      path.endsWith('/adman')
+    );
+  });
+  const [activeCustomerPage, setActiveCustomerPage] = useState<boolean>(
+    () => window.location.hash === '#page/customer'
+  );
+  const [activeProductPage, setActiveProductPage] = useState<Product | null>(() => {
+    const hash = window.location.hash;
+    if (hash.startsWith('#product/')) {
+      const id = decodeURIComponent(hash.replace('#product/', ''));
+      return ALL_PRODUCTS.find((p) => p.id === id) || null;
+    }
+    return null;
+  });
+  const [activeSearchPageQuery, setActiveSearchPageQuery] = useState<string | null>(() => {
+    const hash = window.location.hash;
+    if (hash.startsWith('#search/')) {
+      const q = decodeURIComponent(hash.replace('#search/', ''));
+      return q.trim() ? q : null;
+    }
+    return null;
+  });
+  const [activeNav, setActiveNav] = useState<string>('Custom Baskets');
+
+  // Cart & Orders persisted in localStorage
+  const [cart, setCart] = useState<CartItem[]>(() => {
+    try {
+      const saved = localStorage.getItem('karar_matab_cart');
+      return saved ? JSON.parse(saved) : [];
+    } catch {
+      return [];
+    }
+  });
+  const [orders, setOrders] = useState<PlacedOrder[]>(() => {
+    try {
+      const saved = localStorage.getItem('karar_matab_orders');
+      return saved ? JSON.parse(saved) : [];
+    } catch {
+      return [];
+    }
+  });
+  const [savedProducts, setSavedProducts] = useState<Product[]>(() => {
+    try {
+      const saved = localStorage.getItem('karar_matab_saved');
+      return saved ? JSON.parse(saved) : [];
+    } catch {
+      return [];
+    }
+  });
+  const [recentlyViewedIds, setRecentlyViewedIds] = useState<string[]>(() =>
+    BUY_AGAIN_PRODUCTS.map((p) => p.id)
+  );
+  const [notifiedIds, setNotifiedIds] = useState<string[]>([]);
+  const [user, setUser] = useState<{ name: string; email: string } | null>(null);
+  const [authToken, setAuthToken] = useState<string | null>(null);
+
+  // Newsletter & Toast
+  const [newsletterEmail, setNewsletterEmail] = useState('');
+  const [newsletterDone, setNewsletterDone] = useState(false);
+  const [toast, setToast] = useState<string | null>(null);
+
+  // Modals & Drawers
+  const [isCartOpen, setIsCartOpen] = useState(false);
+  const [openToCheckoutSignal, setOpenToCheckoutSignal] = useState(0);
+  const [quickViewProduct, setQuickViewProduct] = useState<Product | null>(null);
+  const [customizeBasket, setCustomizeBasket] = useState<BasketDeal | null>(null);
+  const [isRemedyModalOpen, setIsRemedyModalOpen] = useState(false);
+  const [utilityModal, setUtilityModal] = useState<UtilityModalType>(null);
+  const [onlineModalContext, setOnlineModalContext] = useState<OnlineOrderContext | null>(null);
+  const [activePaymentPage, setActivePaymentPage] = useState<boolean>(
+    () => window.location.hash === '#payment'
+  );
+  const [paymentDraft, setPaymentDraft] = useState<OnlinePaymentDraft | null>(null);
+
+  const t = getTranslations(language);
+
+  useEffect(() => {
+    document.documentElement.classList.toggle('dark', darkMode);
+    try {
+      localStorage.setItem('karar_matab_theme', darkMode ? 'dark' : 'light');
+    } catch {
+      // ignore storage errors
+    }
+  }, [darkMode]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('karar_matab_lang', language);
+    } catch {
+      // ignore storage errors
+    }
+  }, [language]);
+
+  const refreshCatalog = useCallback(async () => {
+    try {
+      // 1. Try Supabase products table first
+      const supaProducts = await fetchSupabaseProducts();
+      if (supaProducts && supaProducts.length > 0) {
+        setCatalog(supaProducts);
+        return;
+      }
+      // 2. Fallback to Express backend or local SQLite
+      const res = await fetch('/api/products');
+      if (res.ok) {
+        const data = (await res.json()) as { products?: Product[] };
+        if (Array.isArray(data.products) && data.products.length > 0) {
+          setCatalog(data.products);
+        }
+      }
+    } catch {
+      // Keep bundled fallback catalog
+    }
+  }, []);
+
+  useEffect(() => {
+    refreshCatalog();
+
+    fetchSupabaseSettings()
+      .then((cfg) => {
+        if (cfg) setStoreConfig(cfg);
+        else {
+          fetch('/api/settings')
+            .then((res) => (res.ok ? res.json() : null))
+            .then((data: { config?: StoreConfig } | null) => {
+              if (data?.config) setStoreConfig(data.config);
+            })
+            .catch(() => {});
+        }
+      })
+      .catch(() => {});
+
+    fetchReviews()
+      .then((revs) => {
+        if (revs && revs.length > 0) setReviews(revs);
+        else {
+          fetch('/api/reviews')
+            .then((res) => (res.ok ? res.json() : null))
+            .then((data: { reviews?: ProductReview[] } | null) => {
+              if (Array.isArray(data?.reviews)) setReviews(data.reviews);
+            })
+            .catch(() => {});
+        }
+      })
+      .catch(() => {});
+  }, [refreshCatalog]);
+
+  // Real-time Supabase subscriptions for orders and inventory updates
+  useEffect(() => {
+    const unsubOrders = subscribeToOrders((newOrder) => {
+      setOrders((prev) => {
+        if (prev.some((o) => o.orderId === newOrder.orderId)) {
+          return prev.map((o) => (o.orderId === newOrder.orderId ? newOrder : o));
+        }
+        return [newOrder, ...prev];
+      });
+    });
+
+    const unsubProducts = subscribeToProducts(() => {
+      refreshCatalog();
+    });
+
+    return () => {
+      unsubOrders();
+      unsubProducts();
+    };
+  }, [refreshCatalog]);
+
+  // Listen to Supabase Auth state changes
+  useEffect(() => {
+    if (!supabase) return;
+    const { data: authListener } = supabase.auth.onAuthStateChange(async (event, session) => {
+      if (session?.user) {
+        const meta = session.user.user_metadata || {};
+        const email = session.user.email || '';
+        const name = meta.full_name || email.split('@')[0] || 'Member';
+        setUser({ name, email });
+        setAuthToken(session.access_token);
+
+        // Fetch customer's orders from Supabase
+        const userOrders = await fetchUserOrders(session.user.id);
+        if (userOrders.length > 0) {
+          setOrders(userOrders);
+        }
+
+        // Fetch customer's saved cart from Supabase
+        const remoteCart = await fetchUserCart(session.user.id);
+        if (remoteCart.length > 0) {
+          setCart(remoteCart);
+        }
+      } else if (event === 'SIGNED_OUT') {
+        setUser(null);
+        setAuthToken(null);
+      }
+    });
+
+    return () => {
+      authListener?.subscription?.unsubscribe();
+    };
+  }, []);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('karar_matab_cart', JSON.stringify(cart));
+    } catch {
+      // ignore storage errors
+    }
+    // Sync cart to Supabase cart_items when user is authenticated
+    if (supabase) {
+      supabase.auth.getUser().then(({ data }) => {
+        if (data.user?.id) {
+          syncUserCart(data.user.id, cart).catch(() => {});
+        }
+      });
+    }
+  }, [cart]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('karar_matab_orders', JSON.stringify(orders));
+    } catch {
+      // ignore storage errors
+    }
+  }, [orders]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('karar_matab_saved', JSON.stringify(savedProducts));
+    } catch {
+      // ignore storage errors
+    }
+  }, [savedProducts]);
+
+  useEffect(() => {
+    if (!authToken) return;
+    fetch('/api/auth/me', {
+      headers: {
+        Authorization: `Bearer ${authToken}`,
+      },
+    })
+      .then(async (res) => {
+        if (!res.ok) return;
+        const data = (await res.json()) as { user?: { name: string; email: string } };
+        if (data.user) {
+          setUser(data.user);
+        }
+      })
+      .catch(() => {
+        // ignore transient network check errors
+      });
+  }, [authToken]);
+
+  useEffect(() => {
+    if (isHeroPaused) return;
+    const timer = window.setInterval(() => {
+      setHeroIndex((prev) => (prev + 1) % HERO_SLIDES.length);
+    }, 4000);
+    return () => window.clearInterval(timer);
+  }, [isHeroPaused]);
+
+  const showToast = (msg: string) => {
+    setToast(msg);
+    window.setTimeout(() => {
+      setToast((current) => (current === msg ? null : current));
+    }, 2800);
+  };
+
+  const totalCartCount = cart.reduce((sum, item) => sum + item.quantity, 0);
+
+  const handleAddToCart = (product: Product, qty = 1, variantNote?: string) => {
+    const itemId = variantNote ? `${product.id}::${variantNote}` : product.id;
+    setCart((prev) => {
+      const existing = prev.find((i) => i.id === itemId);
+      if (existing) {
+        return prev.map((i) => (i.id === itemId ? { ...i, quantity: i.quantity + qty } : i));
+      }
+      return [
+        ...prev,
+        {
+          id: itemId,
+          name: product.name,
+          subtitle: variantNote || product.subtitle,
+          price: product.price,
+          originalPrice: product.originalPrice,
+          image: product.image,
+          quantity: qty,
+        },
+      ];
+    });
+    showToast(`Added "${product.name}" to your basket`);
+  };
+
+  const handleBuyNow = (product: Product, qty = 1, variantNote?: string) => {
+    handleAddToCart(product, qty, variantNote);
+    setOpenToCheckoutSignal((n) => n + 1);
+    setIsCartOpen(true);
+  };
+
+  const handleAddCustomBasket = (
+    basket: BasketDeal,
+    selectedNames: string[],
+    discountedPrice: number
+  ) => {
+    const customId = `${basket.id}-${selectedNames.join('-')}`;
+    setCart((prev) => {
+      const existing = prev.find((i) => i.id === customId);
+      if (existing) {
+        return prev.map((i) => (i.id === customId ? { ...i, quantity: i.quantity + 1 } : i));
+      }
+      return [
+        ...prev,
+        {
+          id: customId,
+          name: basket.name,
+          price: discountedPrice,
+          originalPrice: basket.originalPrice,
+          image: basket.image,
+          quantity: 1,
+          customItems: selectedNames,
+        },
+      ];
+    });
+    showToast(`Custom 3-piece basket added (30% savings applied!)`);
+  };
+
+  const handleUpdateQty = (id: string, delta: number) => {
+    setCart((prev) =>
+      prev
+        .map((item) => (item.id === id ? { ...item, quantity: item.quantity + delta } : item))
+        .filter((item) => item.quantity > 0)
+    );
+  };
+
+  const handleRemoveFromCart = (id: string) => {
+    setCart((prev) => prev.filter((item) => item.id !== id));
+  };
+
+  const handleToggleSaveProduct = (product: Product) => {
+    const exists = savedProducts.some((p) => p.id === product.id);
+    setSavedProducts((prev) =>
+      exists ? prev.filter((p) => p.id !== product.id) : [product, ...prev]
+    );
+    showToast(exists ? `Removed "${product.name}" from Saved` : `Saved "${product.name}" for later`);
+
+    if (supabase) {
+      supabase.auth.getUser().then(({ data }) => {
+        if (data.user?.id) {
+          toggleWishlistItem(data.user.id, product.id, !exists).catch(() => {});
+        }
+      });
+    }
+  };
+
+  const handleMoveSavedToCart = (product: Product) => {
+    setSavedProducts((prev) => prev.filter((p) => p.id !== product.id));
+    handleAddToCart(product, 1);
+  };
+
+  const handlePlaceOrder = (
+    orderData: Omit<PlacedOrder, 'orderId' | 'createdAt' | 'status'>,
+    clearCart = true
+  ) => {
+    const newOrder: PlacedOrder = {
+      ...orderData,
+      orderId: `KM-${Math.floor(1000 + Math.random() * 9000)}`,
+      createdAt: new Date().toISOString(),
+      status: 'Confirmed',
+    };
+    setOrders((prev) => [newOrder, ...prev]);
+    if (clearCart) {
+      setCart([]);
+    }
+    showToast(`Order #${newOrder.orderId} placed successfully!`);
+
+    // 1. Persist to Supabase orders, order_items, and update stock
+    if (supabase) {
+      supabase.auth.getUser().then(({ data }) => {
+        createSupabaseOrder(newOrder, data.user?.id ?? null).then(() => {
+          refreshCatalog();
+        });
+      });
+    }
+
+    // 2. Persist order to local SQLite API & refresh stock
+    fetch('/api/orders', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(newOrder),
+    })
+      .then(() => {
+        refreshCatalog();
+      })
+      .catch(() => {
+        // local storage keeps client order history
+      });
+
+    return newOrder;
+  };
+
+  const openProduct = (product: Product) => {
+    openProductPage(product);
+  };
+
+  const recentlyViewedProducts = useMemo(() => {
+    const map = new Map(catalog.map((p) => [p.id, p]));
+    const resolved = recentlyViewedIds
+      .map((id) => map.get(id))
+      .filter((p): p is Product => Boolean(p));
+    return resolved.length >= 4 ? resolved.slice(0, 4) : catalog.slice(0, 4);
+  }, [catalog, recentlyViewedIds]);
+
+  const filteredProducts = useMemo(() => {
+    const q = searchQuery.trim();
+    if (!q && !activeCategory) return [];
+    const ranked = q ? rankSearchProducts(q, catalog) : catalog;
+    if (!activeCategory) return ranked;
+    return ranked.filter((p) => p.category === activeCategory);
+  }, [searchQuery, activeCategory, catalog]);
+
+  const featuredProducts = useMemo(
+    () => catalog.filter((p) => p.isFeatured),
+    [catalog]
+  );
+  const newArrivalProducts = useMemo(
+    () => catalog.filter((p) => p.isNewArrival),
+    [catalog]
+  );
+  const trendingProducts = useMemo(
+    () => catalog.filter((p) => p.isTrending),
+    [catalog]
+  );
+  const recommendedProducts = useMemo(
+    () => [...catalog].sort((a, b) => (b.rating || 4.8) - (a.rating || 4.8)).slice(0, 4),
+    [catalog]
+  );
+
+  useEffect(() => {
+    const onHashChange = () => {
+      const hash = window.location.hash;
+      setMegaMenuOpen(false);
+      if (hash === '#payment') {
+        setActiveCategoryPage(null);
+        setActiveSitePage(null);
+        setActiveAdminPage(false);
+        setActiveCustomerPage(false);
+        setActiveProductPage(null);
+        setActiveSearchPageQuery(null);
+        setActivePaymentPage(true);
+      } else if (
+        hash === '#page/admin' ||
+        hash === '#page/adman' ||
+        hash === '#admin' ||
+        hash === '#adman'
+      ) {
+        setActivePaymentPage(false);
+        setActiveCategoryPage(null);
+        setActiveSitePage(null);
+        setActiveCustomerPage(false);
+        setActiveProductPage(null);
+        setActiveSearchPageQuery(null);
+        setActiveAdminPage(true);
+      } else if (hash === '#page/customer') {
+        setActivePaymentPage(false);
+        setActiveCategoryPage(null);
+        setActiveSitePage(null);
+        setActiveAdminPage(false);
+        setActiveProductPage(null);
+        setActiveSearchPageQuery(null);
+        setActiveCustomerPage(true);
+      } else if (hash.startsWith('#category/')) {
+        const slug = hash.replace('#category/', '');
+        const found = HEALTH_CATEGORIES.find((c) => c.id === slug);
+        setActivePaymentPage(false);
+        setActiveSitePage(null);
+        setActiveAdminPage(false);
+        setActiveCustomerPage(false);
+        setActiveProductPage(null);
+        setActiveSearchPageQuery(null);
+        setActiveCategoryPage(found ? found.name : null);
+      } else if (hash.startsWith('#page/')) {
+        const id = hash.replace('#page/', '') as SitePageId;
+        setActivePaymentPage(false);
+        setActiveCategoryPage(null);
+        setActiveAdminPage(false);
+        setActiveCustomerPage(false);
+        setActiveProductPage(null);
+        setActiveSearchPageQuery(null);
+        setActiveSitePage(VALID_SITE_PAGES.includes(id) ? id : null);
+      } else if (hash.startsWith('#product/')) {
+        const id = decodeURIComponent(hash.replace('#product/', ''));
+        const found = catalog.find((p) => p.id === id) || ALL_PRODUCTS.find((p) => p.id === id) || null;
+        setActivePaymentPage(false);
+        setActiveCategoryPage(null);
+        setActiveSitePage(null);
+        setActiveAdminPage(false);
+        setActiveCustomerPage(false);
+        setActiveSearchPageQuery(null);
+        setActiveProductPage(found);
+      } else if (hash.startsWith('#search/')) {
+        const q = decodeURIComponent(hash.replace('#search/', ''));
+        setActivePaymentPage(false);
+        setActiveCategoryPage(null);
+        setActiveSitePage(null);
+        setActiveAdminPage(false);
+        setActiveCustomerPage(false);
+        setActiveProductPage(null);
+        setActiveSearchPageQuery(q.trim() ? q : null);
+      } else {
+        setActivePaymentPage(false);
+        setActiveCategoryPage(null);
+        setActiveSitePage(null);
+        setActiveAdminPage(false);
+        setActiveCustomerPage(false);
+        setActiveProductPage(null);
+        setActiveSearchPageQuery(null);
+      }
+    };
+    window.addEventListener('hashchange', onHashChange);
+    return () => window.removeEventListener('hashchange', onHashChange);
+  }, [catalog]);
+
+  const scrollToSection = (id: string) => {
+    const el = document.getElementById(id);
+    if (el) el.scrollIntoView({ behavior: 'smooth' });
+  };
+
+  const clearRouteFlags = () => {
+    setMegaMenuOpen(false);
+    setActiveCategory(null);
+    setActivePaymentPage(false);
+    setActiveCategoryPage(null);
+    setActiveSitePage(null);
+    setActiveAdminPage(false);
+    setActiveCustomerPage(false);
+    setActiveProductPage(null);
+    setActiveSearchPageQuery(null);
+  };
+
+  const openPaymentPage = (draft: OnlinePaymentDraft) => {
+    setSearchQuery('');
+    clearRouteFlags();
+    setPaymentDraft(draft);
+    setActivePaymentPage(true);
+    setIsCartOpen(false);
+    setOnlineModalContext(null);
+    window.history.pushState(null, '', '#payment');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const openCategoryPage = (categoryName: string) => {
+    const found = HEALTH_CATEGORIES.find((c) => c.name === categoryName);
+    setSearchQuery('');
+    clearRouteFlags();
+    setActiveCategoryPage(categoryName);
+    if (categoryName === 'Pure Raw Herbs') {
+      setActiveNav('Jari Bootiyan');
+    }
+    if (found) {
+      window.history.pushState(null, '', `#category/${found.id}`);
+    }
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const openSitePage = (pageId: SitePageId) => {
+    setSearchQuery('');
+    clearRouteFlags();
+    setActiveSitePage(pageId);
+    const navMap: Partial<Record<SitePageId, string>> = {
+      remedies: 'Herbal Remedies',
+      baskets: 'Custom Baskets',
+      deals: 'Combo Deals',
+      consult: 'Hakeem Consult',
+      blog: 'Blog',
+    };
+    if (navMap[pageId]) {
+      setActiveNav(navMap[pageId]!);
+    }
+    window.history.pushState(null, '', `#page/${pageId}`);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const openAdminPage = () => {
+    setSearchQuery('');
+    clearRouteFlags();
+    setActiveAdminPage(true);
+    window.history.pushState(null, '', '#admin');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const openCustomerPage = () => {
+    setSearchQuery('');
+    clearRouteFlags();
+    setActiveCustomerPage(true);
+    window.history.pushState(null, '', '#page/customer');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const openProductPage = (product: Product) => {
+    setIsSearchFocused(false);
+    clearRouteFlags();
+    setActiveProductPage(product);
+    setRecentlyViewedIds((prev) => [product.id, ...prev.filter((id) => id !== product.id)].slice(0, 4));
+    window.history.pushState(null, '', `#product/${encodeURIComponent(product.id)}`);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const openSearchPage = (queryText: string) => {
+    const q = queryText.trim();
+    setIsSearchFocused(false);
+    if (!q) {
+      goHome();
+      return;
+    }
+    const matches = rankSearchProducts(q, catalog);
+    const exactMatch = matches.find((p) => p.name.toLowerCase() === q.toLowerCase());
+    if (exactMatch || matches.length === 1) {
+      openProductPage(exactMatch || matches[0]);
+      return;
+    }
+    clearRouteFlags();
+    setActiveSearchPageQuery(q);
+    window.history.pushState(null, '', `#search/${encodeURIComponent(q)}`);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const goHome = (scrollTargetId?: string) => {
+    clearRouteFlags();
+    if (
+      window.location.hash === '#payment' ||
+      window.location.hash.startsWith('#category/') ||
+      window.location.hash.startsWith('#page/') ||
+      window.location.hash.startsWith('#product/') ||
+      window.location.hash.startsWith('#search/')
+    ) {
+      window.history.pushState(null, '', '#');
+    }
+    if (scrollTargetId) {
+      window.setTimeout(() => scrollToSection(scrollTargetId), 60);
+    } else {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  };
+
+  const handleHeaderVoiceSearch = () => {
+    const win = window as unknown as {
+      SpeechRecognition?: new () => {
+        lang: string;
+        interimResults: boolean;
+        onresult: (e: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void;
+        onerror: () => void;
+        onend: () => void;
+        start: () => void;
+      };
+      webkitSpeechRecognition?: new () => {
+        lang: string;
+        interimResults: boolean;
+        onresult: (e: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void;
+        onerror: () => void;
+        onend: () => void;
+        start: () => void;
+      };
+    };
+    const SpeechCtor = win.SpeechRecognition || win.webkitSpeechRecognition;
+    if (!SpeechCtor) {
+      showToast('Voice search is not supported in this browser.');
+      return;
+    }
+    const recog = new SpeechCtor();
+    recog.lang = language === 'ur' ? 'ur-PK' : 'en-US';
+    recog.interimResults = false;
+    setIsVoiceListening(true);
+    recog.onresult = (event) => {
+      const spoken = event.results?.[0]?.[0]?.transcript?.trim();
+      if (spoken) {
+        setSearchQuery(spoken);
+        openSearchPage(spoken);
+      }
+    };
+    recog.onerror = () => setIsVoiceListening(false);
+    recog.onend = () => setIsVoiceListening(false);
+    recog.start();
+  };
+
+  const handleNavClick = (label: string) => {
+    setActiveNav(label);
+    if (label === 'Herbal Remedies') {
+      openSitePage('remedies');
+    } else if (label === 'Jari Bootiyan') {
+      openCategoryPage('Pure Raw Herbs');
+    } else if (label === 'Custom Baskets') {
+      openSitePage('baskets');
+    } else if (label === 'Combo Deals') {
+      openSitePage('deals');
+    } else if (label === 'Hakeem Consult') {
+      openSitePage('consult');
+    } else if (label === 'Blog') {
+      openSitePage('blog');
+    }
+  };
+
+  const handleNotifyMe = (id: string, name: string) => {
+    if (notifiedIds.includes(id)) return;
+    setNotifiedIds((prev) => [...prev, id]);
+    showToast(`We'll notify you as soon as "${name}" launches!`);
+  };
+
+  const handleNewsletterSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanedEmail = newsletterEmail.trim();
+    if (!cleanedEmail) return;
+    try {
+      await fetch('/api/newsletter', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: cleanedEmail }),
+      });
+    } catch {
+      // allow confirmation UI even offline
+    }
+    setNewsletterDone(true);
+    setNewsletterEmail('');
+    showToast('Subscribed to Karar Matab herbal updates & exclusive deals!');
+  };
+
+  const currentSlide = HERO_SLIDES[heroIndex];
+
+  const openOnlineOrderFromCart = () => {
+    const total = cart.reduce((sum, item) => sum + item.price * item.quantity, 0);
+    const defaultMessage =
+      cart.length > 0
+        ? `Assalam-o-Alaikum Karar Matab! I'd like to order:\n${cart
+            .map((i) => `- ${i.name} x${i.quantity} (${formatStorePrice(i.price * i.quantity, storeConfig.currency)})`)
+            .join('\n')}\nTotal: ${formatStorePrice(total, storeConfig.currency)}`
+        : 'Assalam-o-Alaikum Karar Matab! I would like to order a Unani herbal product.';
+    setOnlineModalContext({
+      title: cart.length > 0 ? 'Send Online Order on WhatsApp' : 'Online Order & WhatsApp Inquiry',
+      defaultMessage,
+      items: cart.length > 0 ? cart : undefined,
+      total: cart.length > 0 ? total : undefined,
+      clearCartOnPlace: true,
+    });
+  };
+
+  const activeRouteKey = activePaymentPage
+    ? 'payment-page'
+    : activeAdminPage
+    ? 'admin-page'
+    : activeCustomerPage
+    ? 'customer-page'
+    : activeCategoryPage
+    ? `cat-${activeCategoryPage}`
+    : activeProductPage
+    ? `prod-${activeProductPage.id}`
+    : activeSearchPageQuery !== null
+    ? `search-${activeSearchPageQuery}`
+    : activeSitePage
+    ? `site-${activeSitePage}`
+    : 'home';
+
+  return (
+    <MotionConfig reducedMotion="user">
+    <div className="min-h-screen flex flex-col bg-white dark:bg-[#0b1610] text-gray-900 dark:text-gray-100 transition-colors">
+      <PageLoadCurtain />
+      {/* 1. TOP ANNOUNCEMENT BAR */}
+      {storeConfig.sections.announcementBar && (
+      <motion.div
+        initial={{ opacity: 0, y: -8 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.4, ease: EASE_PREMIUM }}
+        className="bg-[#054223] text-white text-[12px] py-2 border-b border-white/10"
+      >
+        <div className="max-w-[980px] mx-auto px-4 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2 font-medium">
+            <Truck className="w-4 h-4 text-[#facc15] shrink-0" />
+            <span>{language === 'ur' ? t.announcement : storeConfig.announcementText}</span>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 text-[11.5px] text-white/95">
+            <button onClick={() => openSitePage('track')} className="hover:text-[#facc15] transition-colors cursor-pointer">
+              {t.trackOrder}
+            </button>
+            <span className="text-white/40">|</span>
+            <button onClick={() => openSitePage('faq')} className="hover:text-[#facc15] transition-colors cursor-pointer">
+              {t.help}
+            </button>
+            <span className="text-white/40">|</span>
+            <button
+              onClick={openCustomerPage}
+              className="inline-flex items-center gap-1 hover:text-[#facc15] transition-colors cursor-pointer"
+            >
+              <User className="w-3 h-3" />
+              <span>{t.myHub}</span>
+            </button>
+            <span className="text-white/40">|</span>
+            <select
+              aria-label="Currency"
+              value={storeConfig.currency}
+              onChange={(e) =>
+                setStoreConfig((prev) => ({
+                  ...prev,
+                  currency: e.target.value as 'PKR' | 'USD' | 'AED',
+                }))
+              }
+              className="bg-[#032d18] text-[#facc15] font-bold text-[11px] px-1.5 py-0.5 rounded border border-white/15 cursor-pointer focus:outline-none"
+            >
+              <option value="PKR">PKR</option>
+              <option value="USD">USD</option>
+              <option value="AED">AED</option>
+            </select>
+            <button
+              type="button"
+              onClick={() => setLanguage((l) => (l === 'en' ? 'ur' : 'en'))}
+              className="px-2 py-0.5 rounded bg-white/10 hover:bg-white/20 text-[10.5px] font-bold cursor-pointer"
+            >
+              {language === 'en' ? 'اردو' : 'EN'}
+            </button>
+            <button
+              type="button"
+              onClick={() => setDarkMode((d) => !d)}
+              aria-label={darkMode ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
+              className="p-1 rounded bg-white/10 hover:bg-white/20 text-[#facc15] cursor-pointer"
+            >
+              {darkMode ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
+            </button>
+          </div>
+        </div>
+      </motion.div>
+      )}
+
+      {/* 2. MAIN HEADER */}
+      <header className="bg-white dark:bg-[#0e1b14] py-2.5 border-b border-gray-100 dark:border-emerald-950 sticky top-0 z-40 shadow-2xs">
+        <div className="max-w-[980px] mx-auto px-4 flex flex-wrap sm:flex-nowrap items-center justify-between gap-3 sm:gap-4">
+          {/* Logo */}
+          <a
+            href="#top"
+            onClick={(e) => {
+              e.preventDefault();
+              setSearchQuery('');
+              goHome();
+            }}
+            className="flex items-center gap-2 shrink-0"
+          >
+            <img
+              src="/images/logo-leaf.png"
+              alt="Karar Matab Logo"
+              className="w-11 h-11 object-contain mix-blend-multiply dark:mix-blend-normal dark:rounded-full dark:bg-white/90 dark:p-0.5"
+            />
+            <div className="flex flex-col leading-[0.95] font-display font-extrabold text-[20px] text-[#0c4a22] dark:text-[#facc15] tracking-tight">
+              <span>Karar</span>
+              <span>Matab</span>
+            </div>
+          </a>
+
+          {/* Search Input with Voice Search & Dedicated Product/Search Page Routing */}
+          <div className="order-3 sm:order-2 w-full sm:flex-1 sm:max-w-[430px] relative">
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (searchQuery.trim()) {
+                  openSearchPage(searchQuery);
+                }
+              }}
+              className="relative"
+            >
+              <input
+                type="text"
+                value={searchQuery}
+                onFocus={() => setIsSearchFocused(true)}
+                onBlur={() => window.setTimeout(() => setIsSearchFocused(false), 180)}
+                onChange={(e) => {
+                  setSearchQuery(e.target.value);
+                  setIsSearchFocused(true);
+                }}
+                placeholder={t.searchPlaceholder}
+                aria-label="Search for products"
+                className="w-full rounded-full border border-gray-300 dark:border-emerald-800 bg-white dark:bg-[#13241b] pl-4 pr-22 py-1.5 text-[13.5px] text-gray-800 dark:text-white placeholder:text-gray-400 focus:outline-none focus:border-[#074d1b]"
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  onClick={() => setSearchQuery('')}
+                  aria-label="Clear search"
+                  className="absolute right-16 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-700 dark:hover:text-white cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={handleHeaderVoiceSearch}
+                aria-label="Voice Search"
+                title="Voice Search"
+                className={`absolute right-9 top-1/2 -translate-y-1/2 p-1 rounded-full transition-colors cursor-pointer ${
+                  isVoiceListening ? 'text-red-500 animate-pulse' : 'text-gray-400 hover:text-[#074d1b] dark:hover:text-[#facc15]'
+                }`}
+              >
+                <Mic className="w-4 h-4" />
+              </button>
+              <button
+                type="submit"
+                aria-label="Submit search"
+                className="absolute right-1.5 top-1/2 -translate-y-1/2 bg-[#074d1b] hover:bg-[#053b14] text-white p-1.5 rounded-full transition-colors cursor-pointer"
+              >
+                <Search className="w-3.5 h-3.5" />
+              </button>
+            </form>
+
+            {/* Instant Search Dropdown */}
+            <AnimatePresence>
+            {isSearchFocused && (
+              <motion.div
+                initial={{ opacity: 0, y: -6, scale: 0.99 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                exit={{ opacity: 0, y: -4, scale: 0.99 }}
+                transition={{ duration: 0.18, ease: EASE_PREMIUM }}
+                className="absolute left-0 right-0 top-full mt-1.5 bg-white rounded-xl border border-gray-200 shadow-xl z-50 overflow-hidden max-h-[380px] overflow-y-auto"
+              >
+                {searchQuery.trim() === '' ? (
+                  <div className="p-3">
+                    <p className="text-[11px] font-bold text-gray-500 uppercase tracking-wide mb-2">
+                      Popular Searches
+                    </p>
+                    <div className="flex flex-wrap gap-1.5">
+                      {[
+                        'Pure Shilajit',
+                        'Herbal Capsules',
+                        'Amla Powder',
+                        'Neem Powder',
+                        'Moringa Powder',
+                        'Majoon e Ajeeb',
+                      ].map((term) => (
+                        <button
+                          key={term}
+                          type="button"
+                          onMouseDown={(e) => e.preventDefault()}
+                          onClick={() => {
+                            setSearchQuery(term);
+                            openSearchPage(term);
+                          }}
+                          className="text-xs px-2.5 py-1 rounded-full bg-[#eef8eb] text-[#074d1b] font-semibold hover:bg-[#074d1b] hover:text-white transition-colors cursor-pointer"
+                        >
+                          {term}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                ) : filteredProducts.length === 0 ? (
+                  <div className="p-4 text-xs text-gray-500 text-center space-y-2">
+                    <p>No herbal product found for &ldquo;{searchQuery}&rdquo;.</p>
+                    <button
+                      type="button"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => openSearchPage(searchQuery)}
+                      className="text-[#074d1b] font-bold hover:underline cursor-pointer"
+                    >
+                      Open Search Page →
+                    </button>
+                  </div>
+                ) : (
+                  <div>
+                    <div className="divide-y divide-gray-100">
+                      {filteredProducts.map((product) => (
+                        <div
+                          key={`drop-${product.id}`}
+                          className="flex items-center justify-between gap-2.5 px-3 py-2 hover:bg-[#f3fbf1] transition-colors"
+                        >
+                          <button
+                            type="button"
+                            onMouseDown={(e) => e.preventDefault()}
+                            onClick={() => {
+                              setSearchQuery(product.name);
+                              openProductPage(product);
+                            }}
+                            className="flex items-center gap-2.5 flex-1 min-w-0 text-left cursor-pointer"
+                          >
+                            <img
+                              src={product.image}
+                              alt={product.name}
+                              className="w-10 h-10 object-contain rounded border border-gray-100 bg-white p-0.5 shrink-0"
+                            />
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-1.5">
+                                <p className="text-xs font-bold text-gray-900 truncate">{product.name}</p>
+                                {product.badge && (
+                                  <span className="bg-[#e61610] text-white text-[8.5px] font-bold px-1.5 py-0.5 rounded-full leading-none shrink-0">
+                                    {product.badge}
+                                  </span>
+                                )}
+                              </div>
+                              <p className="text-[11px] text-gray-500 tabular-nums">
+                                {product.category} · <strong className="text-[#054223]">Rs. {product.price.toLocaleString()}</strong>
+                              </p>
+                            </div>
+                          </button>
+                          <button
+                            type="button"
+                            onMouseDown={(e) => e.preventDefault()}
+                            onClick={() => handleAddToCart(product)}
+                            className="bg-[#074d1b] hover:bg-[#053b14] text-white text-[10.5px] font-bold px-2.5 py-1 rounded shrink-0 cursor-pointer"
+                          >
+                            Add
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                    <button
+                      type="button"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => openSearchPage(searchQuery)}
+                      className="w-full py-2.5 px-3 bg-[#f4fbf1] hover:bg-[#e8f5e3] border-t border-gray-100 text-xs font-bold text-[#074d1b] text-center transition-colors cursor-pointer"
+                    >
+                      View all {filteredProducts.length} result{filteredProducts.length === 1 ? '' : 's'} on page →
+                    </button>
+                  </div>
+                )}
+              </motion.div>
+            )}
+            </AnimatePresence>
+          </div>
+
+          {/* Cart + WhatsApp CTA */}
+          <div className="order-2 sm:order-3 flex items-center gap-3.5 shrink-0">
+            <motion.button
+              whileHover={{ scale: 1.07 }}
+              whileTap={{ scale: 0.93 }}
+              onClick={() => setIsCartOpen(true)}
+              aria-label="Open shopping cart"
+              className="relative p-1.5 text-[#0c4a22] hover:bg-green-50 rounded-full transition-colors cursor-pointer"
+            >
+              <ShoppingCart className="w-6 h-6 stroke-[2]" />
+              <motion.span
+                key={totalCartCount}
+                initial={{ scale: 0.65 }}
+                animate={{ scale: 1 }}
+                transition={{ type: 'spring', stiffness: 450, damping: 20 }}
+                className="absolute -top-0.5 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-[#e61610] text-white text-[10.5px] font-bold flex items-center justify-center tabular-nums"
+              >
+                {totalCartCount}
+              </motion.span>
+            </motion.button>
+
+            <motion.button
+              whileHover={{ scale: 1.03 }}
+              whileTap={{ scale: 0.96 }}
+              type="button"
+              onClick={openOnlineOrderFromCart}
+              className="btn-sheen bg-[#1db344] hover:bg-[#189b39] text-white font-semibold text-[12.5px] px-3.5 py-2 rounded-md inline-flex items-center gap-1.5 shadow-xs whitespace-nowrap cursor-pointer"
+            >
+              <MessageCircle className="w-4 h-4 fill-white/15" />
+              <span>Order on WhatsApp</span>
+            </motion.button>
+          </div>
+        </div>
+      </header>
+
+      {/* 3. SUB-NAVIGATION BAR + MEGA MENU */}
+      <nav
+        className="bg-[#0d4834] text-white text-[13px] border-b border-[#6b6d2e]/60 relative"
+        onMouseLeave={() => setMegaMenuOpen(false)}
+      >
+        <div className="max-w-[980px] mx-auto px-4 flex flex-wrap items-center justify-center gap-x-3 sm:gap-x-5">
+          <button
+            type="button"
+            onClick={() => setMegaMenuOpen((v) => !v)}
+            onMouseEnter={() => setMegaMenuOpen(true)}
+            className="py-2 inline-flex items-center gap-1 text-[#facc15] font-bold hover:text-white whitespace-nowrap cursor-pointer"
+          >
+            <span>All Categories</span>
+            <ChevronDown className={`w-3.5 h-3.5 transition-transform ${megaMenuOpen ? 'rotate-180' : ''}`} />
+          </button>
+          {[
+            { id: 'Herbal Remedies', label: t.herbalRemedies, tag: '[HOT]', tagClass: 'text-[#d96a53]' },
+            { id: 'Jari Bootiyan', label: t.jariBootiyan, tag: '[NEW]', tagClass: 'text-[#a3cf62]' },
+            { id: 'Custom Baskets', label: t.customBaskets, tag: '[BUILD YOURS]', isGoldBlock: true },
+            { id: 'Combo Deals', label: t.comboDeals, tag: '[SAVE 30%]', tagClass: 'text-[#a3cf62]' },
+            { id: 'Hakeem Consult', label: t.hakeemConsult, tag: '[FREE]', tagClass: 'text-[#a3cf62]' },
+            { id: 'Blog', label: t.blog },
+          ].map((item) => {
+            if (item.isGoldBlock) {
+              return (
+                <motion.button
+                  key={item.id}
+                  whileHover={{ y: -1 }}
+                  whileTap={{ scale: 0.97 }}
+                  onClick={() => handleNavClick(item.id)}
+                  className="btn-sheen bg-[#dcb555] hover:bg-[#e5bf60] text-[#1c2312] font-semibold px-3.5 py-2 whitespace-nowrap transition-colors cursor-pointer"
+                >
+                  <span>{item.label}</span>{' '}
+                  <span className="font-bold">{item.tag}</span>
+                </motion.button>
+              );
+            }
+            const isSelected = activeNav === item.id;
+            return (
+              <button
+                key={item.id}
+                onClick={() => handleNavClick(item.id)}
+                className={`relative py-2 whitespace-nowrap transition-colors cursor-pointer ${
+                  isSelected ? 'text-[#facc15] font-semibold' : 'text-white/95 hover:text-[#facc15] font-medium'
+                }`}
+              >
+                <span>{item.label}</span>
+                {item.tag && <span className={`ml-1 font-semibold ${item.tagClass}`}>{item.tag}</span>}
+                {isSelected && (
+                  <motion.span
+                    layoutId="nav-active-underline"
+                    transition={{ type: 'spring', stiffness: 420, damping: 32 }}
+                    className="absolute bottom-0 left-0 right-0 h-0.5 bg-[#facc15] rounded-full"
+                  />
+                )}
+              </button>
+            );
+          })}
+        </div>
+
+        <AnimatePresence>
+          {megaMenuOpen && (
+            <motion.div
+              initial={{ opacity: 0, y: -6 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -6 }}
+              transition={{ duration: 0.18, ease: EASE_PREMIUM }}
+              className="absolute left-0 right-0 top-full bg-white dark:bg-[#0e1b14] text-gray-900 dark:text-gray-100 border-b border-gray-200 dark:border-emerald-900 shadow-xl z-40"
+            >
+              <div className="max-w-[980px] mx-auto px-4 py-5 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+                {HEALTH_CATEGORIES.map((cat) => {
+                  const sample = catalog.filter((p) => p.category === cat.name).slice(0, 2);
+                  return (
+                    <div
+                      key={`mega-${cat.id}`}
+                      className="p-3 rounded-xl bg-[#f7f9f7] dark:bg-[#13241b] border border-gray-200 dark:border-emerald-900/70 space-y-2"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => openCategoryPage(cat.name)}
+                        className="text-xs font-extrabold text-[#054223] dark:text-[#facc15] hover:underline text-left cursor-pointer block"
+                      >
+                        {cat.name} →
+                      </button>
+                      <div className="space-y-1">
+                        {sample.map((p) => (
+                          <button
+                            key={`mega-p-${p.id}`}
+                            type="button"
+                            onClick={() => openProductPage(p)}
+                            className="block text-[11px] text-gray-600 dark:text-gray-300 hover:text-[#074d1b] dark:hover:text-white truncate text-left w-full cursor-pointer"
+                          >
+                            • {p.name}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+      </nav>
+
+      <AnimatePresence mode="wait">
+      <motion.div
+        key={activeRouteKey}
+        initial={{ opacity: 0, y: 10 }}
+        animate={{ opacity: 1, y: 0 }}
+        exit={{ opacity: 0, y: -6 }}
+        transition={{ duration: 0.28, ease: EASE_PREMIUM }}
+        className="flex-1 flex flex-col"
+      >
+      {activePaymentPage ? (
+        <OnlinePaymentPage
+          draft={paymentDraft}
+          cartItems={cart}
+          currency={storeConfig.currency}
+          onBackToStore={() => goHome()}
+          onBackToCart={() => {
+            goHome();
+            setIsCartOpen(true);
+          }}
+          onPlaceOrder={handlePlaceOrder}
+          onTrackOrder={() => openSitePage('track')}
+          onNotify={showToast}
+        />
+      ) : activeAdminPage ? (
+        <AdminDashboardPage
+          catalog={catalog}
+          storeConfig={storeConfig}
+          user={user}
+          authToken={authToken}
+          onLogin={(loggedUser, token) => {
+            setAuthToken(token);
+            setUser(loggedUser);
+            showToast(`Signed in to Admin Panel as ${loggedUser.name}`);
+          }}
+          onLogout={async () => {
+            if (authToken) {
+              try {
+                await fetch('/api/auth/logout', {
+                  method: 'POST',
+                  headers: { Authorization: `Bearer ${authToken}` },
+                });
+              } catch {}
+            }
+            setAuthToken(null);
+            setUser(null);
+            showToast('Signed out from Admin Panel.');
+          }}
+          onRefreshCatalog={refreshCatalog}
+          onUpdateConfig={(nextCfg) => setStoreConfig(nextCfg)}
+          onBackHome={() => goHome()}
+          onNotify={showToast}
+        />
+      ) : activeCustomerPage ? (
+        <CustomerDashboardPage
+          orders={orders}
+          savedProducts={savedProducts}
+          recentlyViewedProducts={recentlyViewedProducts}
+          currency={storeConfig.currency}
+          user={user}
+          onMoveSavedToCart={handleMoveSavedToCart}
+          onToggleSave={handleToggleSaveProduct}
+          onOpenProduct={(p) => openProductPage(p)}
+          onTrackOrder={() => openSitePage('track')}
+          onBackHome={() => goHome()}
+          onNotify={showToast}
+        />
+      ) : activeCategoryPage ? (
+        <CategoryPage
+          categoryName={activeCategoryPage}
+          catalog={catalog}
+          currency={storeConfig.currency}
+          onBackHome={() => goHome()}
+          onSelectCategory={(name) => openCategoryPage(name)}
+          onOpenProduct={openProduct}
+          onAddToCart={(p) => handleAddToCart(p)}
+          onBookRemedy={() => openSitePage('consult')}
+          onOpenOnlineSend={(ctx) => setOnlineModalContext(ctx)}
+        />
+      ) : activeProductPage ? (
+        <ProductDetailPage
+          product={activeProductPage}
+          catalog={catalog}
+          recentlyViewedProducts={recentlyViewedProducts}
+          currency={storeConfig.currency}
+          savedProductIds={savedProducts.map((p) => p.id)}
+          onBackHome={() => goHome()}
+          onOpenCategory={(name) => openCategoryPage(name)}
+          onOpenProduct={(p) => openProductPage(p)}
+          onAddToCart={(p, qty, variantNote) => handleAddToCart(p, qty, variantNote)}
+          onBuyNow={handleBuyNow}
+          onToggleSave={handleToggleSaveProduct}
+          onOpenOnlineSend={(ctx) => setOnlineModalContext(ctx)}
+          onNotify={showToast}
+        />
+      ) : activeSearchPageQuery !== null ? (
+        <SearchResultsPage
+          query={activeSearchPageQuery}
+          catalog={catalog}
+          currency={storeConfig.currency}
+          lang={language}
+          savedProductIds={savedProducts.map((p) => p.id)}
+          onSearchSubmit={(newQ) => {
+            setSearchQuery(newQ);
+            openSearchPage(newQ);
+          }}
+          onBackHome={() => {
+            setSearchQuery('');
+            goHome();
+          }}
+          onOpenProduct={(p) => openProductPage(p)}
+          onAddToCart={(p, qty) => handleAddToCart(p, qty || 1)}
+          onToggleSave={handleToggleSaveProduct}
+        />
+      ) : activeSitePage ? (
+        <SitePages
+          page={activeSitePage}
+          catalog={catalog}
+          currency={storeConfig.currency}
+          orders={orders}
+          user={user}
+          onLogin={(loggedUser, token) => {
+            setAuthToken(token);
+            setUser(loggedUser);
+            showToast(`Welcome, ${loggedUser.name}!`);
+          }}
+          onLogout={async () => {
+            if (authToken) {
+              try {
+                await fetch('/api/auth/logout', {
+                  method: 'POST',
+                  headers: { Authorization: `Bearer ${authToken}` },
+                });
+              } catch {
+                // ignore logout request errors
+              }
+            }
+            if (supabase) {
+              try {
+                await supabase.auth.signOut();
+              } catch {
+                // ignore supabase signout errors
+              }
+            }
+            setAuthToken(null);
+            setUser(null);
+            showToast('You have signed out safely.');
+          }}
+          onBackHome={() => goHome()}
+          onNavigatePage={(p) => openSitePage(p)}
+          onOpenCategory={(name) => openCategoryPage(name)}
+          onOpenProduct={openProduct}
+          onAddToCart={(p) => handleAddToCart(p)}
+          onAddCustomBasket={handleAddCustomBasket}
+          onOpenOnlineSend={(ctx) => setOnlineModalContext(ctx)}
+        />
+      ) : (
+        <>
+      {/* 4. HERO CAROUSEL BANNER */}
+      {storeConfig.sections.hero && (
+      <section
+        onMouseEnter={() => setIsHeroPaused(true)}
+        onMouseLeave={() => setIsHeroPaused(false)}
+        className="relative overflow-hidden bg-gradient-to-r from-[#023815] via-[#055821] to-[#023b16] text-white"
+      >
+        {/* Animated Organic Botanical Backdrop */}
+        <AmbientBotanicalBackdrop variant="hero" />
+
+        {/* Auto-changing herbal slide images on right side with smooth crossfade & gentle zoom */}
+        <div className="pointer-events-none absolute inset-y-0 right-0 w-[56%] hidden md:block overflow-hidden">
+          {HERO_SLIDES.map((slide, idx) => (
+            <motion.div
+              key={slide.id}
+              initial={false}
+              animate={{
+                opacity: idx === heroIndex ? 1 : 0,
+                scale: idx === heroIndex ? 1 : 1.06,
+              }}
+              transition={{ duration: 0.85, ease: EASE_PREMIUM }}
+              className="absolute inset-0 flex justify-end"
+            >
+              <img
+                src={slide.image}
+                alt={`${slide.titleTop} ${slide.titleHighlight}`}
+                className="h-full w-full object-cover object-center"
+                style={{
+                  maskImage: 'linear-gradient(to right, transparent 0%, black 22%, black 100%)',
+                  WebkitMaskImage: 'linear-gradient(to right, transparent 0%, black 22%, black 100%)',
+                }}
+              />
+            </motion.div>
+          ))}
+        </div>
+
+        {/* Carousel Arrows */}
+        <motion.button
+          whileHover={{ scale: 1.1 }}
+          whileTap={{ scale: 0.92 }}
+          onClick={() => setHeroIndex((i) => (i - 1 + HERO_SLIDES.length) % HERO_SLIDES.length)}
+          aria-label="Previous slide"
+          className="absolute left-3 top-1/2 -translate-y-1/2 z-20 w-8 h-8 rounded-full bg-black/45 hover:bg-black/65 text-white flex items-center justify-center transition-colors cursor-pointer"
+        >
+          <ChevronLeft className="w-5 h-5" />
+        </motion.button>
+        <motion.button
+          whileHover={{ scale: 1.1 }}
+          whileTap={{ scale: 0.92 }}
+          onClick={() => setHeroIndex((i) => (i + 1) % HERO_SLIDES.length)}
+          aria-label="Next slide"
+          className="absolute right-3 top-1/2 -translate-y-1/2 z-20 w-8 h-8 rounded-full bg-black/45 hover:bg-black/65 text-white flex items-center justify-center transition-colors cursor-pointer"
+        >
+          <ChevronRight className="w-5 h-5" />
+        </motion.button>
+
+        {/* Hero Inner Content with Smooth Masked Text Reveal */}
+        <div className="max-w-[980px] mx-auto px-12 sm:px-16 py-7 sm:py-9 relative z-10">
+          <AnimatePresence mode="wait">
+            <motion.div
+              key={currentSlide.id}
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.35, ease: EASE_PREMIUM }}
+              className="max-w-[500px]"
+            >
+              <div className="flex items-center gap-4 sm:gap-5">
+                <h1 className="font-display font-extrabold text-[30px] sm:text-[38px] leading-[1.08] tracking-tight">
+                  <span className="block overflow-hidden">
+                    <motion.span
+                      initial={{ y: '105%', opacity: 0 }}
+                      animate={{ y: '0%', opacity: 1 }}
+                      transition={{ duration: 0.55, delay: 0.04, ease: EASE_PREMIUM }}
+                      className="block text-white"
+                    >
+                      {currentSlide.titleTop}
+                    </motion.span>
+                  </span>
+                  <span className="block overflow-hidden">
+                    <motion.span
+                      initial={{ y: '105%', opacity: 0 }}
+                      animate={{ y: '0%', opacity: 1 }}
+                      transition={{ duration: 0.58, delay: 0.12, ease: EASE_PREMIUM }}
+                      className="block text-[#facc15]"
+                    >
+                      {currentSlide.titleHighlight}
+                    </motion.span>
+                  </span>
+                </h1>
+                <motion.div
+                  initial={{ scale: 0.8, opacity: 0, rotate: -6 }}
+                  animate={{ scale: [1, 1.03, 1], opacity: 1, rotate: [-1.5, 1.5, -1.5] }}
+                  transition={{
+                    opacity: { duration: 0.45, delay: 0.16 },
+                    scale: { duration: 4.5, repeat: Infinity, ease: 'easeInOut' },
+                    rotate: { duration: 5.5, repeat: Infinity, ease: 'easeInOut' },
+                  }}
+                >
+                  <ScallopedDiscountBadge
+                    topText={currentSlide.badgeTop}
+                    mainText={currentSlide.badgeMain}
+                    bottomText={currentSlide.badgeBottom}
+                  />
+                </motion.div>
+              </div>
+
+              <motion.div
+                initial={{ opacity: 0, y: 12 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.45, delay: 0.2, ease: EASE_PREMIUM }}
+                className="mt-4 flex flex-wrap items-center gap-2.5"
+              >
+                <motion.button
+                  whileHover={{ scale: 1.03 }}
+                  whileTap={{ scale: 0.97 }}
+                  onClick={() => openSitePage('deals')}
+                  className="btn-sheen bg-[#facc15] hover:bg-[#eab308] text-[#142611] font-bold text-[12.5px] px-4 py-2 rounded-md inline-flex items-center gap-1.5 shadow-sm cursor-pointer"
+                >
+                  <span>{currentSlide.primaryCta}</span>
+                  <span aria-hidden="true">→</span>
+                </motion.button>
+                <motion.button
+                  whileHover={{ scale: 1.03 }}
+                  whileTap={{ scale: 0.97 }}
+                  onClick={() => openSitePage('consult')}
+                  className="btn-sheen bg-[#093e1b]/80 hover:bg-[#0d5225] text-white border border-white/55 font-semibold text-[12.5px] px-4 py-2 rounded-md cursor-pointer"
+                >
+                  {currentSlide.secondaryCta}
+                </motion.button>
+              </motion.div>
+            </motion.div>
+          </AnimatePresence>
+
+          {/* Bottom Dots */}
+          <div className="flex items-center justify-center gap-2 mt-4">
+            {HERO_SLIDES.map((s, idx) => (
+              <button
+                key={s.id}
+                onClick={() => setHeroIndex(idx)}
+                aria-label={`Slide ${idx + 1}`}
+                className={`h-2.5 rounded-full transition-all duration-300 cursor-pointer ${
+                  idx === heroIndex ? 'w-6 bg-[#facc15]' : 'w-2.5 bg-white/85 hover:bg-white'
+                }`}
+              />
+            ))}
+          </div>
+        </div>
+      </section>
+      )}
+
+      {/* 5. SHOP BY HEALTH CATEGORY */}
+      {storeConfig.sections.categories && (
+      <ScrollRevealSection className="bg-white dark:bg-[#0e1b14] py-5">
+        <div className="max-w-[980px] mx-auto px-4">
+          <h2 className="section-heading-lines font-display font-bold text-[18px] sm:text-[20px] text-gray-900 dark:text-white text-center">
+            <MaskedTextReveal>{t.shopByCategory}</MaskedTextReveal>
+          </h2>
+
+          <StaggerGrid className="grid grid-cols-3 sm:grid-cols-6 gap-4 max-w-[900px] mx-auto mt-4">
+            {HEALTH_CATEGORIES.map((cat) => {
+              const isActive = activeCategory === cat.name;
+              return (
+                <StaggerItem key={cat.id}>
+                  <motion.button
+                    whileHover={{ y: -4 }}
+                    whileTap={{ scale: 0.96 }}
+                    onClick={() => openCategoryPage(cat.name)}
+                    className="group w-full flex flex-col items-center text-center cursor-pointer"
+                  >
+                    <div
+                      className={`w-[74px] h-[74px] rounded-full bg-[#dde7df] flex items-center justify-center transition-all duration-300 group-hover:scale-108 group-hover:shadow-md overflow-hidden ${
+                        isActive ? 'ring-3 ring-[#074d1b] ring-offset-2' : ''
+                      }`}
+                    >
+                      {cat.iconType === 'herbs-img' ? (
+                        <img
+                          src={cat.image}
+                          alt={cat.name}
+                          className="w-full h-full object-cover scale-115 transition-transform duration-300 group-hover:scale-125"
+                        />
+                      ) : (
+                        <CategoryIcon type={cat.iconType} />
+                      )}
+                    </div>
+                    <span
+                      className={`mt-2 text-[11.5px] font-bold leading-tight transition-colors group-hover:text-[#074d1b] dark:group-hover:text-[#facc15] ${
+                        isActive ? 'text-[#074d1b] dark:text-[#facc15] underline' : 'text-gray-900 dark:text-gray-100'
+                      }`}
+                    >
+                      {cat.name}
+                    </span>
+                  </motion.button>
+                </StaggerItem>
+              );
+            })}
+          </StaggerGrid>
+        </div>
+      </ScrollRevealSection>
+      )}
+
+      {/* LIVE FLASH SALE COUNTDOWN BAR */}
+      {storeConfig.sections.flashCountdown && (
+        <FlashSaleCountdownBar
+          endsAt={storeConfig.flashSaleEndsAt}
+          lang={language}
+          onShopDeals={() => openSitePage('deals')}
+        />
+      )}
+
+      {/* ACTIVE CATEGORY FILTER RESULTS (Appears below categories when filtering by category) */}
+      {!searchQuery.trim() && activeCategory && (
+        <ScrollRevealSection id="filtered-results" className="bg-[#f3fbf1] py-5 border-y border-[#c7e8bd]">
+          <div className="max-w-[980px] mx-auto px-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+              <h3 className="font-bold text-sm text-[#054223]">
+                Showing {filteredProducts.length} result{filteredProducts.length === 1 ? '' : 's'}
+                {activeCategory ? ` in "${activeCategory}"` : ''}
+                {searchQuery.trim() ? ` for "${searchQuery.trim()}"` : ''}
+              </h3>
+              <button
+                onClick={() => {
+                  setActiveCategory(null);
+                  setSearchQuery('');
+                }}
+                className="text-xs font-bold text-[#074d1b] hover:underline cursor-pointer"
+              >
+                Clear Filter
+              </button>
+            </div>
+
+            {filteredProducts.length === 0 ? (
+              <p className="text-xs text-gray-600 py-3">No remedies matched your filter. Try clearing the search or choosing another category.</p>
+            ) : (
+              <StaggerGrid className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 gap-2.5" stagger={0.04}>
+                {filteredProducts.map((product) => (
+                  <StaggerItem key={`filt-${product.id}`}>
+                    <div className="herbal-card-hover bg-white rounded-xl border border-[#c7e8bd] p-2.5 flex flex-col justify-between text-center shadow-xs h-full">
+                      <button onClick={() => openProduct(product)} className="cursor-pointer group">
+                        <AnimatedImageReveal
+                          src={product.image}
+                          alt={product.name}
+                          className="h-16 object-contain mx-auto mb-1.5 transition-transform duration-300 group-hover:scale-108"
+                        />
+                        <p className="text-[11.5px] font-bold text-gray-900 leading-tight">{product.name}</p>
+                      </button>
+                      <div>
+                        <p className="text-[12px] font-extrabold text-[#054223] my-1 tabular-nums">
+                          PKR {product.price.toLocaleString()}
+                        </p>
+                        <button
+                          onClick={() => handleAddToCart(product)}
+                          className="btn-sheen w-full bg-[#074d1b] hover:bg-[#053b14] text-white text-[11px] font-bold py-1.5 rounded-md cursor-pointer"
+                        >
+                          Add to Cart
+                        </button>
+                      </div>
+                    </div>
+                  </StaggerItem>
+                ))}
+              </StaggerGrid>
+            )}
+          </div>
+        </ScrollRevealSection>
+      )}
+
+      {/* 6. TODAY'S DEALS (BUNDLE DEALS + SUPER DEALS) */}
+      {storeConfig.sections.todaysDeals && (
+      <ScrollRevealSection id="todays-deals" className="relative overflow-hidden bg-[#fef4d0] dark:bg-[#142318] py-5">
+        <AmbientBotanicalBackdrop variant="soft" />
+        <div className="max-w-[980px] mx-auto px-4 relative z-10">
+          <h2 className="section-heading-lines font-display font-bold text-[19px] text-gray-900 dark:text-white text-center">
+            <MaskedTextReveal>{t.todaysDeals}</MaskedTextReveal>
+          </h2>
+
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 mt-3.5">
+            {/* Bundle Deals Box */}
+            <motion.div
+              initial={{ opacity: 0, y: 18 }}
+              whileInView={{ opacity: 1, y: 0 }}
+              viewport={{ once: true, amount: 0.15 }}
+              transition={{ duration: 0.48, ease: EASE_PREMIUM }}
+              className="bg-white rounded-xl border border-amber-200/80 p-3.5 shadow-xs"
+            >
+              <div className="flex items-center justify-between gap-2 mb-3">
+                <h3 className="font-display font-extrabold text-[17px] text-gray-900">Bundle Deals</h3>
+                <span className="bg-[#f7c547] text-[#221902] text-[10.5px] font-bold px-3 py-1 rounded-full whitespace-nowrap">
+                  Save More | Save Rs. 1,000+
+                </span>
+              </div>
+              <div className="grid grid-cols-3 gap-2.5">
+                {BUNDLE_DEALS.map((bundle) => (
+                  <motion.button
+                    key={bundle.id}
+                    whileHover={{ y: -4 }}
+                    whileTap={{ scale: 0.97 }}
+                    onClick={() => openProduct(bundle)}
+                    className="group text-left cursor-pointer"
+                  >
+                    <div className="border border-gray-200 rounded-lg p-1.5 h-[74px] flex items-center justify-center bg-white group-hover:border-[#074d1b] group-hover:shadow-sm transition-all overflow-hidden">
+                      <AnimatedImageReveal
+                        src={bundle.image}
+                        alt={bundle.name}
+                        className="max-h-[60px] object-contain transition-transform duration-300 group-hover:scale-108"
+                      />
+                    </div>
+                    <div className="flex items-center gap-0.5 mt-1.5 text-[11px]">
+                      {[...Array(5)].map((_, idx) => (
+                        <Star key={idx} className="w-3 h-3 fill-[#f59e0b] text-[#f59e0b]" />
+                      ))}
+                      <span className="text-gray-600 ml-0.5 tabular-nums">({bundle.rating?.toFixed(1)})</span>
+                    </div>
+                    <p className="font-extrabold text-[13px] text-gray-900 mt-0.5 tabular-nums">
+                      PKR {bundle.price.toLocaleString()}
+                    </p>
+                  </motion.button>
+                ))}
+              </div>
+            </motion.div>
+
+            {/* Super Deals Box */}
+            <motion.div
+              initial={{ opacity: 0, y: 18 }}
+              whileInView={{ opacity: 1, y: 0 }}
+              viewport={{ once: true, amount: 0.15 }}
+              transition={{ duration: 0.48, delay: 0.08, ease: EASE_PREMIUM }}
+              className="bg-white rounded-xl border border-amber-200/80 p-3.5 shadow-xs"
+            >
+              <div className="flex items-center justify-between gap-2 mb-3">
+                <h3 className="font-display font-extrabold text-[17px] text-gray-900">Super Deals</h3>
+                <span className="bg-[#e61610] text-white text-[10.5px] font-bold px-3 py-1 rounded-full whitespace-nowrap">
+                  Up to 50% Off
+                </span>
+              </div>
+              <div className="grid grid-cols-3 gap-2.5">
+                {SUPER_DEALS.map((deal) => (
+                  <motion.button
+                    key={deal.id}
+                    whileHover={{ y: -4 }}
+                    whileTap={{ scale: 0.97 }}
+                    onClick={() => openProduct(deal)}
+                    className="group text-center cursor-pointer"
+                  >
+                    <div className="relative border border-gray-200 rounded-lg p-1.5 h-[74px] flex items-center justify-center bg-white group-hover:border-[#074d1b] group-hover:shadow-sm transition-all overflow-hidden">
+                      <span className="absolute top-1 left-1 bg-[#e61610] text-white text-[8.5px] font-bold px-2 py-0.5 rounded-full leading-none z-10">
+                        {deal.badge}
+                      </span>
+                      <AnimatedImageReveal
+                        src={deal.image}
+                        alt={deal.name}
+                        className="max-h-[58px] object-contain transition-transform duration-300 group-hover:scale-108"
+                      />
+                    </div>
+                    <p className="mt-2 text-[12px] text-gray-800 tabular-nums">
+                      <span className="font-bold text-gray-900 mr-1">
+                        Rs. {deal.originalPrice?.toLocaleString()}
+                      </span>
+                      <span className="text-gray-600">PKR {deal.price.toLocaleString()}</span>
+                    </p>
+                  </motion.button>
+                ))}
+              </div>
+            </motion.div>
+          </div>
+        </div>
+      </ScrollRevealSection>
+      )}
+
+      {/* 7. BUILD YOUR CUSTOM HERBAL BASKET */}
+      {storeConfig.sections.customBaskets && (
+      <ScrollRevealSection id="custom-baskets" className="relative overflow-hidden bg-[#c7e8bd] dark:bg-[#102518] py-5">
+        <AmbientBotanicalBackdrop variant="soft" />
+        <div className="max-w-[980px] mx-auto px-4 relative z-10">
+          <h2 className="section-heading-lines font-display font-bold text-[17px] sm:text-[19px] text-gray-900 dark:text-white text-center">
+            <MaskedTextReveal>{t.customBasketTitle}</MaskedTextReveal>
+          </h2>
+
+          <StaggerGrid className="grid grid-cols-1 md:grid-cols-3 gap-3 mt-3.5" stagger={0.07}>
+            {CUSTOM_BASKETS.map((basket) => (
+              <StaggerItem key={basket.id}>
+                <div className="herbal-card-hover group bg-[#fbf5e0] rounded-xl p-3 flex flex-col items-center text-center border border-[#b5dcb0] shadow-xs h-full">
+                  <AnimatedImageReveal
+                    src={basket.image}
+                    alt={basket.name}
+                    className="h-[64px] object-contain mb-1.5 transition-transform duration-300 group-hover:scale-108"
+                  />
+                  <h3 className="text-[12px] font-bold text-gray-900 leading-snug">{basket.name}</h3>
+                  <p className="text-[13.5px] font-extrabold text-gray-900 my-0.5 tabular-nums">
+                    Rs. {basket.price.toLocaleString()}
+                  </p>
+                  <motion.button
+                    whileHover={{ scale: 1.03 }}
+                    whileTap={{ scale: 0.96 }}
+                    onClick={() => setCustomizeBasket(basket)}
+                    className="btn-sheen bg-[#074d1b] hover:bg-[#053b14] text-white text-[11.5px] font-bold px-5 py-1.5 rounded-md mt-1 cursor-pointer"
+                  >
+                    Customize Basket
+                  </motion.button>
+                </div>
+              </StaggerItem>
+            ))}
+          </StaggerGrid>
+        </div>
+      </ScrollRevealSection>
+      )}
+
+      {/* 8. TRUST / FEATURES BAR */}
+      {storeConfig.sections.trustBar && (
+      <ScrollRevealSection className="bg-[#043c22] text-white py-2.5">
+        <StaggerGrid className="max-w-[920px] mx-auto px-4 grid grid-cols-2 sm:grid-cols-4 gap-3" stagger={0.05}>
+          <StaggerItem>
+            <motion.button
+              type="button"
+              whileHover={{ y: -3 }}
+              whileTap={{ scale: 0.97 }}
+              onClick={() => openCategoryPage('Pure Raw Herbs')}
+              className="w-full group flex items-center justify-center gap-2.5 px-3 py-2 rounded-lg border border-transparent transition-all duration-200 hover:bg-[#199e3d] hover:border-green-300/50 hover:shadow-md cursor-pointer text-left"
+            >
+              <Leaf className="w-7 h-7 text-[#a3e635] group-hover:text-white group-hover:rotate-6 transition-all shrink-0 stroke-[1.75]" />
+              <div className="leading-tight">
+                <p className="font-extrabold text-[15px] text-white">100%</p>
+                <p className="text-[11px] text-green-100/90 group-hover:text-white transition-colors">
+                  Pure Herbal Products
+                </p>
+              </div>
+            </motion.button>
+          </StaggerItem>
+
+          <StaggerItem>
+            <motion.button
+              type="button"
+              whileHover={{ y: -3 }}
+              whileTap={{ scale: 0.97 }}
+              onClick={() => openSitePage('about')}
+              className="w-full group flex items-center justify-center gap-2.5 px-3 py-2 rounded-lg border border-transparent transition-all duration-200 hover:bg-[#199e3d] hover:border-green-300/50 hover:shadow-md cursor-pointer text-left"
+            >
+              <Truck className="w-7 h-7 text-[#facc15] group-hover:text-white group-hover:translate-x-0.5 transition-all shrink-0 stroke-[1.75]" />
+              <div className="leading-tight">
+                <p className="font-extrabold text-[15px] text-white tabular-nums">250+</p>
+                <p className="text-[11px] text-green-100/90 group-hover:text-white transition-colors">
+                  Happy Customers
+                </p>
+              </div>
+            </motion.button>
+          </StaggerItem>
+
+          <StaggerItem>
+            <motion.button
+              type="button"
+              whileHover={{ y: -3 }}
+              whileTap={{ scale: 0.97 }}
+              onClick={() => setIsCartOpen(true)}
+              className="w-full group flex items-center justify-center gap-2.5 px-3 py-2 rounded-lg border border-transparent transition-all duration-200 hover:bg-[#199e3d] hover:border-green-300/50 hover:shadow-md cursor-pointer text-left"
+            >
+              <Wallet className="w-7 h-7 text-[#facc15] group-hover:text-white transition-colors shrink-0 stroke-[1.75]" />
+              <div className="leading-tight">
+                <p className="font-extrabold text-[15px] text-white">Cash</p>
+                <p className="text-[11px] text-green-100/90 group-hover:text-white transition-colors">
+                  on Delivery
+                </p>
+              </div>
+            </motion.button>
+          </StaggerItem>
+
+          <StaggerItem>
+            <motion.button
+              type="button"
+              whileHover={{ y: -3 }}
+              whileTap={{ scale: 0.97 }}
+              onClick={() => openSitePage('contact')}
+              className="w-full group flex items-center justify-center gap-2.5 px-3 py-2 rounded-lg border border-transparent transition-all duration-200 hover:bg-[#199e3d] hover:border-green-300/50 hover:shadow-md cursor-pointer text-left"
+            >
+              <Headphones className="w-7 h-7 text-[#facc15] group-hover:text-white transition-colors shrink-0 stroke-[1.75]" />
+              <div className="leading-tight">
+                <p className="font-extrabold text-[15px] text-white">24/7</p>
+                <p className="text-[11px] text-green-100/90 group-hover:text-white transition-colors">
+                  Dedicated Support
+                </p>
+              </div>
+            </motion.button>
+          </StaggerItem>
+        </StaggerGrid>
+      </ScrollRevealSection>
+      )}
+
+      {/* FEATURED PRODUCTS SHOWCASE */}
+      {storeConfig.sections.featuredProducts && (
+        <ProductShowcaseSection
+          id="featured-products"
+          title={t.featuredTitle}
+          badgeText="Featured"
+          products={featuredProducts}
+          currency={storeConfig.currency}
+          lang={language}
+          bgClass="bg-white dark:bg-[#0e1b14]"
+          onOpenProduct={(p) => openProductPage(p)}
+          onAddToCart={(p) => handleAddToCart(p)}
+        />
+      )}
+
+      {/* 9. BEST SELLING & BUY AGAIN / RECENTLY VIEWED */}
+      {storeConfig.sections.bestsellingAndRecent && (
+      <ScrollRevealSection className="bg-[#f4f6f5] dark:bg-[#0b1610] py-5">
+        <div className="max-w-[980px] mx-auto px-4 grid grid-cols-1 lg:grid-cols-2 gap-4">
+          {/* Left 4 cards */}
+          <div>
+            <div className="flex items-center gap-2 mb-2">
+              <span className="h-[1px] flex-1 bg-gray-300 dark:bg-emerald-900" />
+              <h2 className="font-display font-extrabold text-[13.5px] text-gray-900 dark:text-white whitespace-nowrap">
+                <MaskedTextReveal>{t.bestSellingTitle}</MaskedTextReveal>
+              </h2>
+              <span className="h-[1px] flex-1 bg-gray-300 dark:bg-emerald-900" />
+            </div>
+
+            <StaggerGrid className="bg-white rounded-xl border border-gray-200 p-2 grid grid-cols-2 sm:grid-cols-4 gap-2 shadow-xs" stagger={0.05}>
+              {BEST_SELLING_TOP.map((product) => (
+                <StaggerItem key={product.id}>
+                  <motion.button
+                    whileHover={{ y: -4 }}
+                    whileTap={{ scale: 0.97 }}
+                    onClick={() => openProduct(product)}
+                    className="group w-full h-full relative border border-gray-200 rounded-lg p-2 pt-5 bg-white hover:border-[#074d1b] hover:shadow-sm text-center flex flex-col items-center justify-between transition-all cursor-pointer"
+                  >
+                    <span className="absolute top-1 left-1 bg-[#e61610] text-white text-[8px] font-bold px-2 py-0.5 rounded-full leading-none z-10">
+                      {product.badge}
+                    </span>
+                    <AnimatedImageReveal
+                      src={product.image}
+                      alt={product.name}
+                      className="h-[54px] object-contain mb-1.5 transition-transform duration-300 group-hover:scale-108"
+                    />
+                    <div>
+                      <p className="text-[11px] font-bold text-gray-900 leading-tight">{product.name}</p>
+                      <p className="text-[11.5px] font-extrabold text-gray-900 mt-0.5 tabular-nums">
+                        PKR {product.price.toLocaleString()}
+                      </p>
+                    </div>
+                  </motion.button>
+                </StaggerItem>
+              ))}
+            </StaggerGrid>
+          </div>
+
+          {/* Right 4 cards */}
+          <div>
+            <div className="flex items-center gap-1.5 mb-2">
+              <Sparkles className="w-4 h-4 text-[#19b34a] shrink-0" />
+              <h2 className="font-display font-extrabold text-[14.5px] text-gray-900">
+                <MaskedTextReveal>Buy Again / Recently Viewed</MaskedTextReveal>
+              </h2>
+            </div>
+
+            <StaggerGrid className="bg-white rounded-xl border border-gray-200 p-2 grid grid-cols-2 sm:grid-cols-4 gap-2 shadow-xs" stagger={0.05}>
+              {recentlyViewedProducts.map((product) => (
+                <StaggerItem key={`recent-${product.id}`}>
+                  <motion.button
+                    whileHover={{ y: -4 }}
+                    whileTap={{ scale: 0.97 }}
+                    onClick={() => openProduct(product)}
+                    className="group w-full h-full relative border border-gray-200 rounded-lg p-2 pt-5 bg-white hover:border-[#074d1b] hover:shadow-sm text-center flex flex-col items-center justify-between transition-all cursor-pointer"
+                  >
+                    <span className="absolute top-1 left-1 bg-[#e61610] text-white text-[8px] font-bold px-2 py-0.5 rounded-full leading-none z-10">
+                      {product.badge || 'FLASH DEAL'}
+                    </span>
+                    <AnimatedImageReveal
+                      src={product.image}
+                      alt={product.name}
+                      className="h-[54px] object-contain mb-1.5 transition-transform duration-300 group-hover:scale-108"
+                    />
+                    <div>
+                      <p className="text-[11px] font-bold text-gray-900 leading-tight">{product.name}</p>
+                      <p className="text-[11.5px] font-extrabold text-gray-900 mt-0.5 tabular-nums">
+                        PKR {product.price.toLocaleString()}
+                      </p>
+                    </div>
+                  </motion.button>
+                </StaggerItem>
+              ))}
+            </StaggerGrid>
+          </div>
+        </div>
+      </ScrollRevealSection>
+      )}
+
+      {/* NEW ARRIVALS */}
+      {storeConfig.sections.newArrivals && (
+        <ProductShowcaseSection
+          id="new-arrivals"
+          title={t.newArrivalsTitle}
+          badgeText="Fresh Harvest"
+          products={newArrivalProducts}
+          currency={storeConfig.currency}
+          lang={language}
+          bgClass="bg-white dark:bg-[#0e1b14]"
+          onOpenProduct={(p) => openProductPage(p)}
+          onAddToCart={(p) => handleAddToCart(p)}
+        />
+      )}
+
+      {/* TRENDING PRODUCTS */}
+      {storeConfig.sections.trendingProducts && (
+        <ProductShowcaseSection
+          id="trending-products"
+          title={t.trendingTitle}
+          badgeText="Trending"
+          products={trendingProducts}
+          currency={storeConfig.currency}
+          lang={language}
+          bgClass="bg-[#f4f6f5] dark:bg-[#0b1610]"
+          onOpenProduct={(p) => openProductPage(p)}
+          onAddToCart={(p) => handleAddToCart(p)}
+        />
+      )}
+
+      {/* 10. BESTSELLING HERBAL PRODUCTS & FLASH OFFERS (6-COLUMN GRID) */}
+      {storeConfig.sections.flashGrid && (
+      <ScrollRevealSection id="flash-offers-grid" className="bg-[#fdf4d1] dark:bg-[#142318] py-5">
+        <div className="max-w-[980px] mx-auto px-4">
+          <h2 className="section-heading-lines font-display font-bold text-[19px] text-gray-900 dark:text-white text-center">
+            <MaskedTextReveal>{t.bestSellingTitle}</MaskedTextReveal>
+          </h2>
+
+          <StaggerGrid className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 mt-3.5" stagger={0.045}>
+            {FLASH_OFFER_PRODUCTS.map((product) => (
+              <StaggerItem key={product.id}>
+                <div className="herbal-card-hover relative bg-white rounded-xl border border-amber-200/80 hover:border-[#074d1b]/60 p-2 pt-5 flex flex-col justify-between text-center shadow-xs h-full">
+                  <span className="absolute top-1.5 left-1.5 bg-[#e61610] text-white text-[8.5px] font-bold px-2 py-0.5 rounded-full leading-none z-10">
+                    {product.badge}
+                  </span>
+
+                  <button onClick={() => openProduct(product)} className="cursor-pointer group">
+                    <AnimatedImageReveal
+                      src={product.image}
+                      alt={product.name}
+                      className="h-[66px] object-contain mx-auto mb-1.5 transition-transform duration-300 group-hover:scale-108"
+                    />
+                    <h3 className="text-[11.5px] font-bold text-gray-900 leading-tight group-hover:text-[#074d1b] transition-colors">
+                      {product.name}
+                    </h3>
+                    {product.subtitle && (
+                      <p className="text-[11px] font-semibold text-gray-800 leading-tight">
+                        {product.subtitle}
+                      </p>
+                    )}
+                  </button>
+
+                  <div className="mt-1.5">
+                    <p className="text-[11px] tabular-nums">
+                      {product.originalPrice && (
+                        <span className="font-bold text-gray-900 line-through mr-1">
+                          Rs. {product.originalPrice.toLocaleString()}
+                        </span>
+                      )}
+                      <span className="text-gray-800 font-semibold">
+                        PKR {product.price.toLocaleString()}
+                      </span>
+                    </p>
+                    <motion.button
+                      whileHover={{ scale: 1.02 }}
+                      whileTap={{ scale: 0.96 }}
+                      onClick={() => handleAddToCart(product)}
+                      className="btn-sheen mt-2 w-full bg-[#074d1b] hover:bg-[#053b14] text-white text-[11px] font-bold py-1.5 rounded-md flex items-center justify-center gap-1.5 cursor-pointer"
+                    >
+                      <ShoppingCart className="w-3.5 h-3.5" />
+                      <span>Add to Cart</span>
+                    </motion.button>
+                  </div>
+                </div>
+              </StaggerItem>
+            ))}
+          </StaggerGrid>
+        </div>
+      </ScrollRevealSection>
+      )}
+
+      {/* RECOMMENDED PRODUCTS */}
+      {storeConfig.sections.recommendedProducts && (
+        <ProductShowcaseSection
+          id="recommended-products"
+          title={t.recommendedTitle}
+          badgeText="Top Rated"
+          products={recommendedProducts}
+          currency={storeConfig.currency}
+          lang={language}
+          bgClass="bg-white dark:bg-[#0e1b14]"
+          onOpenProduct={(p) => openProductPage(p)}
+          onAddToCart={(p) => handleAddToCart(p)}
+        />
+      )}
+
+      {/* AI RECOMMENDED PRODUCTS CONCIERGE */}
+      {storeConfig.sections.aiRecommended && (
+        <AiRecommendedSection
+          catalog={catalog}
+          cartIds={cart.map((c) => c.id.split('::')[0])}
+          viewedIds={recentlyViewedIds}
+          currency={storeConfig.currency}
+          lang={language}
+          onOpenProduct={(p) => openProductPage(p)}
+          onAddToCart={(p) => handleAddToCart(p)}
+        />
+      )}
+
+      {/* TOP BRANDS */}
+      {storeConfig.sections.topBrands && (
+        <TopBrandsSection
+          lang={language}
+          onSelectBrand={(brandName) => {
+            setSearchQuery(brandName);
+            openSearchPage(brandName);
+          }}
+        />
+      )}
+
+      {/* VERIFIED CUSTOMER REVIEWS */}
+      {storeConfig.sections.customerReviews && (
+        <CustomerReviewsSection
+          reviews={reviews}
+          catalog={catalog}
+          lang={language}
+          onOpenProduct={(p) => openProductPage(p)}
+        />
+      )}
+
+      {/* 11. UPCOMING HERBAL FORMULATIONS */}
+      {storeConfig.sections.upcomingFormulations && (
+      <ScrollRevealSection className="relative overflow-hidden bg-gradient-to-b from-[#f9df94] to-[#f4c661] dark:from-[#1b2919] dark:to-[#132014] py-5">
+        <AmbientBotanicalBackdrop variant="soft" />
+        <div className="max-w-[980px] mx-auto px-4 relative z-10">
+          <h2 className="section-heading-lines font-display font-bold text-[19px] text-gray-900 dark:text-white text-center">
+            <MaskedTextReveal>{t.upcomingTitle}</MaskedTextReveal>
+          </h2>
+          <p className="text-center text-[11.5px] font-semibold text-gray-800 dark:text-amber-200 mb-3">Coming Soon!</p>
+
+          <StaggerGrid className="grid grid-cols-1 md:grid-cols-3 gap-3" stagger={0.07}>
+            {UPCOMING_FORMULATIONS.map((item) => {
+              const isNotified = notifiedIds.includes(item.id);
+              return (
+                <StaggerItem key={item.id}>
+                  <div className="herbal-card-hover group bg-[#efc66b]/95 border border-[#deb14b] rounded-xl p-2.5 flex items-center gap-3 shadow-xs h-full">
+                    <div className="bg-white rounded-lg p-1.5 w-[92px] h-[72px] flex items-center justify-center shrink-0 overflow-hidden">
+                      <AnimatedImageReveal
+                        src={item.image}
+                        alt={item.name}
+                        className="max-h-[60px] object-contain transition-transform duration-300 group-hover:scale-108"
+                      />
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <h3 className="text-[12.5px] font-bold text-gray-900 leading-snug mb-2">
+                        {item.name}
+                      </h3>
+                      <motion.button
+                        whileHover={{ scale: 1.02 }}
+                        whileTap={{ scale: 0.96 }}
+                        onClick={() => handleNotifyMe(item.id, item.name)}
+                        className={`btn-sheen w-full text-[11.5px] font-bold py-1.5 px-4 rounded-md inline-flex items-center justify-center gap-1 cursor-pointer ${
+                          isNotified
+                            ? 'bg-[#19b34a] text-white'
+                            : 'bg-[#074d1b] hover:bg-[#053b14] text-white'
+                        }`}
+                      >
+                        {isNotified && <Check className="w-3.5 h-3.5" />}
+                        <span>{isNotified ? 'Notified' : 'Notify Me'}</span>
+                      </motion.button>
+                    </div>
+                  </div>
+                </StaggerItem>
+              );
+            })}
+          </StaggerGrid>
+        </div>
+      </ScrollRevealSection>
+      )}
+
+      {/* SOCIAL & DISPENSARY SHOWCASE */}
+      {storeConfig.sections.socialShowcase && (
+        <SocialShowcaseSection
+          lang={language}
+          catalog={catalog}
+          onOpenProduct={(p) => openProductPage(p)}
+        />
+      )}
+        </>
+      )}
+      </motion.div>
+      </AnimatePresence>
+
+      {/* 12. FOOTER */}
+      <motion.footer
+        initial={{ opacity: 0, y: 16 }}
+        whileInView={{ opacity: 1, y: 0 }}
+        viewport={{ once: true, amount: 0.08 }}
+        transition={{ duration: 0.45, ease: EASE_PREMIUM }}
+        className="bg-[#03331b] text-white mt-auto"
+      >
+        <div className="max-w-[980px] mx-auto px-4 py-7 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-6">
+          {/* Brand Column */}
+          <div className="flex items-center gap-2.5 self-center">
+            <img src="/images/footer-leaf.png" alt="Karar Matab" className="w-14 h-14 object-contain" />
+            <div className="flex flex-col leading-[0.95] font-display font-extrabold text-[22px] text-white">
+              <span>Karar</span>
+              <span>Matab</span>
+            </div>
+          </div>
+
+          {/* Quick Links */}
+          <div>
+            <h4 className="font-bold text-[12.5px] text-white mb-2">Quick Links</h4>
+            <ul className="space-y-1 text-[11.5px] text-green-100/85">
+              <li>
+                <button
+                  onClick={() => goHome()}
+                  className="hover:text-[#facc15] cursor-pointer"
+                >
+                  Home
+                </button>
+              </li>
+              <li>
+                <button onClick={() => openSitePage('about')} className="hover:text-[#facc15] cursor-pointer">
+                  About Us
+                </button>
+              </li>
+              <li>
+                <button onClick={() => openSitePage('contact')} className="hover:text-[#facc15] cursor-pointer">
+                  Contact Us
+                </button>
+              </li>
+              <li>
+                <button onClick={() => openSitePage('track')} className="hover:text-[#facc15] cursor-pointer">
+                  Track Order
+                </button>
+              </li>
+            </ul>
+          </div>
+
+          {/* Health Categories */}
+          <div>
+            <h4 className="font-bold text-[12.5px] text-white mb-2">Health Categories</h4>
+            <ul className="space-y-1 text-[11.5px] text-green-100/85">
+              <li>
+                <button
+                  onClick={() => openCategoryPage('Joint & Pain Relief')}
+                  className="hover:text-[#facc15] cursor-pointer"
+                >
+                  Pain Relief
+                </button>
+              </li>
+              <li>
+                <button
+                  onClick={() => openCategoryPage('Immunity & Stamina')}
+                  className="hover:text-[#facc15] cursor-pointer"
+                >
+                  Immunity Care
+                </button>
+              </li>
+              <li>
+                <button
+                  onClick={() => openCategoryPage('Herbal Oils')}
+                  className="hover:text-[#facc15] cursor-pointer"
+                >
+                  Herbal Oils
+                </button>
+              </li>
+              <li>
+                <button
+                  onClick={() => openCategoryPage('Piles & Gut Care')}
+                  className="hover:text-[#facc15] cursor-pointer"
+                >
+                  Women Care
+                </button>
+              </li>
+            </ul>
+          </div>
+
+          {/* Customer Support */}
+          <div>
+            <h4 className="font-bold text-[12.5px] text-white mb-2">Customer Support</h4>
+            <ul className="space-y-1 text-[11.5px] text-green-100/85">
+              <li>
+                <button onClick={() => openSitePage('faq')} className="hover:text-[#facc15] cursor-pointer">
+                  FAQs
+                </button>
+              </li>
+              <li>
+                <button onClick={() => openSitePage('privacy')} className="hover:text-[#facc15] cursor-pointer">
+                  Privacy Policy
+                </button>
+              </li>
+              <li>
+                <button onClick={() => openSitePage('terms')} className="hover:text-[#facc15] cursor-pointer">
+                  Terms &amp; Conditions
+                </button>
+              </li>
+            </ul>
+          </div>
+
+          {/* Newsletter */}
+          <div>
+            <h4 className="font-bold text-[12.5px] text-white mb-2">Newsletter</h4>
+            <form onSubmit={handleNewsletterSubmit} className="flex items-stretch">
+              <input
+                type="email"
+                required
+                value={newsletterEmail}
+                onChange={(e) => setNewsletterEmail(e.target.value)}
+                placeholder="Enter your email address"
+                aria-label="Enter your email address"
+                className="w-full min-w-0 bg-white text-gray-900 text-[11px] px-2.5 py-2 rounded-l-md focus:outline-none"
+              />
+              <button
+                type="submit"
+                className="bg-[#facc15] hover:bg-[#eab308] text-[#142611] font-bold text-[11.5px] px-3 py-2 rounded-r-md shrink-0 cursor-pointer"
+              >
+                {newsletterDone ? 'Joined' : 'Subscribe'}
+              </button>
+            </form>
+          </div>
+        </div>
+
+        {/* Bottom Copyright + Social Strip */}
+        <div className="bg-[#022714] border-t border-white/10 py-2.5">
+          <div className="max-w-[980px] mx-auto px-4 flex flex-wrap items-center justify-between gap-2 text-[11px] text-green-100/80">
+            <div className="flex items-center gap-3">
+              <p>&copy; 2026 Karar Matab. All Rights Reserved.</p>
+              <button
+                type="button"
+                onClick={openAdminPage}
+                className="text-[10px] text-emerald-400/70 hover:text-[#facc15] transition-colors underline cursor-pointer"
+              >
+                Admin
+              </button>
+            </div>
+            <div className="flex items-center gap-2">
+              <a
+                href="https://facebook.com"
+                target="_blank"
+                rel="noopener noreferrer"
+                aria-label="Facebook"
+                className="w-6 h-6 rounded bg-[#1877f2] text-white font-bold text-xs flex items-center justify-center hover:opacity-90"
+              >
+                f
+              </a>
+              <a
+                href="https://youtube.com"
+                target="_blank"
+                rel="noopener noreferrer"
+                aria-label="YouTube"
+                className="w-6 h-6 rounded bg-[#ff0000] text-white font-bold text-[10px] flex items-center justify-center hover:opacity-90"
+              >
+                ▶
+              </a>
+              <a
+                href="https://instagram.com"
+                target="_blank"
+                rel="noopener noreferrer"
+                aria-label="Instagram"
+                className="w-6 h-6 rounded bg-gradient-to-tr from-[#f58529] via-[#dd2a7b] to-[#8134af] text-white font-bold text-[10px] flex items-center justify-center hover:opacity-90"
+              >
+                IG
+              </a>
+              <button
+                type="button"
+                onClick={openOnlineOrderFromCart}
+                aria-label="WhatsApp"
+                className="w-6 h-6 rounded bg-[#25d366] text-white flex items-center justify-center hover:opacity-90 cursor-pointer"
+              >
+                <MessageCircle className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+        </div>
+      </motion.footer>
+
+      {/* TOAST NOTIFICATION */}
+      <AnimatePresence>
+      {toast && (
+        <motion.div
+          initial={{ opacity: 0, y: 18, scale: 0.96 }}
+          animate={{ opacity: 1, y: 0, scale: 1 }}
+          exit={{ opacity: 0, y: 12, scale: 0.96 }}
+          transition={{ duration: 0.22, ease: EASE_PREMIUM }}
+          className="fixed bottom-5 right-5 z-50 bg-[#054223] text-white text-xs font-semibold px-4 py-3 rounded-xl shadow-xl border border-green-700 flex items-center gap-2.5"
+        >
+          <Sparkles className="w-4 h-4 text-[#facc15] shrink-0" />
+          <span>{toast}</span>
+          <button
+            type="button"
+            onClick={() => setToast(null)}
+            aria-label="Dismiss notification"
+            className="ml-1 text-white/75 hover:text-white cursor-pointer"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </motion.div>
+      )}
+      </AnimatePresence>
+
+      {/* MODALS & DRAWERS */}
+      <CartDrawer
+        isOpen={isCartOpen}
+        onClose={() => setIsCartOpen(false)}
+        items={cart}
+        orders={orders}
+        savedItems={savedProducts}
+        currency={storeConfig.currency}
+        taxRatePercent={storeConfig.taxRatePercent}
+        freeDeliveryThreshold={storeConfig.freeDeliveryThreshold}
+        standardShippingFee={storeConfig.standardShippingFee}
+        expressShippingFee={storeConfig.expressShippingFee}
+        openToCheckoutSignal={openToCheckoutSignal}
+        user={user}
+        onUpdateQty={handleUpdateQty}
+        onRemove={handleRemoveFromCart}
+        onPlaceOrder={handlePlaceOrder}
+        onToggleSaveProduct={handleToggleSaveProduct}
+        onMoveSavedToCart={handleMoveSavedToCart}
+        onTrackOrder={() => openSitePage('track')}
+        onNotify={showToast}
+        onOpenOnlineSend={(ctx) => setOnlineModalContext(ctx)}
+        onOpenPaymentPage={(draft) => openPaymentPage(draft)}
+      />
+
+      <OnlineOrderModal
+        context={onlineModalContext}
+        onClose={() => setOnlineModalContext(null)}
+        onPlaceOrder={handlePlaceOrder}
+        onNotify={showToast}
+        onOpenPaymentPage={(draft) => openPaymentPage(draft)}
+      />
+
+      <ProductQuickViewModal
+        product={quickViewProduct}
+        onClose={() => setQuickViewProduct(null)}
+        onAddToCart={handleAddToCart}
+        isSaved={Boolean(quickViewProduct && savedProducts.some((p) => p.id === quickViewProduct.id))}
+        onToggleSave={handleToggleSaveProduct}
+        onViewFullPage={(p) => openProductPage(p)}
+      />
+
+      <CustomizeBasketModal
+        basket={customizeBasket}
+        onClose={() => setCustomizeBasket(null)}
+        onAddCustomBasket={handleAddCustomBasket}
+      />
+
+      <BookRemedyModal
+        isOpen={isRemedyModalOpen}
+        onClose={() => setIsRemedyModalOpen(false)}
+      />
+
+      <UtilityModal
+        type={utilityModal}
+        onClose={() => setUtilityModal(null)}
+        orders={orders}
+        user={user}
+        onLogin={setUser}
+        onLogout={() => setUser(null)}
+      />
+    </div>
+    </MotionConfig>
+  );
+}

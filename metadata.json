@@ -1,0 +1,6 @@
+{
+  "name": "Karar Matab — Pure Unani Herbal Care",
+  "description": "100% Pure Unani Herbal Care. Pure Hikmat, Proven Relief — Shop herbal formulations, bundle deals, custom herbal baskets, and natural remedies.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
