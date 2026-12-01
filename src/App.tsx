@@ -83,6 +83,7 @@ import {
 } from './components/MotionPrimitives';
 import { supabase } from './lib/supabase';
 import {
+  CategoryRecord,
   fetchSupabaseProducts,
   fetchSupabaseSettings,
   fetchReviews,
@@ -93,6 +94,12 @@ import {
   toggleWishlistItem,
   subscribeToOrders,
   subscribeToProducts,
+  fetchSupabaseCategories,
+  subscribeToCategories,
+  subscribeToSettings,
+  subscribeToReviews,
+  submitContactMessage,
+  inferCategoryIconType,
 } from './lib/supabaseService';
 
 const VALID_SITE_PAGES: SitePageId[] = [
@@ -113,6 +120,7 @@ const VALID_SITE_PAGES: SitePageId[] = [
 export default function App() {
   const [catalog, setCatalog] = useState<Product[]>(ALL_PRODUCTS);
   const [storeConfig, setStoreConfig] = useState<StoreConfig>(DEFAULT_STORE_CONFIG);
+  const [liveCategories, setLiveCategories] = useState<CategoryRecord[]>(HEALTH_CATEGORIES);
   const [reviews, setReviews] = useState<ProductReview[]>([]);
   const [darkMode, setDarkMode] = useState<boolean>(() => {
     try {
@@ -140,7 +148,7 @@ export default function App() {
     const hash = window.location.hash;
     if (hash.startsWith('#category/')) {
       const slug = hash.replace('#category/', '');
-      const found = HEALTH_CATEGORIES.find((c) => c.id === slug);
+      const found = liveCategories.find((c) => c.id === slug);
       return found ? found.name : null;
     }
     return null;
@@ -259,13 +267,11 @@ export default function App() {
 
   const refreshCatalog = useCallback(async () => {
     try {
-      // 1. Try Supabase products table first
       const supaProducts = await fetchSupabaseProducts();
       if (supaProducts && supaProducts.length > 0) {
         setCatalog(supaProducts);
         return;
       }
-      // 2. Fallback to Express backend or local SQLite
       const res = await fetch('/api/products');
       if (res.ok) {
         const data = (await res.json()) as { products?: Product[] };
@@ -278,39 +284,59 @@ export default function App() {
     }
   }, []);
 
+  const refreshCategories = useCallback(async () => {
+    try {
+      const cats = await fetchSupabaseCategories();
+      if (cats && cats.length > 0) {
+        setLiveCategories(cats);
+      }
+    } catch {
+      // Keep current categories
+    }
+  }, []);
+
+  const refreshSettings = useCallback(async () => {
+    try {
+      const cfg = await fetchSupabaseSettings();
+      if (cfg) {
+        setStoreConfig(cfg);
+      } else {
+        const res = await fetch('/api/settings');
+        if (res.ok) {
+          const data = (await res.json()) as { config?: StoreConfig };
+          if (data?.config) setStoreConfig(data.config);
+        }
+      }
+    } catch {
+      // Keep current store config
+    }
+  }, []);
+
+  const refreshReviews = useCallback(async () => {
+    try {
+      const revs = await fetchReviews();
+      if (revs && revs.length > 0) {
+        setReviews(revs);
+      } else {
+        const res = await fetch('/api/reviews');
+        if (res.ok) {
+          const data = (await res.json()) as { reviews?: ProductReview[] };
+          if (Array.isArray(data?.reviews)) setReviews(data.reviews);
+        }
+      }
+    } catch {
+      // Keep current reviews
+    }
+  }, []);
+
   useEffect(() => {
     refreshCatalog();
+    refreshSettings();
+    refreshReviews();
+    refreshCategories();
+  }, [refreshCatalog, refreshSettings, refreshReviews, refreshCategories]);
 
-    fetchSupabaseSettings()
-      .then((cfg) => {
-        if (cfg) setStoreConfig(cfg);
-        else {
-          fetch('/api/settings')
-            .then((res) => (res.ok ? res.json() : null))
-            .then((data: { config?: StoreConfig } | null) => {
-              if (data?.config) setStoreConfig(data.config);
-            })
-            .catch(() => {});
-        }
-      })
-      .catch(() => {});
-
-    fetchReviews()
-      .then((revs) => {
-        if (revs && revs.length > 0) setReviews(revs);
-        else {
-          fetch('/api/reviews')
-            .then((res) => (res.ok ? res.json() : null))
-            .then((data: { reviews?: ProductReview[] } | null) => {
-              if (Array.isArray(data?.reviews)) setReviews(data.reviews);
-            })
-            .catch(() => {});
-        }
-      })
-      .catch(() => {});
-  }, [refreshCatalog]);
-
-  // Real-time Supabase subscriptions for orders and inventory updates
+  // Real-time Supabase subscriptions for orders, products, categories, settings, and reviews
   useEffect(() => {
     const unsubOrders = subscribeToOrders((newOrder) => {
       setOrders((prev) => {
@@ -325,11 +351,26 @@ export default function App() {
       refreshCatalog();
     });
 
+    const unsubCats = subscribeToCategories(() => {
+      refreshCategories();
+    });
+
+    const unsubSettings = subscribeToSettings(() => {
+      refreshSettings();
+    });
+
+    const unsubReviews = subscribeToReviews(() => {
+      refreshReviews();
+    });
+
     return () => {
       unsubOrders();
       unsubProducts();
+      unsubCats();
+      unsubSettings();
+      unsubReviews();
     };
-  }, [refreshCatalog]);
+  }, [refreshCatalog, refreshCategories, refreshSettings, refreshReviews]);
 
   // Listen to Supabase Auth state changes
   useEffect(() => {
@@ -537,16 +578,20 @@ export default function App() {
     }
     showToast(`Order #${newOrder.orderId} placed successfully!`);
 
-    // 1. Persist to Supabase orders, order_items, and update stock
+    // 1. Persist to Supabase orders, order_items, payments, and update stock
     if (supabase) {
       supabase.auth.getUser().then(({ data }) => {
-        createSupabaseOrder(newOrder, data.user?.id ?? null).then(() => {
-          refreshCatalog();
+        createSupabaseOrder(newOrder, data.user?.id ?? null).then((res) => {
+          if (!res.ok && res.error) {
+            showToast(`Order #${newOrder.orderId} saved locally, database sync failed: ${res.error}`);
+          } else {
+            refreshCatalog();
+          }
         });
       });
     }
 
-    // 2. Persist order to local SQLite API & refresh stock
+    // 2. Persist order to local Express/SQLite API if running locally
     fetch('/api/orders', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -556,7 +601,7 @@ export default function App() {
         refreshCatalog();
       })
       .catch(() => {
-        // local storage keeps client order history
+        // Vercel static deployment uses Supabase directly
       });
 
     return newOrder;
@@ -598,6 +643,22 @@ export default function App() {
     () => [...catalog].sort((a, b) => (b.rating || 4.8) - (a.rating || 4.8)).slice(0, 4),
     [catalog]
   );
+  const bundleDeals = useMemo(() => {
+    const live = catalog.filter((p) => p.section === 'bundle');
+    return live.length > 0 ? live : BUNDLE_DEALS;
+  }, [catalog]);
+  const superDeals = useMemo(() => {
+    const live = catalog.filter((p) => p.section === 'super');
+    return live.length > 0 ? live : SUPER_DEALS;
+  }, [catalog]);
+  const bestSellingTop = useMemo(() => {
+    const live = catalog.filter((p) => p.section === 'bestselling-top');
+    return live.length > 0 ? live : BEST_SELLING_TOP;
+  }, [catalog]);
+  const flashOfferProducts = useMemo(() => {
+    const live = catalog.filter((p) => p.section === 'flash-grid' || !p.section);
+    return live.length > 0 ? live : FLASH_OFFER_PRODUCTS;
+  }, [catalog]);
 
   useEffect(() => {
     const onHashChange = () => {
@@ -634,7 +695,7 @@ export default function App() {
         setActiveCustomerPage(true);
       } else if (hash.startsWith('#category/')) {
         const slug = hash.replace('#category/', '');
-        const found = HEALTH_CATEGORIES.find((c) => c.id === slug);
+        const found = liveCategories.find((c) => c.id === slug);
         setActivePaymentPage(false);
         setActiveSitePage(null);
         setActiveAdminPage(false);
@@ -682,7 +743,21 @@ export default function App() {
     };
     window.addEventListener('hashchange', onHashChange);
     return () => window.removeEventListener('hashchange', onHashChange);
-  }, [catalog]);
+  }, [catalog, liveCategories]);
+
+  // Keep deep-linked category & product views synced when live Supabase data loads or updates
+  useEffect(() => {
+    const hash = window.location.hash;
+    if (hash.startsWith('#category/')) {
+      const slug = hash.replace('#category/', '');
+      const found = liveCategories.find((c) => c.id === slug);
+      if (found) setActiveCategoryPage(found.name);
+    } else if (hash.startsWith('#product/')) {
+      const id = decodeURIComponent(hash.replace('#product/', ''));
+      const found = catalog.find((p) => p.id === id);
+      if (found) setActiveProductPage(found);
+    }
+  }, [catalog, liveCategories]);
 
   const scrollToSection = (id: string) => {
     const el = document.getElementById(id);
@@ -713,7 +788,7 @@ export default function App() {
   };
 
   const openCategoryPage = (categoryName: string) => {
-    const found = HEALTH_CATEGORIES.find((c) => c.name === categoryName);
+    const found = liveCategories.find((c) => c.name === categoryName);
     setSearchQuery('');
     clearRouteFlags();
     setActiveCategoryPage(categoryName);
@@ -792,6 +867,8 @@ export default function App() {
     clearRouteFlags();
     if (
       window.location.hash === '#payment' ||
+      window.location.hash === '#admin' ||
+      window.location.hash === '#adman' ||
       window.location.hash.startsWith('#category/') ||
       window.location.hash.startsWith('#page/') ||
       window.location.hash.startsWith('#product/') ||
@@ -873,14 +950,15 @@ export default function App() {
     e.preventDefault();
     const cleanedEmail = newsletterEmail.trim();
     if (!cleanedEmail) return;
-    try {
-      await fetch('/api/newsletter', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: cleanedEmail }),
-      });
-    } catch {
-      // allow confirmation UI even offline
+    const res = await submitContactMessage({
+      name: 'Newsletter Subscriber',
+      email: cleanedEmail,
+      subject: 'Newsletter Subscription',
+      message: `Customer subscribed to herbal updates: ${cleanedEmail}`,
+    });
+    if (!res.ok) {
+      showToast(res.error || 'Could not subscribe right now. Please try again.');
+      return;
     }
     setNewsletterDone(true);
     setNewsletterEmail('');
@@ -1287,7 +1365,7 @@ export default function App() {
               className="absolute left-0 right-0 top-full bg-white dark:bg-[#0e1b14] text-gray-900 dark:text-gray-100 border-b border-gray-200 dark:border-emerald-900 shadow-xl z-40"
             >
               <div className="max-w-[980px] mx-auto px-4 py-5 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
-                {HEALTH_CATEGORIES.map((cat) => {
+                {liveCategories.map((cat) => {
                   const sample = catalog.filter((p) => p.category === cat.name).slice(0, 2);
                   return (
                     <div
@@ -1365,11 +1443,18 @@ export default function App() {
                 });
               } catch {}
             }
+            if (supabase) {
+              try {
+                await supabase.auth.signOut();
+              } catch {}
+            }
             setAuthToken(null);
             setUser(null);
             showToast('Signed out from Admin Panel.');
           }}
           onRefreshCatalog={refreshCatalog}
+          onRefreshCategories={refreshCategories}
+          onRefreshReviews={refreshReviews}
           onUpdateConfig={(nextCfg) => setStoreConfig(nextCfg)}
           onBackHome={() => goHome()}
           onNotify={showToast}
@@ -1392,6 +1477,7 @@ export default function App() {
         <CategoryPage
           categoryName={activeCategoryPage}
           catalog={catalog}
+          categories={liveCategories}
           currency={storeConfig.currency}
           onBackHome={() => goHome()}
           onSelectCategory={(name) => openCategoryPage(name)}
@@ -1402,7 +1488,7 @@ export default function App() {
         />
       ) : activeProductPage ? (
         <ProductDetailPage
-          product={activeProductPage}
+          product={catalog.find((p) => p.id === activeProductPage.id) || activeProductPage}
           catalog={catalog}
           recentlyViewedProducts={recentlyViewedProducts}
           currency={storeConfig.currency}
@@ -1414,12 +1500,14 @@ export default function App() {
           onBuyNow={handleBuyNow}
           onToggleSave={handleToggleSaveProduct}
           onOpenOnlineSend={(ctx) => setOnlineModalContext(ctx)}
+          onReviewAdded={refreshReviews}
           onNotify={showToast}
         />
       ) : activeSearchPageQuery !== null ? (
         <SearchResultsPage
           query={activeSearchPageQuery}
           catalog={catalog}
+          categories={liveCategories}
           currency={storeConfig.currency}
           lang={language}
           savedProductIds={savedProducts.map((p) => p.id)}
@@ -1439,6 +1527,7 @@ export default function App() {
         <SitePages
           page={activeSitePage}
           catalog={catalog}
+          categories={liveCategories}
           currency={storeConfig.currency}
           orders={orders}
           user={user}
@@ -1639,8 +1728,9 @@ export default function App() {
           </h2>
 
           <StaggerGrid className="grid grid-cols-3 sm:grid-cols-6 gap-4 max-w-[900px] mx-auto mt-4">
-            {HEALTH_CATEGORIES.map((cat) => {
+            {liveCategories.map((cat) => {
               const isActive = activeCategory === cat.name;
+              const resolvedIconType = cat.iconType || inferCategoryIconType(cat);
               return (
                 <StaggerItem key={cat.id}>
                   <motion.button
@@ -1654,14 +1744,14 @@ export default function App() {
                         isActive ? 'ring-3 ring-[#074d1b] ring-offset-2' : ''
                       }`}
                     >
-                      {cat.iconType === 'herbs-img' ? (
+                      {resolvedIconType === 'herbs-img' && cat.image ? (
                         <img
                           src={cat.image}
                           alt={cat.name}
                           className="w-full h-full object-cover scale-115 transition-transform duration-300 group-hover:scale-125"
                         />
                       ) : (
-                        <CategoryIcon type={cat.iconType} />
+                        <CategoryIcon type={resolvedIconType} />
                       )}
                     </div>
                     <span
@@ -1770,7 +1860,7 @@ export default function App() {
                 </span>
               </div>
               <div className="grid grid-cols-3 gap-2.5">
-                {BUNDLE_DEALS.map((bundle) => (
+                {bundleDeals.slice(0, 6).map((bundle) => (
                   <motion.button
                     key={bundle.id}
                     whileHover={{ y: -4 }}
@@ -1789,7 +1879,7 @@ export default function App() {
                       {[...Array(5)].map((_, idx) => (
                         <Star key={idx} className="w-3 h-3 fill-[#f59e0b] text-[#f59e0b]" />
                       ))}
-                      <span className="text-gray-600 ml-0.5 tabular-nums">({bundle.rating?.toFixed(1)})</span>
+                      <span className="text-gray-600 ml-0.5 tabular-nums">({(bundle.rating || 4.8).toFixed(1)})</span>
                     </div>
                     <p className="font-extrabold text-[13px] text-gray-900 mt-0.5 tabular-nums">
                       PKR {bundle.price.toLocaleString()}
@@ -1814,7 +1904,7 @@ export default function App() {
                 </span>
               </div>
               <div className="grid grid-cols-3 gap-2.5">
-                {SUPER_DEALS.map((deal) => (
+                {superDeals.slice(0, 6).map((deal) => (
                   <motion.button
                     key={deal.id}
                     whileHover={{ y: -4 }}
@@ -1823,9 +1913,11 @@ export default function App() {
                     className="group text-center cursor-pointer"
                   >
                     <div className="relative border border-gray-200 rounded-lg p-1.5 h-[74px] flex items-center justify-center bg-white group-hover:border-[#074d1b] group-hover:shadow-sm transition-all overflow-hidden">
-                      <span className="absolute top-1 left-1 bg-[#e61610] text-white text-[8.5px] font-bold px-2 py-0.5 rounded-full leading-none z-10">
-                        {deal.badge}
-                      </span>
+                      {deal.badge && (
+                        <span className="absolute top-1 left-1 bg-[#e61610] text-white text-[8.5px] font-bold px-2 py-0.5 rounded-full leading-none z-10">
+                          {deal.badge}
+                        </span>
+                      )}
                       <AnimatedImageReveal
                         src={deal.image}
                         alt={deal.name}
@@ -1833,9 +1925,11 @@ export default function App() {
                       />
                     </div>
                     <p className="mt-2 text-[12px] text-gray-800 tabular-nums">
-                      <span className="font-bold text-gray-900 mr-1">
-                        Rs. {deal.originalPrice?.toLocaleString()}
-                      </span>
+                      {deal.originalPrice ? (
+                        <span className="font-bold text-gray-900 mr-1">
+                          Rs. {deal.originalPrice.toLocaleString()}
+                        </span>
+                      ) : null}
                       <span className="text-gray-600">PKR {deal.price.toLocaleString()}</span>
                     </p>
                   </motion.button>
@@ -1994,7 +2088,7 @@ export default function App() {
             </div>
 
             <StaggerGrid className="bg-white rounded-xl border border-gray-200 p-2 grid grid-cols-2 sm:grid-cols-4 gap-2 shadow-xs" stagger={0.05}>
-              {BEST_SELLING_TOP.map((product) => (
+              {bestSellingTop.slice(0, 4).map((product) => (
                 <StaggerItem key={product.id}>
                   <motion.button
                     whileHover={{ y: -4 }}
@@ -2002,9 +2096,11 @@ export default function App() {
                     onClick={() => openProduct(product)}
                     className="group w-full h-full relative border border-gray-200 rounded-lg p-2 pt-5 bg-white hover:border-[#074d1b] hover:shadow-sm text-center flex flex-col items-center justify-between transition-all cursor-pointer"
                   >
-                    <span className="absolute top-1 left-1 bg-[#e61610] text-white text-[8px] font-bold px-2 py-0.5 rounded-full leading-none z-10">
-                      {product.badge}
-                    </span>
+                    {product.badge && (
+                      <span className="absolute top-1 left-1 bg-[#e61610] text-white text-[8px] font-bold px-2 py-0.5 rounded-full leading-none z-10">
+                        {product.badge}
+                      </span>
+                    )}
                     <AnimatedImageReveal
                       src={product.image}
                       alt={product.name}
@@ -2102,12 +2198,14 @@ export default function App() {
           </h2>
 
           <StaggerGrid className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 mt-3.5" stagger={0.045}>
-            {FLASH_OFFER_PRODUCTS.map((product) => (
+            {flashOfferProducts.map((product) => (
               <StaggerItem key={product.id}>
                 <div className="herbal-card-hover relative bg-white rounded-xl border border-amber-200/80 hover:border-[#074d1b]/60 p-2 pt-5 flex flex-col justify-between text-center shadow-xs h-full">
-                  <span className="absolute top-1.5 left-1.5 bg-[#e61610] text-white text-[8.5px] font-bold px-2 py-0.5 rounded-full leading-none z-10">
-                    {product.badge}
-                  </span>
+                  {product.badge && (
+                    <span className="absolute top-1.5 left-1.5 bg-[#e61610] text-white text-[8.5px] font-bold px-2 py-0.5 rounded-full leading-none z-10">
+                      {product.badge}
+                    </span>
+                  )}
 
                   <button onClick={() => openProduct(product)} className="cursor-pointer group">
                     <AnimatedImageReveal
@@ -2527,6 +2625,7 @@ export default function App() {
       <BookRemedyModal
         isOpen={isRemedyModalOpen}
         onClose={() => setIsRemedyModalOpen(false)}
+        categories={liveCategories}
       />
 
       <UtilityModal
@@ -2535,7 +2634,15 @@ export default function App() {
         orders={orders}
         user={user}
         onLogin={setUser}
-        onLogout={() => setUser(null)}
+        onLogout={async () => {
+          if (supabase) {
+            try {
+              await supabase.auth.signOut();
+            } catch {}
+          }
+          setAuthToken(null);
+          setUser(null);
+        }}
       />
     </div>
     </MotionConfig>

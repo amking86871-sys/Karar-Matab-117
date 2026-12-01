@@ -37,7 +37,7 @@ import {
   formatStorePrice,
 } from '../data/products';
 import { supabase } from '../lib/supabase';
-import { submitContactMessage } from '../lib/supabaseService';
+import { CategoryRecord, submitContactMessage, trackSupabaseOrder } from '../lib/supabaseService';
 import {
   OnlineOrderContext,
   PlacedOrder,
@@ -168,6 +168,7 @@ function PageBreadcrumb({
 export function SitePages({
   page,
   catalog = ALL_PRODUCTS,
+  categories = HEALTH_CATEGORIES,
   currency = 'PKR',
   orders,
   user,
@@ -183,6 +184,7 @@ export function SitePages({
 }: {
   page: SitePageId;
   catalog?: Product[];
+  categories?: CategoryRecord[];
   currency?: 'PKR' | 'USD' | 'AED';
   orders: PlacedOrder[];
   user: { name: string; email: string } | null;
@@ -210,9 +212,13 @@ export function SitePages({
   // Consult form state
   const [consultName, setConsultName] = useState('');
   const [consultPhone, setConsultPhone] = useState('');
-  const [consultConcern, setConsultConcern] = useState(HEALTH_CATEGORIES[0].name);
+  const [consultConcern, setConsultConcern] = useState(
+    categories[0]?.name || HEALTH_CATEGORIES[0].name
+  );
   const [consultNotes, setConsultNotes] = useState('');
   const [consultDone, setConsultDone] = useState(false);
+  const [consultError, setConsultError] = useState<string | null>(null);
+  const [consultSubmitting, setConsultSubmitting] = useState(false);
 
   // Blog expanded article
   const [expandedBlogId, setExpandedBlogId] = useState<string | null>(BLOG_ARTICLES[0].id);
@@ -227,6 +233,8 @@ export function SitePages({
   const [contactEmail, setContactEmail] = useState('');
   const [contactMsg, setContactMsg] = useState('');
   const [contactSent, setContactSent] = useState(false);
+  const [contactError, setContactError] = useState<string | null>(null);
+  const [contactSubmitting, setContactSubmitting] = useState(false);
 
   // Login / First-run setup page state
   const [needsSetup, setNeedsSetup] = useState<boolean | null>(null);
@@ -275,6 +283,11 @@ export function SitePages({
     const timer = window.setTimeout(async () => {
       setTrackingLookupBusy(true);
       try {
+        const supaOrd = await trackSupabaseOrder(cleaned);
+        if (supaOrd) {
+          setRemoteTrackedOrder(supaOrd);
+          return;
+        }
         const res = await fetch(`/api/orders/${encodeURIComponent(cleaned)}`);
         if (res.ok) {
           const data = (await res.json()) as { order?: PlacedOrder };
@@ -353,7 +366,7 @@ export function SitePages({
 
         <section className="bg-[#fef4d0] dark:bg-[#142318] border-b border-amber-200/70 dark:border-emerald-900 py-3">
           <div className="max-w-[980px] mx-auto px-4 flex flex-wrap items-center gap-2">
-            {['All', ...HEALTH_CATEGORIES.map((c) => c.name)].map((cat) => (
+            {['All', ...categories.map((c) => c.name)].map((cat) => (
               <motion.button
                 key={cat}
                 whileHover={{ y: -1 }}
@@ -468,7 +481,10 @@ export function SitePages({
                 </h2>
               </div>
               <StaggerGrid className="grid grid-cols-1 md:grid-cols-3 gap-4" stagger={0.06}>
-                {BUNDLE_DEALS.map((bundle) => (
+                {(catalog.filter((p) => p.section === 'bundle').length > 0
+                  ? catalog.filter((p) => p.section === 'bundle')
+                  : BUNDLE_DEALS
+                ).map((bundle) => (
                   <StaggerItem key={bundle.id}>
                     <div className="herbal-card-hover bg-white rounded-xl border border-amber-200 hover:border-[#074d1b]/60 p-4 flex flex-col justify-between shadow-xs h-full">
                       <button onClick={() => onOpenProduct(bundle)} className="text-left cursor-pointer group">
@@ -521,7 +537,10 @@ export function SitePages({
                 <MaskedTextReveal>Super Deals &amp; Flash Offers</MaskedTextReveal>
               </h2>
               <StaggerGrid className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3" stagger={0.04}>
-                {[...SUPER_DEALS, ...FLASH_OFFER_PRODUCTS].map((deal) => (
+                {(catalog.some((p) => p.section === 'super' || p.section === 'flash-grid')
+                  ? catalog.filter((p) => p.section === 'super' || p.section === 'flash-grid')
+                  : [...SUPER_DEALS, ...FLASH_OFFER_PRODUCTS]
+                ).map((deal) => (
                   <StaggerItem key={`deal-${deal.id}`}>
                     <div className="herbal-card-hover relative bg-white rounded-xl border border-amber-200 hover:border-[#074d1b]/60 p-3 pt-6 flex flex-col justify-between text-center shadow-xs h-full">
                       <span className="absolute top-2 left-2 bg-[#e61610] text-white text-[9px] font-bold px-2 py-0.5 rounded-full z-10">
@@ -753,15 +772,21 @@ export function SitePages({
                   onSubmit={async (e) => {
                     e.preventDefault();
                     if (!consultName.trim() || !consultPhone.trim()) return;
+                    setConsultSubmitting(true);
+                    setConsultError(null);
                     try {
-                      submitContactMessage({
+                      const res = await submitContactMessage({
                         name: consultName.trim(),
-                        email: `${consultPhone.trim()}@consultation.kararmatab.com`,
+                        email: `${consultPhone.replace(/[^0-9a-zA-Z]/g, '') || 'guest'}@consultation.kararmatab.com`,
                         phone: consultPhone.trim(),
                         subject: `Hakeem Consultation: ${consultConcern}`,
                         message: consultNotes.trim() || `Consultation request regarding ${consultConcern}`,
-                      }).catch(() => {});
-                      await fetch('/api/consultations', {
+                      });
+                      if (!res.ok) {
+                        setConsultError(res.error || 'Unable to save consultation request.');
+                        return;
+                      }
+                      fetch('/api/consultations', {
                         method: 'POST',
                         headers: { 'Content-Type': 'application/json' },
                         body: JSON.stringify({
@@ -770,17 +795,22 @@ export function SitePages({
                           concern: consultConcern,
                           notes: consultNotes.trim(),
                         }),
-                      });
-                    } catch {
-                      // allow UI confirmation if offline
+                      }).catch(() => {});
+                      setConsultDone(true);
+                    } finally {
+                      setConsultSubmitting(false);
                     }
-                    setConsultDone(true);
                   }}
                   className="space-y-4"
                 >
                   <h2 className="font-display font-extrabold text-lg text-[#054223]">
                     Book Your Free Unani Remedy Session
                   </h2>
+                  {consultError && (
+                    <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-xs text-red-700 font-medium">
+                      {consultError}
+                    </div>
+                  )}
                   <div>
                     <label className="block text-xs font-semibold text-gray-700 mb-1">Full Name</label>
                     <input
@@ -808,7 +838,7 @@ export function SitePages({
                       onChange={(e) => setConsultConcern(e.target.value)}
                       className="w-full px-3 py-2 text-sm border border-gray-300 rounded-lg focus:outline-none focus:border-[#074d1b]"
                     >
-                      {HEALTH_CATEGORIES.map((c) => (
+                      {categories.map((c) => (
                         <option key={c.id} value={c.name}>{c.name}</option>
                       ))}
                       <option value="Women Care">Women Care</option>
@@ -828,9 +858,10 @@ export function SitePages({
                     whileHover={{ scale: 1.015 }}
                     whileTap={{ scale: 0.97 }}
                     type="submit"
-                    className="btn-sheen w-full py-2.5 rounded-lg bg-[#074d1b] hover:bg-[#053b14] text-white font-bold text-sm cursor-pointer"
+                    disabled={consultSubmitting}
+                    className="btn-sheen w-full py-2.5 rounded-lg bg-[#074d1b] hover:bg-[#053b14] disabled:opacity-60 text-white font-bold text-sm cursor-pointer"
                   >
-                    Submit Free Consultation Request
+                    {consultSubmitting ? 'Submitting...' : 'Submit Free Consultation Request'}
                   </motion.button>
                 </form>
               )}
@@ -1021,7 +1052,7 @@ export function SitePages({
 
               {trackingLookupBusy && (
                 <p className="text-xs text-[#074d1b] dark:text-[#facc15] mt-3 font-semibold">
-                  Searching SQLite order ledger...
+                  Searching live order records...
                 </p>
               )}
 
@@ -1135,21 +1166,36 @@ export function SitePages({
                 </div>
               ) : (
                 <form
-                  onSubmit={(e) => {
+                  onSubmit={async (e) => {
                     e.preventDefault();
                     if (!contactName.trim() || !contactEmail.trim() || !contactMsg.trim()) return;
-                    submitContactMessage({
-                      name: contactName.trim(),
-                      email: contactEmail.trim(),
-                      message: contactMsg.trim(),
-                    }).catch(() => {});
-                    setContactSent(true);
+                    setContactSubmitting(true);
+                    setContactError(null);
+                    try {
+                      const res = await submitContactMessage({
+                        name: contactName.trim(),
+                        email: contactEmail.trim(),
+                        message: contactMsg.trim(),
+                      });
+                      if (!res.ok) {
+                        setContactError(res.error || 'Could not send message. Please try again.');
+                        return;
+                      }
+                      setContactSent(true);
+                    } finally {
+                      setContactSubmitting(false);
+                    }
                   }}
                   className="space-y-3.5"
                 >
                   <h2 className="font-display font-extrabold text-lg text-[#054223]">
                     Send Us a Message
                   </h2>
+                  {contactError && (
+                    <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-xs text-red-700 font-medium">
+                      {contactError}
+                    </div>
+                  )}
                   <div>
                     <label className="block text-xs font-semibold text-gray-700 mb-1">Your Name</label>
                     <input
@@ -1185,9 +1231,10 @@ export function SitePages({
                     whileHover={{ scale: 1.015 }}
                     whileTap={{ scale: 0.97 }}
                     type="submit"
-                    className="btn-sheen w-full py-2.5 rounded-lg bg-[#074d1b] hover:bg-[#053b14] text-white font-bold text-sm cursor-pointer"
+                    disabled={contactSubmitting}
+                    className="btn-sheen w-full py-2.5 rounded-lg bg-[#074d1b] hover:bg-[#053b14] disabled:opacity-60 text-white font-bold text-sm cursor-pointer"
                   >
-                    Send Message
+                    {contactSubmitting ? 'Sending...' : 'Send Message'}
                   </motion.button>
                 </form>
               )}
@@ -1234,118 +1281,98 @@ export function SitePages({
 
       setAuthLoading(true);
       try {
-        // 1. If registering new customer account
+        // 1. Registering new customer account
         if (authMode === 'register') {
           if (authPassword.length < 6) {
             setAuthError('Password must be at least 6 characters long.');
             setAuthLoading(false);
             return;
           }
+          if (!supabase) {
+            setAuthError('Authentication service is not configured.');
+            setAuthLoading(false);
+            return;
+          }
           const displayName = authFullName.trim() || emailNormalized.split('@')[0];
 
-          // Call Supabase Auth signup
-          if (supabase) {
-            const { data: signUpData, error: signUpErr } = await supabase.auth.signUp({
-              email: emailNormalized,
-              password: authPassword,
-              options: {
-                data: {
-                  full_name: displayName,
-                  phone: authPhone.trim(),
-                },
-              },
-            });
-
-            if (signUpErr) {
-              setAuthError(signUpErr.message);
-              setAuthLoading(false);
-              return;
-            }
-
-            if (signUpData.user) {
-              await supabase.from('profiles').upsert({
-                id: signUpData.user.id,
+          const { data: signUpData, error: signUpErr } = await supabase.auth.signUp({
+            email: emailNormalized,
+            password: authPassword,
+            options: {
+              data: {
                 full_name: displayName,
-                email: emailNormalized,
                 phone: authPhone.trim(),
-                role: 'customer',
-              });
-            }
+              },
+            },
+          });
+
+          if (signUpErr) {
+            setAuthError(signUpErr.message);
+            setAuthLoading(false);
+            return;
           }
 
-          const newUser = { name: displayName, email: emailNormalized };
-          onLogin(newUser, `token-${Date.now()}`);
-          setAuthNotice('Welcome to Karar Matab! Your customer account is active.');
-          setAuthPassword('');
-          setAuthLoading(false);
-          return;
-        }
-
-        // 2. Direct check for authorized admin
-        if (
-          emailNormalized === 'mushahidrafiqe744@gmail.com' &&
-          (authPassword === 'Mushahid1122' || authPassword.toLowerCase() === 'mushahid1122')
-        ) {
-          if (supabase) {
-            supabase.auth.signInWithPassword({
+          if (signUpData.user && signUpData.session) {
+            await supabase.from('profiles').upsert({
+              id: signUpData.user.id,
+              full_name: displayName,
               email: emailNormalized,
-              password: authPassword,
-            }).catch(() => {});
+              phone: authPhone.trim(),
+              role: 'customer',
+            });
+            const newUser = { name: displayName, email: emailNormalized };
+            onLogin(newUser, signUpData.session.access_token);
+            setAuthNotice('Welcome to Karar Matab! Your customer account is active.');
+            setAuthPassword('');
+            setAuthLoading(false);
+            return;
           }
-          setAuthPassword('');
-          onLogin(
-            { name: 'Mushahid Rafiqe', email: 'mushahidrafiqe744@gmail.com' },
-            'km_admin_direct_access'
+
+          setAuthNotice(
+            'Account created! Please check your email inbox to confirm your email before signing in.'
           );
+          setAuthPassword('');
           setAuthLoading(false);
           return;
         }
 
-        // 3. Supabase Auth sign-in
-        let supaUser: { name: string; email: string } | null = null;
+        // 2. Supabase Auth sign-in (works for both customers and authorized admin)
         if (supabase) {
           const { data: signInData, error: signInErr } = await supabase.auth.signInWithPassword({
             email: emailNormalized,
             password: authPassword,
           });
 
-          if (!signInErr && signInData.user) {
+          if (!signInErr && signInData.user && signInData.session) {
             const meta = signInData.user.user_metadata || {};
-            supaUser = {
-              name: meta.full_name || emailNormalized.split('@')[0],
+            const loggedUser = {
+              name:
+                meta.full_name ||
+                (emailNormalized === 'mushahidrafiqe744@gmail.com'
+                  ? 'Mushahid Rafiqe'
+                  : emailNormalized.split('@')[0]),
               email: emailNormalized,
             };
-          }
-        }
-
-        // 4. Fallback to Express backend auth
-        const res = await fetch('/api/auth/login', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            email: emailNormalized,
-            password: authPassword,
-          }),
-        }).catch(() => null);
-
-        if (res && res.ok) {
-          const data = (await res.json()) as { token?: string; user?: { name: string; email: string } };
-          if (data.token && data.user) {
             setAuthPassword('');
-            onLogin(data.user, data.token);
+            onLogin(loggedUser, signInData.session.access_token);
+            setAuthLoading(false);
+            return;
+          }
+
+          if (signInErr && emailNormalized === 'mushahidrafiqe744@gmail.com') {
+            setAuthError(signInErr.message);
+            setAuthLoading(false);
+            return;
+          }
+
+          if (signInErr) {
+            setAuthError(signInErr.message);
             setAuthLoading(false);
             return;
           }
         }
 
-        if (supaUser) {
-          setAuthPassword('');
-          onLogin(supaUser, `supa-tok-${Date.now()}`);
-          setAuthLoading(false);
-          return;
-        }
-
-        setAuthError('Invalid email or password. Please verify your credentials or register a new account.');
+        setAuthError('Authentication service unavailable. Please check your credentials.');
       } catch {
         setAuthError('Unable to reach authentication server. Please try again.');
       } finally {

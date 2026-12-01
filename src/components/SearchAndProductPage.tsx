@@ -31,6 +31,7 @@ import {
 } from '../data/products';
 import { StoreLanguage } from '../i18n/translations';
 import { OnlineOrderContext, buildWhatsAppOrderUrl, launchWhatsAppLink } from './StoreModals';
+import { CategoryRecord, fetchReviews, submitReview } from '../lib/supabaseService';
 import {
   AmbientBotanicalBackdrop,
   AnimatedImageReveal,
@@ -91,6 +92,7 @@ export function ProductDetailPage({
   onToggleSave,
   onOpenOnlineSend,
   onNotify,
+  onReviewAdded,
 }: {
   product: Product;
   catalog?: Product[];
@@ -105,6 +107,7 @@ export function ProductDetailPage({
   onToggleSave: (product: Product) => void;
   onOpenOnlineSend?: (ctx: OnlineOrderContext) => void;
   onNotify?: (msg: string) => void;
+  onReviewAdded?: () => Promise<void> | void;
 }) {
   const galleryImages =
     product.gallery && product.gallery.length > 0 ? product.gallery : [product.image];
@@ -132,16 +135,11 @@ export function ProductDetailPage({
 
   useEffect(() => {
     let active = true;
-    fetch(`/api/reviews?productId=${encodeURIComponent(product.id)}`)
-      .then((res) => res.json())
-      .then((data: { reviews?: ProductReview[] }) => {
-        if (active && Array.isArray(data.reviews)) {
-          setReviews(data.reviews);
-        }
+    fetchReviews(product.id)
+      .then((supaReviews) => {
+        if (active) setReviews(supaReviews);
       })
-      .catch(() => {
-        // leave empty if offline
-      });
+      .catch(() => {});
     return () => {
       active = false;
     };
@@ -152,24 +150,22 @@ export function ProductDetailPage({
     if (!revAuthor.trim() || revComment.trim().length < 4) return;
     setRevSubmitting(true);
     try {
-      const res = await fetch('/api/reviews', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          productId: product.id,
-          authorName: revAuthor.trim(),
-          rating: revRating,
-          comment: revComment.trim(),
-        }),
+      const res = await submitReview({
+        productId: product.id,
+        authorName: revAuthor.trim(),
+        rating: revRating,
+        comment: revComment.trim(),
       });
-      const data = (await res.json()) as { review?: ProductReview };
-      if (res.ok && data.review) {
-        setReviews((prev) => [data.review!, ...prev]);
-        setRevAuthor('');
-        setRevComment('');
-        setRevRating(5);
-        onNotify?.('Thank you! Your verified review has been saved.');
+      if (!res.ok || !res.data) {
+        onNotify?.(`Error saving review: ${res.error || 'Unknown error'}`);
+        return;
       }
+      setReviews((prev) => [res.data!, ...prev]);
+      setRevAuthor('');
+      setRevComment('');
+      setRevRating(5);
+      await onReviewAdded?.();
+      onNotify?.('Thank you! Your verified review has been saved to Supabase.');
     } finally {
       setRevSubmitting(false);
     }
@@ -833,6 +829,7 @@ export function ProductDetailPage({
 export function SearchResultsPage({
   query,
   catalog = ALL_PRODUCTS,
+  categories = HEALTH_CATEGORIES,
   currency = 'PKR',
   lang = 'en',
   savedProductIds,
@@ -844,6 +841,7 @@ export function SearchResultsPage({
 }: {
   query: string;
   catalog?: Product[];
+  categories?: CategoryRecord[];
   currency?: 'PKR' | 'USD' | 'AED';
   lang?: StoreLanguage;
   savedProductIds: string[];
@@ -1149,7 +1147,7 @@ export function SearchResultsPage({
             className="px-2.5 py-1.5 rounded-md border border-gray-300 dark:border-emerald-800 bg-white dark:bg-[#13241b] text-gray-800 dark:text-gray-200 font-medium"
           >
             <option value="All">All Categories</option>
-            {HEALTH_CATEGORIES.map((c) => (
+            {categories.map((c) => (
               <option key={c.id} value={c.name}>{c.name}</option>
             ))}
           </select>

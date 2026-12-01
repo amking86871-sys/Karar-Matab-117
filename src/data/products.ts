@@ -20,7 +20,7 @@ export interface Product {
   originalPrice?: number;
   rating?: number;
   reviewCount?: number;
-  badge?: 'OFFER' | 'BEST SELLER' | 'FLASH DEAL' | 'NEW' | 'TRENDING';
+  badge?: string;
   image: string;
   gallery?: string[];
   videoUrl?: string;

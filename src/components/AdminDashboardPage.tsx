@@ -45,21 +45,31 @@ import {
 import { PlacedOrder } from './StoreModals';
 import { supabase } from '../lib/supabase';
 import {
+  CategoryRecord,
   CouponItem,
   ContactMessageItem,
   UserProfile,
+  bulkSaveSupabaseProducts,
+  deleteCoupon,
+  deleteReview,
+  deleteSupabaseCategory,
+  deleteSupabaseProduct,
   fetchAllAdminOrders,
   fetchAllContactMessages,
   fetchAllCoupons,
-  getAllCustomers,
   fetchReviews,
-  deleteReview,
+  fetchSupabaseCategories,
+  fetchSupabaseSettings,
+  getAllCustomers,
+  inferCategoryIconType,
   saveCoupon,
-  deleteCoupon,
+  saveSupabaseCategory,
   saveSupabaseProduct,
-  deleteSupabaseProduct,
   saveSupabaseSettings,
+  seedStoreDefaultsIfEmpty,
+  updateContactMessageStatus,
   updateOrderStatus,
+  uploadProductImage,
 } from '../lib/supabaseService';
 
 interface AdminAnalytics {
@@ -101,6 +111,8 @@ export function AdminDashboardPage({
   onLogin,
   onLogout,
   onRefreshCatalog,
+  onRefreshCategories,
+  onRefreshReviews,
   onUpdateConfig,
   onBackHome,
   onNotify,
@@ -112,6 +124,8 @@ export function AdminDashboardPage({
   onLogin: (user: { name: string; email: string }, token: string) => void;
   onLogout: () => void;
   onRefreshCatalog: () => Promise<void>;
+  onRefreshCategories: () => Promise<void>;
+  onRefreshReviews: () => Promise<void>;
   onUpdateConfig: (next: StoreConfig) => void;
   onBackHome: () => void;
   onNotify: (msg: string) => void;
@@ -142,18 +156,12 @@ export function AdminDashboardPage({
   const [adminOrders, setAdminOrders] = useState<PlacedOrder[]>([]);
   const [loadingAdminData, setLoadingAdminData] = useState(false);
 
-  // Category management state
-  interface CategoryAdminItem {
-    id: string;
-    name: string;
-    slug?: string;
-    productCount?: number;
-    iconType?: string;
-    image?: string;
-  }
-  const [categoriesList, setCategoriesList] = useState<CategoryAdminItem[]>(HEALTH_CATEGORIES);
+  const [categoriesList, setCategoriesList] = useState<CategoryRecord[]>(HEALTH_CATEGORIES);
   const [newCatName, setNewCatName] = useState('');
   const [newCatSlug, setNewCatSlug] = useState('');
+  const [editingCategoryId, setEditingCategoryId] = useState<string | null>(null);
+  const [uploadingImage, setUploadingImage] = useState(false);
+  const [adminErrorBanner, setAdminErrorBanner] = useState<string | null>(null);
 
   // Customer profiles
   const [customersList, setCustomersList] = useState<UserProfile[]>([]);
@@ -232,62 +240,53 @@ export function AdminDashboardPage({
   }, [authToken]);
 
   const loadAdminData = async () => {
-    if (!authToken) return;
+    if (!authToken || !supabase) return;
     setLoadingAdminData(true);
+    setAdminErrorBanner(null);
     try {
-      // 1. Fetch Orders from Supabase or server
-      const [anaRes, ordRes] = await Promise.all([
-        fetch('/api/admin/analytics', { headers: { Authorization: `Bearer ${authToken}` } }),
-        fetch('/api/admin/orders', { headers: { Authorization: `Bearer ${authToken}` } }),
+      const { data: sessionData } = await supabase.auth.getSession();
+      if (!sessionData.session) {
+        setAdminErrorBanner('Supabase Auth session expired. Please sign out and sign in again.');
+        return;
+      }
+
+      const seedRes = await seedStoreDefaultsIfEmpty();
+      if (!seedRes.ok && seedRes.error) {
+        setAdminErrorBanner(`Seed warning: ${seedRes.error}`);
+      }
+
+      const [supaOrders, customers, coupons, reviews, msgs, supaCats, supaCfg] = await Promise.all([
+        fetchAllAdminOrders(),
+        getAllCustomers(),
+        fetchAllCoupons(),
+        fetchReviews(),
+        fetchAllContactMessages(),
+        fetchSupabaseCategories(),
+        fetchSupabaseSettings(),
       ]);
-      if (anaRes.ok) {
-        const aData = (await anaRes.json()) as { analytics?: AdminAnalytics };
-        if (aData.analytics) setAnalytics(aData.analytics);
-      }
-      if (ordRes.ok) {
-        const oData = (await ordRes.json()) as { orders?: PlacedOrder[] };
-        if (Array.isArray(oData.orders)) setAdminOrders(oData.orders);
+
+      setAdminOrders(supaOrders);
+      setCustomersList(customers);
+      if (coupons.length > 0) setCouponsList(coupons);
+      setReviewsList(reviews);
+      setMessagesList(msgs);
+      if (supaCats.length > 0) setCategoriesList(supaCats);
+      if (supaCfg) {
+        onUpdateConfig(supaCfg);
+        setConfigDraft(supaCfg);
       }
 
-      // Check Supabase directly for orders
-      const supaOrders = await fetchAllAdminOrders();
-      if (supaOrders.length > 0) {
-        setAdminOrders(supaOrders);
-      }
-
-      // 2. Fetch Customers from Supabase
-      const customers = await getAllCustomers();
-      if (customers.length > 0) {
-        setCustomersList(customers);
-      }
-
-      // 3. Fetch Coupons
-      const coupons = await fetchAllCoupons();
-      if (coupons.length > 0) {
-        setCouponsList(coupons);
-      }
-
-      // 4. Fetch Reviews
-      const reviews = await fetchReviews();
-      if (reviews.length > 0) {
-        setReviewsList(reviews);
-      }
-
-      // 5. Fetch Contact Messages
-      const msgs = await fetchAllContactMessages();
-      if (msgs.length > 0) {
-        setMessagesList(msgs);
-      }
+      await Promise.all([onRefreshCatalog(), onRefreshCategories(), onRefreshReviews()]);
     } finally {
       setLoadingAdminData(false);
     }
   };
 
   useEffect(() => {
-    if (authToken) {
+    if (authToken && user?.email?.toLowerCase() === 'mushahidrafiqe744@gmail.com') {
       loadAdminData();
     }
-  }, [authToken]);
+  }, [authToken, user?.email]);
 
   const handleAuthSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -297,51 +296,40 @@ export function AdminDashboardPage({
     const emailTrimmed = authEmail.trim().toLowerCase();
     const passwordTrimmed = authPassword.trim();
 
-    // Direct check for authorized admin
-    if (
-      emailTrimmed === 'mushahidrafiqe744@gmail.com' &&
-      (passwordTrimmed === 'Mushahid1122' || passwordTrimmed.toLowerCase() === 'mushahid1122')
-    ) {
-      // Try signing into Supabase Auth in background if client is ready
-      if (supabase) {
-        supabase.auth.signInWithPassword({
-          email: emailTrimmed,
-          password: passwordTrimmed,
-        }).catch(() => {});
-      }
-      setAuthPassword('');
-      onLogin(
-        { name: 'Mushahid Rafiqe', email: 'mushahidrafiqe744@gmail.com' },
-        'km_admin_direct_access'
-      );
+    if (emailTrimmed !== 'mushahidrafiqe744@gmail.com') {
+      setAuthError('Access denied. Only authorized store admin can sign in here.');
+      setAuthLoading(false);
+      return;
+    }
+
+    if (!supabase) {
+      setAuthError('Supabase client is not initialized.');
       setAuthLoading(false);
       return;
     }
 
     try {
-      const endpoint = needsSetup ? '/api/auth/setup' : '/api/auth/login';
-      const res = await fetch(endpoint, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          name: authFullName.trim(),
-          email: emailTrimmed,
-          password: passwordTrimmed,
-        }),
+      const { data: signInData, error: signInErr } = await supabase.auth.signInWithPassword({
+        email: emailTrimmed,
+        password: passwordTrimmed,
       });
-      const data = (await res.json()) as {
-        error?: string;
-        token?: string;
-        user?: { name: string; email: string };
-      };
-      if (!res.ok || !data.token || !data.user) {
-        setAuthError(data.error || 'Authentication failed. Only authorized admin can sign in.');
+
+      if (signInErr || !signInData.session || !signInData.user) {
+        setAuthError(signInErr?.message || 'Invalid admin email or password.');
         return;
       }
+
       setAuthPassword('');
-      onLogin(data.user, data.token);
+      onLogin(
+        {
+          name:
+            (signInData.user.user_metadata?.full_name as string) || 'Mushahid Rafiqe',
+          email: signInData.user.email || emailTrimmed,
+        },
+        signInData.session.access_token
+      );
     } catch {
-      setAuthError('Unable to reach server. Please check your connection.');
+      setAuthError('Unable to reach Supabase authentication server. Please check your connection.');
     } finally {
       setAuthLoading(false);
     }
@@ -350,110 +338,134 @@ export function AdminDashboardPage({
   const handleSaveProduct = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!authToken || !editingProduct) return;
+    setAdminErrorBanner(null);
+
     const isExisting = Boolean(editingProduct.id && catalog.some((p) => p.id === editingProduct.id));
-    const url = isExisting ? `/api/products/${encodeURIComponent(editingProduct.id!)}` : '/api/products';
-    const method = isExisting ? 'PUT' : 'POST';
+    if (!editingProduct.name?.trim() || !editingProduct.category?.trim() || editingProduct.price == null) {
+      onNotify('Error: Name, category, and price are required.');
+      return;
+    }
 
-    // 1. Save to local SQLite API
-    await fetch(url, {
-      method,
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${authToken}`,
-      },
-      body: JSON.stringify(editingProduct),
-    }).catch(() => {});
+    const fullProd: Product = {
+      id: editingProduct.id || `km-${Date.now()}`,
+      name: editingProduct.name.trim(),
+      subtitle: editingProduct.subtitle?.trim() || undefined,
+      slug:
+        editingProduct.slug ||
+        editingProduct.name.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-'),
+      sku: editingProduct.sku?.trim() || `KM-${Math.floor(1000 + Math.random() * 9000)}`,
+      productType: editingProduct.productType || 'physical',
+      category: editingProduct.category.trim(),
+      subcategory: editingProduct.subcategory,
+      brand: editingProduct.brand?.trim() || 'Karar Matab Classical',
+      price: Number(editingProduct.price),
+      originalPrice:
+        editingProduct.originalPrice != null ? Number(editingProduct.originalPrice) : undefined,
+      rating: editingProduct.rating ?? 4.8,
+      reviewCount: editingProduct.reviewCount ?? 0,
+      badge: editingProduct.badge?.trim() || undefined,
+      image: editingProduct.image?.trim() || '/images/best-1.png',
+      gallery:
+        editingProduct.gallery && editingProduct.gallery.length > 0
+          ? editingProduct.gallery
+          : [editingProduct.image?.trim() || '/images/best-1.png'],
+      shortDescription: editingProduct.shortDescription,
+      description: editingProduct.description?.trim() || editingProduct.name.trim(),
+      specifications: editingProduct.specifications || [],
+      benefits:
+        editingProduct.benefits && editingProduct.benefits.length > 0
+          ? editingProduct.benefits
+          : ['100% Pure Unani Herbs'],
+      stock: editingProduct.stock ?? 25,
+      lowStockThreshold: editingProduct.lowStockThreshold ?? 5,
+      section: editingProduct.section || 'flash-grid',
+      isFeatured: Boolean(editingProduct.isFeatured),
+      isNewArrival: Boolean(editingProduct.isNewArrival),
+      isTrending: Boolean(editingProduct.isTrending),
+    };
 
-    // 2. Save directly to Supabase products table
-    if (editingProduct.name && editingProduct.category && editingProduct.price != null) {
-      const fullProd: Product = {
-        id: editingProduct.id || `km-${Date.now()}`,
-        name: editingProduct.name,
-        subtitle: editingProduct.subtitle,
-        slug: editingProduct.slug || editingProduct.name.toLowerCase().replace(/[^a-z0-9]+/g, '-'),
-        sku: editingProduct.sku || `KM-${Math.floor(1000 + Math.random() * 9000)}`,
-        productType: editingProduct.productType || 'physical',
-        category: editingProduct.category,
-        subcategory: editingProduct.subcategory,
-        brand: editingProduct.brand || 'Karar Matab Classical',
-        price: Number(editingProduct.price),
-        originalPrice: editingProduct.originalPrice != null ? Number(editingProduct.originalPrice) : undefined,
-        rating: editingProduct.rating ?? 4.8,
-        reviewCount: editingProduct.reviewCount ?? 0,
-        badge: editingProduct.badge,
-        image: editingProduct.image || '/images/best-1.png',
-        gallery: editingProduct.gallery || [editingProduct.image || '/images/best-1.png'],
-        shortDescription: editingProduct.shortDescription,
-        description: editingProduct.description || editingProduct.name,
-        specifications: editingProduct.specifications || [],
-        benefits: editingProduct.benefits && editingProduct.benefits.length > 0 ? editingProduct.benefits : ['100% Pure Unani Herbs'],
-        stock: editingProduct.stock ?? 25,
-        lowStockThreshold: editingProduct.lowStockThreshold ?? 5,
-        section: editingProduct.section || 'flash-grid',
-        isFeatured: Boolean(editingProduct.isFeatured),
-        isNewArrival: Boolean(editingProduct.isNewArrival),
-        isTrending: Boolean(editingProduct.isTrending),
-      };
-      await saveSupabaseProduct(fullProd);
+    const saveRes = await saveSupabaseProduct(fullProd);
+    if (!saveRes.ok) {
+      const errMsg = `Failed to save product to Supabase: ${saveRes.error}`;
+      setAdminErrorBanner(errMsg);
+      onNotify(errMsg);
+      return;
     }
 
     setEditingProduct(null);
     await onRefreshCatalog();
     await loadAdminData();
-    onNotify(isExisting ? 'Product updated in Supabase & Store database!' : 'New product published to store!');
+    onNotify(isExisting ? 'Product updated in Supabase & live storefront!' : 'New product published to Supabase & live storefront!');
+  };
+
+  const handleImageFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file || !editingProduct) return;
+    setUploadingImage(true);
+    setAdminErrorBanner(null);
+    try {
+      const res = await uploadProductImage(file);
+      if (!res.ok || !res.data?.url) {
+        const msg = res.error || 'Image upload failed.';
+        setAdminErrorBanner(msg);
+        onNotify(msg);
+        return;
+      }
+      setEditingProduct((prev) => (prev ? { ...prev, image: res.data!.url } : prev));
+      onNotify('Image uploaded to Supabase Storage!');
+    } finally {
+      setUploadingImage(false);
+      e.target.value = '';
+    }
   };
 
   const handleDeleteProduct = async (id: string, name: string) => {
     if (!authToken) return;
-    await fetch(`/api/products/${encodeURIComponent(id)}`, {
-      method: 'DELETE',
-      headers: { Authorization: `Bearer ${authToken}` },
-    }).catch(() => {});
-
-    await deleteSupabaseProduct(id);
+    setAdminErrorBanner(null);
+    const res = await deleteSupabaseProduct(id);
+    if (!res.ok) {
+      const msg = `Failed to delete "${name}": ${res.error}`;
+      setAdminErrorBanner(msg);
+      onNotify(msg);
+      return;
+    }
     await onRefreshCatalog();
     await loadAdminData();
-    onNotify(`Deleted "${name}" from store catalog.`);
+    onNotify(`Deleted "${name}" from Supabase & store catalog.`);
   };
 
   const handleUpdateStockQuick = async (product: Product, newStock: number) => {
+    setAdminErrorBanner(null);
     const updated = { ...product, stock: Math.max(0, newStock) };
-    await saveSupabaseProduct(updated);
-    await fetch(`/api/products/${encodeURIComponent(product.id)}`, {
-      method: 'PUT',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${authToken}`,
-      },
-      body: JSON.stringify({ stock: updated.stock }),
-    }).catch(() => {});
+    const res = await saveSupabaseProduct(updated);
+    if (!res.ok) {
+      const msg = `Failed to update stock for "${product.name}": ${res.error}`;
+      setAdminErrorBanner(msg);
+      onNotify(msg);
+      return;
+    }
     await onRefreshCatalog();
     onNotify(`Stock for "${product.name}" updated to ${updated.stock}`);
   };
 
   const handleBulkImport = async () => {
     if (!authToken || !bulkImportText.trim()) return;
+    setAdminErrorBanner(null);
     try {
       const parsed = JSON.parse(bulkImportText);
       const list = Array.isArray(parsed) ? parsed : parsed.products;
-      const res = await fetch('/api/products/bulk-import', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${authToken}`,
-        },
-        body: JSON.stringify({ products: list }),
-      });
-      const data = (await res.json()) as { importedCount?: number; error?: string };
+      const res = await bulkSaveSupabaseProducts(list);
       if (!res.ok) {
-        onNotify(data.error || 'Bulk import failed.');
+        const msg = `Bulk import failed: ${res.error}`;
+        setAdminErrorBanner(msg);
+        onNotify(msg);
         return;
       }
       setShowBulkBox(false);
       setBulkImportText('');
       await onRefreshCatalog();
       await loadAdminData();
-      onNotify(`Imported ${data.importedCount} product(s) successfully!`);
+      onNotify(`Imported ${res.data?.count || 0} product(s) to Supabase!`);
     } catch {
       onNotify('Invalid JSON format. Provide an array of product objects.');
     }
@@ -474,97 +486,152 @@ export function AdminDashboardPage({
 
   const handleUpdateOrderStatus = async (orderId: string, status: string) => {
     if (!authToken) return;
-    await updateOrderStatus(orderId, status);
-    const res = await fetch(`/api/admin/orders/${encodeURIComponent(orderId)}`, {
-      method: 'PATCH',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${authToken}`,
-      },
-      body: JSON.stringify({ status }),
-    }).catch(() => null);
-
+    setAdminErrorBanner(null);
+    const res = await updateOrderStatus(orderId, status);
+    if (!res.ok) {
+      const msg = `Failed to update order #${orderId}: ${res.error}`;
+      setAdminErrorBanner(msg);
+      onNotify(msg);
+      return;
+    }
     setAdminOrders((prev) =>
       prev.map((o) =>
         o.orderId === orderId ? { ...o, status: status as PlacedOrder['status'] } : o
       )
     );
-    onNotify(`Order #${orderId} status set to ${status}`);
+    onNotify(`Order #${orderId} status saved as "${status}"`);
   };
 
   const handleSaveConfig = async () => {
     if (!authToken) return;
     setSavingConfig(true);
+    setAdminErrorBanner(null);
     try {
-      await saveSupabaseSettings(configDraft);
-      const res = await fetch('/api/settings', {
-        method: 'PUT',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${authToken}`,
-        },
-        body: JSON.stringify({ settings: configDraft }),
-      });
-      const data = (await res.json()) as { settings?: StoreConfig; error?: string };
-      if (res.ok && data.settings) {
-        onUpdateConfig(data.settings);
-        onNotify('Store & Homepage settings saved to database!');
-      } else {
-        onUpdateConfig(configDraft);
-        onNotify('Settings saved successfully!');
+      const res = await saveSupabaseSettings(configDraft);
+      if (!res.ok) {
+        const msg = `Failed to save settings: ${res.error}`;
+        setAdminErrorBanner(msg);
+        onNotify(msg);
+        return;
       }
+      onUpdateConfig(configDraft);
+      onNotify('Store & Homepage settings saved to Supabase & applied live!');
     } finally {
       setSavingConfig(false);
     }
   };
 
-  const handleAddCategory = (e: React.FormEvent) => {
+  const handleAddCategory = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newCatName.trim()) return;
-    const slug = newCatSlug.trim() || newCatName.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-');
-    const newCat = {
-      id: slug,
+    setAdminErrorBanner(null);
+    const slug =
+      newCatSlug.trim().toLowerCase().replace(/[^a-z0-9-]+/g, '-') ||
+      newCatName.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-');
+    const id = editingCategoryId || slug;
+    const existing = categoriesList.find((c) => c.id === id);
+    const catRecord: CategoryRecord = {
+      id,
       name: newCatName.trim(),
       slug,
-      productCount: 0,
-      iconType: 'leaf' as const,
+      description: existing?.description || `${newCatName.trim()} — Pure Unani herbal formulations`,
+      icon: existing?.icon || inferCategoryIconType({ id, slug, name: newCatName.trim() }),
+      iconType: existing?.iconType || inferCategoryIconType({ id, slug, name: newCatName.trim() }),
+      image: existing?.image || '',
+      productCount: existing?.productCount || 0,
+      displayOrder: existing?.displayOrder || categoriesList.length + 1,
     };
-    setCategoriesList((prev) => [...prev, newCat]);
+
+    const res = await saveSupabaseCategory(catRecord);
+    if (!res.ok) {
+      const msg = `Failed to save category: ${res.error}`;
+      setAdminErrorBanner(msg);
+      onNotify(msg);
+      return;
+    }
+
     setNewCatName('');
     setNewCatSlug('');
-    onNotify(`Category "${newCat.name}" added!`);
+    setEditingCategoryId(null);
+    await onRefreshCategories();
+    await loadAdminData();
+    onNotify(`Category "${catRecord.name}" saved to Supabase & live storefront!`);
+  };
+
+  const handleDeleteCategory = async (cat: CategoryRecord) => {
+    setAdminErrorBanner(null);
+    const res = await deleteSupabaseCategory(cat.id);
+    if (!res.ok) {
+      const msg = `Failed to delete category "${cat.name}": ${res.error}`;
+      setAdminErrorBanner(msg);
+      onNotify(msg);
+      return;
+    }
+    await onRefreshCategories();
+    await loadAdminData();
+    onNotify(`Category "${cat.name}" deleted from Supabase.`);
   };
 
   const handleAddCoupon = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newCouponCode.trim() || newCouponVal <= 0) return;
+    setAdminErrorBanner(null);
     const cleanCode = newCouponCode.trim().toUpperCase();
-    const newC: CouponItem = {
-      id: `cp-${Date.now()}`,
+    const res = await saveCoupon({
       code: cleanCode,
       discountType: newCouponType,
       discountValue: newCouponVal,
       minOrderAmount: newCouponMin,
-      usageLimit: 1000,
-      usageCount: 0,
-      isActive: true,
-    };
-    await saveCoupon(newC);
-    setCouponsList((prev) => [newC, ...prev]);
+    });
+    if (!res.ok || !res.data) {
+      const msg = `Failed to save coupon: ${res.error}`;
+      setAdminErrorBanner(msg);
+      onNotify(msg);
+      return;
+    }
+    setCouponsList((prev) => [res.data!, ...prev.filter((c) => c.code !== cleanCode)]);
     setNewCouponCode('');
-    onNotify(`Coupon "${cleanCode}" added and active!`);
+    onNotify(`Coupon "${cleanCode}" saved to Supabase and active!`);
   };
 
   const handleDeleteCoupon = async (id: string, code: string) => {
-    await deleteCoupon(id);
+    setAdminErrorBanner(null);
+    const res = await deleteCoupon(id);
+    if (!res.ok) {
+      const msg = `Failed to delete coupon "${code}": ${res.error}`;
+      setAdminErrorBanner(msg);
+      onNotify(msg);
+      return;
+    }
     setCouponsList((prev) => prev.filter((c) => c.id !== id));
-    onNotify(`Coupon "${code}" deleted.`);
+    onNotify(`Coupon "${code}" deleted from Supabase.`);
   };
 
   const handleDeleteReview = async (id: string) => {
-    await deleteReview(id);
+    setAdminErrorBanner(null);
+    const res = await deleteReview(id);
+    if (!res.ok) {
+      const msg = `Failed to delete review: ${res.error}`;
+      setAdminErrorBanner(msg);
+      onNotify(msg);
+      return;
+    }
     setReviewsList((prev) => prev.filter((r) => r.id !== id));
-    onNotify('Customer review deleted.');
+    await onRefreshReviews();
+    onNotify('Customer review deleted from Supabase.');
+  };
+
+  const handleUpdateMessageStatus = async (id: string, status: ContactMessageItem['status']) => {
+    setAdminErrorBanner(null);
+    const res = await updateContactMessageStatus(id, status);
+    if (!res.ok) {
+      const msg = `Failed to update message status: ${res.error}`;
+      setAdminErrorBanner(msg);
+      onNotify(msg);
+      return;
+    }
+    setMessagesList((prev) => prev.map((m) => (m.id === id ? { ...m, status } : m)));
+    onNotify(`Message marked as ${status}`);
   };
 
   const filteredProducts = catalog.filter((p) => {
@@ -590,8 +657,12 @@ export function AdminDashboardPage({
     (p) => (p.stock ?? 25) <= (p.lowStockThreshold ?? 5)
   );
 
+  const isAuthorizedAdmin = Boolean(
+    authToken && user && user.email.toLowerCase() === 'mushahidrafiqe744@gmail.com'
+  );
+
   /* -------------------------- ADMIN LOGIN FORM -------------------------- */
-  if (!authToken || !user) {
+  if (!isAuthorizedAdmin) {
     return (
       <main className="flex-1 min-h-[90vh] bg-[#074d1b] flex items-center justify-center p-4 sm:p-6 lg:p-8">
         <div className="max-w-[1100px] w-full bg-[#074d1b] rounded-3xl shadow-2xl overflow-hidden grid grid-cols-1 lg:grid-cols-12 gap-0 border border-emerald-800">
@@ -851,6 +922,18 @@ export function AdminDashboardPage({
       </div>
 
       <div className="max-w-[1100px] mx-auto px-4 pt-6 space-y-6">
+        {adminErrorBanner && (
+          <div className="p-3.5 rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 text-xs text-red-700 dark:text-red-300 flex items-center justify-between gap-2 font-medium">
+            <span>{adminErrorBanner}</span>
+            <button
+              type="button"
+              onClick={() => setAdminErrorBanner(null)}
+              className="text-red-500 hover:text-red-700 font-bold cursor-pointer"
+            >
+              ✕
+            </button>
+          </div>
+        )}
 
         {/* TAB 1: OVERVIEW */}
         {activeTab === 'overview' && (
@@ -1209,15 +1292,96 @@ export function AdminDashboardPage({
                       </div>
                     </div>
 
+                    <div className="grid grid-cols-2 gap-3">
+                      <div>
+                        <label className="block font-bold mb-1">Homepage Section</label>
+                        <select
+                          value={editingProduct.section || 'flash-grid'}
+                          onChange={(e) =>
+                            setEditingProduct({
+                              ...editingProduct,
+                              section: e.target.value as Product['section'],
+                            })
+                          }
+                          className="w-full px-3 py-2 border rounded-lg dark:bg-[#0c1811] dark:border-emerald-800"
+                        >
+                          <option value="flash-grid">Flash Offers &amp; Best Selling Grid</option>
+                          <option value="bundle">Today&apos;s Bundle Deals</option>
+                          <option value="super">Today&apos;s Super Deals</option>
+                          <option value="bestselling-top">Best Selling Top 4</option>
+                          <option value="buy-again">Buy Again / Popular</option>
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block font-bold mb-1">Badge (Optional)</label>
+                        <input
+                          value={editingProduct.badge || ''}
+                          onChange={(e) =>
+                            setEditingProduct({ ...editingProduct, badge: e.target.value })
+                          }
+                          placeholder="e.g. OFFER, BEST SELLER, NEW"
+                          className="w-full px-3 py-2 border rounded-lg dark:bg-[#0c1811] dark:border-emerald-800"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-3 gap-3">
+                      <div>
+                        <label className="block font-bold mb-1">Subtitle / Pack</label>
+                        <input
+                          value={editingProduct.subtitle || ''}
+                          onChange={(e) =>
+                            setEditingProduct({ ...editingProduct, subtitle: e.target.value })
+                          }
+                          placeholder="e.g. (3 Pieces)"
+                          className="w-full px-3 py-2 border rounded-lg dark:bg-[#0c1811] dark:border-emerald-800"
+                        />
+                      </div>
+                      <div>
+                        <label className="block font-bold mb-1">SKU</label>
+                        <input
+                          value={editingProduct.sku || ''}
+                          onChange={(e) =>
+                            setEditingProduct({ ...editingProduct, sku: e.target.value })
+                          }
+                          placeholder="KM-101"
+                          className="w-full px-3 py-2 border rounded-lg dark:bg-[#0c1811] dark:border-emerald-800"
+                        />
+                      </div>
+                      <div>
+                        <label className="block font-bold mb-1">Brand</label>
+                        <input
+                          value={editingProduct.brand || 'Karar Matab Classical'}
+                          onChange={(e) =>
+                            setEditingProduct({ ...editingProduct, brand: e.target.value })
+                          }
+                          className="w-full px-3 py-2 border rounded-lg dark:bg-[#0c1811] dark:border-emerald-800"
+                        />
+                      </div>
+                    </div>
+
                     <div>
-                      <label className="block font-bold mb-1">Image URL *</label>
-                      <input
-                        required
-                        value={editingProduct.image || ''}
-                        onChange={(e) => setEditingProduct({ ...editingProduct, image: e.target.value })}
-                        placeholder="/images/best-1.png or https://..."
-                        className="w-full px-3 py-2 border rounded-lg dark:bg-[#0c1811] dark:border-emerald-800"
-                      />
+                      <label className="block font-bold mb-1">Image URL or Upload to Supabase Storage *</label>
+                      <div className="flex flex-wrap gap-2">
+                        <input
+                          required
+                          value={editingProduct.image || ''}
+                          onChange={(e) => setEditingProduct({ ...editingProduct, image: e.target.value })}
+                          placeholder="/images/best-1.png or https://..."
+                          className="flex-1 min-w-[200px] px-3 py-2 border rounded-lg dark:bg-[#0c1811] dark:border-emerald-800"
+                        />
+                        <label className="px-3 py-2 rounded-lg bg-[#eef8eb] text-[#074d1b] border border-[#b5dcb0] font-bold cursor-pointer inline-flex items-center gap-1.5">
+                          <Upload className="w-3.5 h-3.5" />
+                          <span>{uploadingImage ? 'Uploading...' : 'Upload Image'}</span>
+                          <input
+                            type="file"
+                            accept="image/*"
+                            disabled={uploadingImage}
+                            onChange={handleImageFileUpload}
+                            className="hidden"
+                          />
+                        </label>
+                      </div>
                     </div>
 
                     <div>
@@ -1287,7 +1451,7 @@ export function AdminDashboardPage({
           <div className="space-y-6">
             <div className="bg-white dark:bg-[#13241b] rounded-2xl border border-gray-200 dark:border-emerald-900 p-5 space-y-4">
               <h3 className="font-display font-bold text-sm text-[#054223] dark:text-[#facc15]">
-                Add New Health Category
+                {editingCategoryId ? 'Edit Health Category' : 'Add New Health Category'}
               </h3>
               <form onSubmit={handleAddCategory} className="flex flex-wrap gap-3 items-end text-xs">
                 <div className="flex-1 min-w-[180px]">
@@ -1313,8 +1477,21 @@ export function AdminDashboardPage({
                   type="submit"
                   className="px-4 py-2 rounded-lg bg-[#074d1b] text-white font-bold cursor-pointer"
                 >
-                  Save Category
+                  {editingCategoryId ? 'Update Category' : 'Save Category'}
                 </button>
+                {editingCategoryId && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditingCategoryId(null);
+                      setNewCatName('');
+                      setNewCatSlug('');
+                    }}
+                    className="px-3 py-2 rounded-lg border text-xs cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                )}
               </form>
             </div>
 
@@ -1324,15 +1501,34 @@ export function AdminDashboardPage({
                 return (
                   <div
                     key={cat.id}
-                    className="bg-white dark:bg-[#13241b] rounded-2xl border border-gray-200 dark:border-emerald-900 p-4 flex items-center justify-between"
+                    className="bg-white dark:bg-[#13241b] rounded-2xl border border-gray-200 dark:border-emerald-900 p-4 flex items-center justify-between gap-2"
                   >
                     <div>
                       <h4 className="font-bold text-xs text-gray-900 dark:text-white">{cat.name}</h4>
                       <p className="text-[11px] text-gray-500">{count} products assigned</p>
                     </div>
-                    <span className="px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-bold">
-                      Active
-                    </span>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingCategoryId(cat.id);
+                          setNewCatName(cat.name);
+                          setNewCatSlug(cat.slug || cat.id);
+                        }}
+                        className="p-1.5 rounded hover:bg-gray-100 dark:hover:bg-emerald-900 text-[#074d1b] dark:text-[#facc15] cursor-pointer"
+                        title="Edit Category"
+                      >
+                        <Edit3 className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteCategory(cat)}
+                        className="p-1.5 rounded hover:bg-red-50 dark:hover:bg-red-950/50 text-red-600 cursor-pointer"
+                        title="Delete Category"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
                   </div>
                 );
               })}
@@ -1728,8 +1924,27 @@ export function AdminDashboardPage({
                       <p className="text-gray-600 dark:text-gray-400 bg-gray-50 dark:bg-emerald-950/40 p-2.5 rounded-lg">
                         {msg.message}
                       </p>
-                      {msg.phone && (
-                        <div className="pt-1">
+                      <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                        <div className="flex items-center gap-2">
+                          <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded bg-emerald-100 text-emerald-800">
+                            {msg.status}
+                          </span>
+                          <select
+                            value={msg.status}
+                            onChange={(e) =>
+                              handleUpdateMessageStatus(
+                                msg.id,
+                                e.target.value as ContactMessageItem['status']
+                              )
+                            }
+                            className="px-2 py-1 text-[11px] border rounded bg-white dark:bg-[#0c1811] dark:border-emerald-800"
+                          >
+                            <option value="Unread">Unread</option>
+                            <option value="Replied">Replied</option>
+                            <option value="Archived">Archived</option>
+                          </select>
+                        </div>
+                        {msg.phone && (
                           <a
                             href={`https://wa.me/${msg.phone.replace(/[^0-9]/g, '')}`}
                             target="_blank"
@@ -1738,8 +1953,8 @@ export function AdminDashboardPage({
                           >
                             <span>Reply via WhatsApp</span>
                           </a>
-                        </div>
-                      )}
+                        )}
+                      </div>
                     </div>
                   ))}
                 </div>

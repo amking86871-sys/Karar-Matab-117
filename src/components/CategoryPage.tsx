@@ -14,6 +14,7 @@ import {
   Product,
   formatStorePrice,
 } from '../data/products';
+import { CategoryRecord } from '../lib/supabaseService';
 import { CategoryIcon } from './CategoryIcons';
 import { OnlineOrderContext, buildWhatsAppOrderUrl, launchWhatsAppLink } from './StoreModals';
 import {
@@ -75,6 +76,7 @@ const CATEGORY_DETAILS: Record<
 export function CategoryPage({
   categoryName,
   catalog = ALL_PRODUCTS,
+  categories = HEALTH_CATEGORIES,
   currency = 'PKR',
   onBackHome,
   onSelectCategory,
@@ -85,6 +87,7 @@ export function CategoryPage({
 }: {
   categoryName: string;
   catalog?: Product[];
+  categories?: CategoryRecord[];
   currency?: 'PKR' | 'USD' | 'AED';
   onBackHome: () => void;
   onSelectCategory: (name: string) => void;
@@ -95,7 +98,7 @@ export function CategoryPage({
 }) {
   const [sortBy, setSortBy] = useState<'featured' | 'price-asc' | 'price-desc'>('featured');
 
-  const categoryMeta = HEALTH_CATEGORIES.find((c) => c.name === categoryName);
+  const categoryMeta = categories.find((c) => c.name === categoryName);
   const details = CATEGORY_DETAILS[categoryName] ?? {
     tagline: '100% Pure Unani Herbal Care Formulations',
     description: 'Explore authentic Unani herbal remedies crafted by Karar Matab.',
@@ -164,14 +167,14 @@ export function CategoryPage({
               transition={{ duration: 0.45, ease: EASE_PREMIUM }}
               className="w-[78px] h-[78px] rounded-full bg-[#dde7df] flex items-center justify-center shrink-0 overflow-hidden shadow-md ring-2 ring-[#facc15]/60"
             >
-              {categoryMeta?.iconType === 'herbs-img' ? (
+              {categoryMeta?.iconType === 'herbs-img' && categoryMeta.image ? (
                 <img
                   src={categoryMeta.image}
                   alt={categoryName}
                   className="w-full h-full object-cover scale-115"
                 />
               ) : (
-                <CategoryIcon type={categoryMeta?.iconType ?? 'gut'} />
+                <CategoryIcon type={categoryMeta?.iconType ?? 'leaf'} />
               )}
             </motion.div>
             <div>
@@ -220,7 +223,7 @@ export function CategoryPage({
       <section className="bg-[#fef4d0] dark:bg-[#142318] border-b border-amber-200/70 dark:border-emerald-900 py-3">
         <div className="max-w-[980px] mx-auto px-4 flex flex-wrap items-center gap-2">
           <span className="text-xs font-bold text-[#054223] dark:text-[#facc15] mr-1">Switch Category:</span>
-          {HEALTH_CATEGORIES.map((cat) => {
+          {categories.map((cat) => {
             const active = cat.name === categoryName;
             return (
               <motion.button

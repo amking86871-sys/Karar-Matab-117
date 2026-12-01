@@ -195,12 +195,25 @@ export function OnlinePaymentPage({
       // ignore storage errors
     }
 
+    const cardLast4 =
+      selectedMethod === 'card' ? cardNumber.replace(/[^0-9]/g, '').slice(-4) : '';
+    const fullMethodLabel =
+      selectedMethod === 'card'
+        ? `${methodDisplayName} (•••• ${cardLast4})`
+        : `${methodDisplayName} (${accountNumber.trim()})`;
+
     const order = onPlaceOrder(
       {
         customerName: fullName.trim(),
         phone: accountNumber.trim(),
+        email: draft?.email,
         city: cleanCity,
         address: cleanAddress,
+        paymentMethod: fullMethodLabel,
+        subtotal,
+        discount,
+        shippingFee: deliveryFee,
+        couponCode: draft?.appliedPromo || undefined,
         items: activeItems,
         total,
       },
@@ -210,12 +223,6 @@ export function OnlinePaymentPage({
     const lines = activeItems.map(
       (i) => `- ${i.name} x${i.quantity} (Rs. ${(i.price * i.quantity).toLocaleString()})`
     );
-    const cardLast4 =
-      selectedMethod === 'card' ? cardNumber.replace(/[^0-9]/g, '').slice(-4) : '';
-    const fullMethodLabel =
-      selectedMethod === 'card'
-        ? `${methodDisplayName} (•••• ${cardLast4})`
-        : `${methodDisplayName} (${accountNumber.trim()})`;
 
     const waMessage = [
       `Assalam-o-Alaikum Karar Matab!`,

@@ -1,6 +1,20 @@
 import { supabase } from './supabase';
-import { Product, ProductReview, StoreConfig, ALL_PRODUCTS } from '../data/products';
+import {
+  Product,
+  ProductReview,
+  StoreConfig,
+  ALL_PRODUCTS,
+  HEALTH_CATEGORIES,
+  DEFAULT_STORE_CONFIG,
+  CUSTOMER_REVIEWS_SEED,
+} from '../data/products';
 import { CartItem, PlacedOrder } from '../components/StoreModals';
+
+export interface ActionResult<T = void> {
+  ok: boolean;
+  error?: string;
+  data?: T;
+}
 
 export interface UserProfile {
   id: string;
@@ -40,12 +54,160 @@ export interface ContactMessageItem {
 export interface CategoryRecord {
   id: string;
   name: string;
-  slug: string;
+  slug?: string;
   description?: string;
   icon?: string;
+  iconType?: string;
   image?: string;
   productCount?: number;
   displayOrder?: number;
+}
+
+export function inferCategoryIconType(item: {
+  id?: string;
+  slug?: string;
+  icon?: string;
+  iconType?: string;
+  name?: string;
+}): string {
+  const explicit = item.iconType || item.icon;
+  if (
+    explicit &&
+    ['gut', 'joint', 'vitality', 'immunity', 'herbs-img', 'oil', 'leaf'].includes(explicit)
+  ) {
+    return explicit;
+  }
+  const haystack = `${item.id || ''} ${item.slug || ''} ${item.name || ''}`.toLowerCase();
+  if (haystack.includes('gut') || haystack.includes('piles') || haystack.includes('stomach')) {
+    return 'gut';
+  }
+  if (haystack.includes('joint') || haystack.includes('pain') || haystack.includes('muscle')) {
+    return 'joint';
+  }
+  if (haystack.includes('vitality') || haystack.includes('men')) {
+    return 'vitality';
+  }
+  if (haystack.includes('immunity') || haystack.includes('stamina')) {
+    return 'immunity';
+  }
+  if (haystack.includes('raw herb') || haystack.includes('pure-herb') || haystack.includes('bootiyan')) {
+    return 'herbs-img';
+  }
+  if (haystack.includes('oil')) {
+    return 'oil';
+  }
+  return 'leaf';
+}
+
+function mapOrderRow(r: Record<string, unknown>): PlacedOrder {
+  return {
+    orderId: String(r.order_code || ''),
+    customerName: String(r.customer_name || 'Customer'),
+    phone: String(r.phone || ''),
+    email: r.email ? String(r.email) : undefined,
+    country: r.country ? String(r.country) : 'Pakistan',
+    city: String(r.city || ''),
+    address: String(r.address || ''),
+    postalCode: r.postal_code ? String(r.postal_code) : undefined,
+    shippingMethod: r.shipping_method ? String(r.shipping_method) : 'Standard Courier',
+    paymentMethod: r.payment_method ? String(r.payment_method) : 'Cash on Delivery',
+    subtotal: Number(r.subtotal ?? r.total ?? 0),
+    discount: Number(r.discount ?? 0),
+    tax: Number(r.tax ?? 0),
+    shippingFee: Number(r.shipping_fee ?? 0),
+    couponCode: r.coupon_code ? String(r.coupon_code) : undefined,
+    items: Array.isArray(r.items) ? (r.items as CartItem[]) : [],
+    total: Number(r.total ?? 0),
+    createdAt: String(r.created_at || new Date().toISOString()),
+    status: (r.status as PlacedOrder['status']) || 'Confirmed',
+  };
+}
+
+function mapProductRow(row: Record<string, unknown>): Product {
+  return {
+    id: String(row.id),
+    name: String(row.name),
+    subtitle: row.subtitle ? String(row.subtitle) : undefined,
+    slug: row.slug ? String(row.slug) : undefined,
+    sku: row.sku ? String(row.sku) : undefined,
+    barcode: row.barcode ? String(row.barcode) : undefined,
+    productType: (row.product_type as Product['productType']) || 'physical',
+    category: String(row.category),
+    subcategory: row.subcategory ? String(row.subcategory) : undefined,
+    brand: row.brand ? String(row.brand) : 'Karar Matab Classical',
+    price: Number(row.price),
+    originalPrice: row.original_price != null ? Number(row.original_price) : undefined,
+    rating: row.rating != null ? Number(row.rating) : 4.8,
+    reviewCount: row.review_count != null ? Number(row.review_count) : 0,
+    badge: row.badge ? String(row.badge) : undefined,
+    image: String(row.image),
+    gallery: Array.isArray(row.gallery) ? (row.gallery as string[]) : undefined,
+    videoUrl: row.video_url ? String(row.video_url) : undefined,
+    shortDescription: row.short_description ? String(row.short_description) : undefined,
+    description: String(row.description || ''),
+    specifications: Array.isArray(row.specifications)
+      ? (row.specifications as Product['specifications'])
+      : [],
+    sizes: Array.isArray(row.sizes) ? (row.sizes as string[]) : [],
+    colors: Array.isArray(row.colors) ? (row.colors as string[]) : [],
+    benefits:
+      Array.isArray(row.benefits) && row.benefits.length > 0
+        ? (row.benefits as string[])
+        : ['100% Pure Unani Herbs'],
+    stock: row.stock != null ? Number(row.stock) : 25,
+    lowStockThreshold: row.low_stock_threshold != null ? Number(row.low_stock_threshold) : 5,
+    section: (row.section as Product['section']) || 'flash-grid',
+    relatedIds: Array.isArray(row.related_ids) ? (row.related_ids as string[]) : [],
+    upsellIds: Array.isArray(row.upsell_ids) ? (row.upsell_ids as string[]) : [],
+    crossSellIds: Array.isArray(row.cross_sell_ids) ? (row.cross_sell_ids as string[]) : [],
+    isFeatured: Boolean(row.is_featured),
+    isNewArrival: Boolean(row.is_new_arrival),
+    isTrending: Boolean(row.is_trending),
+    createdAt: row.created_at ? String(row.created_at) : undefined,
+  };
+}
+
+function buildProductPayload(product: Product) {
+  return {
+    id: product.id,
+    name: product.name,
+    subtitle: product.subtitle || '',
+    slug: product.slug || product.id,
+    sku: product.sku || '',
+    barcode: product.barcode || '',
+    product_type: product.productType || 'physical',
+    category: product.category,
+    subcategory: product.subcategory || '',
+    brand: product.brand || 'Karar Matab Classical',
+    price: Number(product.price),
+    original_price: product.originalPrice != null ? Number(product.originalPrice) : null,
+    rating: product.rating ?? 4.8,
+    review_count: product.reviewCount ?? 0,
+    badge: product.badge || null,
+    image: product.image,
+    gallery: product.gallery && product.gallery.length > 0 ? product.gallery : [product.image],
+    video_url: product.videoUrl || '',
+    short_description: product.shortDescription || '',
+    description: product.description || product.name,
+    specifications: product.specifications || [],
+    sizes: product.sizes || [],
+    colors: product.colors || [],
+    benefits:
+      product.benefits && product.benefits.length > 0
+        ? product.benefits
+        : ['100% Pure Unani Herbs'],
+    stock: product.stock ?? 25,
+    low_stock_threshold: product.lowStockThreshold ?? 5,
+    section: product.section || 'flash-grid',
+    related_ids: product.relatedIds || [],
+    upsell_ids: product.upsellIds || [],
+    cross_sell_ids: product.crossSellIds || [],
+    is_featured: Boolean(product.isFeatured),
+    is_new_arrival: Boolean(product.isNewArrival),
+    is_trending: Boolean(product.isTrending),
+    is_active: true,
+    updated_at: new Date().toISOString(),
+  };
 }
 
 /* -------------------------------------------------------------------------- */
@@ -79,8 +241,8 @@ export async function getProfile(userId: string): Promise<UserProfile | null> {
 export async function updateProfile(
   userId: string,
   updates: Partial<UserProfile>
-): Promise<boolean> {
-  if (!supabase) return false;
+): Promise<ActionResult> {
+  if (!supabase) return { ok: false, error: 'Supabase client is not configured.' };
   try {
     const payload: Record<string, unknown> = {
       updated_at: new Date().toISOString(),
@@ -91,9 +253,10 @@ export async function updateProfile(
     if (updates.avatarUrl !== undefined) payload.avatar_url = updates.avatarUrl;
 
     const { error } = await supabase.from('profiles').update(payload).eq('id', userId);
-    return !error;
-  } catch {
-    return false;
+    if (error) return { ok: false, error: error.message };
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : 'Profile update failed.' };
   }
 }
 
@@ -133,102 +296,133 @@ export async function fetchSupabaseProducts(): Promise<Product[] | null> {
       .order('created_at', { ascending: true });
 
     if (error || !data || data.length === 0) return null;
-
-    return data.map((row) => ({
-      id: String(row.id),
-      name: String(row.name),
-      subtitle: row.subtitle || undefined,
-      slug: row.slug || undefined,
-      sku: row.sku || undefined,
-      barcode: row.barcode || undefined,
-      productType: row.product_type || 'physical',
-      category: String(row.category),
-      subcategory: row.subcategory || undefined,
-      brand: row.brand || 'Karar Matab Classical',
-      price: Number(row.price),
-      originalPrice: row.original_price != null ? Number(row.original_price) : undefined,
-      rating: row.rating != null ? Number(row.rating) : 4.8,
-      reviewCount: row.review_count != null ? Number(row.review_count) : 0,
-      badge: row.badge || undefined,
-      image: String(row.image),
-      gallery: Array.isArray(row.gallery) ? row.gallery : undefined,
-      videoUrl: row.video_url || undefined,
-      shortDescription: row.short_description || undefined,
-      description: String(row.description),
-      specifications: Array.isArray(row.specifications) ? row.specifications : [],
-      sizes: Array.isArray(row.sizes) ? row.sizes : [],
-      colors: Array.isArray(row.colors) ? row.colors : [],
-      benefits: Array.isArray(row.benefits) && row.benefits.length > 0 ? row.benefits : ['100% Pure Unani Herbs'],
-      stock: row.stock != null ? Number(row.stock) : 25,
-      lowStockThreshold: row.low_stock_threshold != null ? Number(row.low_stock_threshold) : 5,
-      section: row.section || 'flash-grid',
-      relatedIds: Array.isArray(row.related_ids) ? row.related_ids : [],
-      upsellIds: Array.isArray(row.upsell_ids) ? row.upsell_ids : [],
-      crossSellIds: Array.isArray(row.cross_sell_ids) ? row.cross_sell_ids : [],
-      isFeatured: Boolean(row.is_featured),
-      isNewArrival: Boolean(row.is_new_arrival),
-      isTrending: Boolean(row.is_trending),
-      createdAt: row.created_at,
-    }));
+    return data.map((row) => mapProductRow(row as Record<string, unknown>));
   } catch {
     return null;
   }
 }
 
-export async function saveSupabaseProduct(product: Product): Promise<boolean> {
-  if (!supabase) return false;
+export async function saveSupabaseProduct(product: Product): Promise<ActionResult<Product>> {
+  if (!supabase) return { ok: false, error: 'Supabase client is not configured.' };
   try {
-    const payload = {
-      id: product.id,
-      name: product.name,
-      subtitle: product.subtitle || '',
-      slug: product.slug || product.id,
-      sku: product.sku || '',
-      barcode: product.barcode || '',
-      product_type: product.productType || 'physical',
-      category: product.category,
-      subcategory: product.subcategory || '',
-      brand: product.brand || 'Karar Matab Classical',
-      price: product.price,
-      original_price: product.originalPrice ?? null,
-      rating: product.rating ?? 4.8,
-      review_count: product.reviewCount ?? 0,
-      badge: product.badge || null,
-      image: product.image,
-      gallery: product.gallery || [product.image],
-      video_url: product.videoUrl || '',
-      short_description: product.shortDescription || '',
-      description: product.description,
-      specifications: product.specifications || [],
-      sizes: product.sizes || [],
-      colors: product.colors || [],
-      benefits: product.benefits || ['100% Pure Unani Herbs'],
-      stock: product.stock ?? 25,
-      low_stock_threshold: product.lowStockThreshold ?? 5,
-      section: product.section || 'flash-grid',
-      related_ids: product.relatedIds || [],
-      upsell_ids: product.upsellIds || [],
-      cross_sell_ids: product.crossSellIds || [],
-      is_featured: Boolean(product.isFeatured),
-      is_new_arrival: Boolean(product.isNewArrival),
-      is_trending: Boolean(product.isTrending),
-      updated_at: new Date().toISOString(),
-    };
-
-    const { error } = await supabase.from('products').upsert(payload);
-    return !error;
-  } catch {
-    return false;
+    const payload = buildProductPayload(product);
+    const { data, error } = await supabase
+      .from('products')
+      .upsert(payload, { onConflict: 'id' })
+      .select('*')
+      .single();
+    if (error) {
+      console.error('Supabase product save error:', error.message);
+      return { ok: false, error: error.message };
+    }
+    return { ok: true, data: data ? mapProductRow(data as Record<string, unknown>) : product };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'Unexpected product save error.';
+    console.error('Supabase product save exception:', msg);
+    return { ok: false, error: msg };
   }
 }
 
-export async function deleteSupabaseProduct(id: string): Promise<boolean> {
-  if (!supabase) return false;
+export async function bulkSaveSupabaseProducts(
+  items: Partial<Product>[]
+): Promise<ActionResult<{ count: number }>> {
+  if (!supabase) return { ok: false, error: 'Supabase client is not configured.' };
+  if (!Array.isArray(items) || items.length === 0) {
+    return { ok: false, error: 'Provide a non-empty JSON array of product objects.' };
+  }
+  try {
+    const payloads = items.map((item, idx) => {
+      const name = String(item.name || `Herbal Remedy ${idx + 1}`).trim();
+      const id =
+        String(item.id || '').trim() ||
+        `km-${Date.now()}-${idx}-${name.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 20)}`;
+      const full: Product = {
+        id,
+        name,
+        subtitle: item.subtitle,
+        slug: item.slug || name.toLowerCase().replace(/[^a-z0-9]+/g, '-'),
+        sku: item.sku || `KM-${Math.floor(1000 + Math.random() * 9000)}`,
+        barcode: item.barcode,
+        productType: item.productType || 'physical',
+        category: item.category || "Men's Vitality",
+        subcategory: item.subcategory,
+        brand: item.brand || 'Karar Matab Classical',
+        price: Number(item.price || 999),
+        originalPrice: item.originalPrice != null ? Number(item.originalPrice) : undefined,
+        rating: item.rating ?? 4.8,
+        reviewCount: item.reviewCount ?? 0,
+        badge: item.badge,
+        image: item.image || '/images/best-1.png',
+        gallery: item.gallery,
+        shortDescription: item.shortDescription,
+        description: item.description || name,
+        specifications: item.specifications || [],
+        sizes: item.sizes || [],
+        colors: item.colors || [],
+        benefits:
+          Array.isArray(item.benefits) && item.benefits.length > 0
+            ? item.benefits
+            : ['100% Pure Unani Herbs'],
+        stock: item.stock ?? 25,
+        lowStockThreshold: item.lowStockThreshold ?? 5,
+        section: item.section || 'flash-grid',
+        isFeatured: Boolean(item.isFeatured),
+        isNewArrival: Boolean(item.isNewArrival),
+        isTrending: Boolean(item.isTrending),
+      };
+      return buildProductPayload(full);
+    });
+
+    const { error } = await supabase.from('products').upsert(payloads, { onConflict: 'id' });
+    if (error) return { ok: false, error: error.message };
+    return { ok: true, data: { count: payloads.length } };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : 'Bulk import failed.' };
+  }
+}
+
+export async function deleteSupabaseProduct(id: string): Promise<ActionResult> {
+  if (!supabase) return { ok: false, error: 'Supabase client is not configured.' };
   try {
     const { error } = await supabase.from('products').delete().eq('id', id);
-    return !error;
-  } catch {
-    return false;
+    if (error) {
+      console.error('Supabase product delete error:', error.message);
+      return { ok: false, error: error.message };
+    }
+    return { ok: true };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'Delete product failed.';
+    console.error('Supabase product delete exception:', msg);
+    return { ok: false, error: msg };
+  }
+}
+
+export async function uploadProductImage(
+  file: File
+): Promise<ActionResult<{ url: string }>> {
+  if (!supabase) return { ok: false, error: 'Supabase client is not configured.' };
+  try {
+    const ext = file.name.split('.').pop()?.toLowerCase() || 'png';
+    const safeName = file.name.replace(/[^a-zA-Z0-9.-]/g, '-').toLowerCase();
+    const path = `products/${Date.now()}-${safeName || `image.${ext}`}`;
+    const { error: uploadErr } = await supabase.storage
+      .from('product-images')
+      .upload(path, file, { cacheControl: '3600', upsert: false });
+
+    if (uploadErr) {
+      return {
+        ok: false,
+        error: `Storage upload failed (${uploadErr.message}). Run schema.sql in Supabase SQL Editor or ensure 'product-images' bucket exists.`,
+      };
+    }
+
+    const { data: pubData } = supabase.storage.from('product-images').getPublicUrl(path);
+    if (!pubData?.publicUrl) {
+      return { ok: false, error: 'Uploaded image but failed to resolve public URL.' };
+    }
+    return { ok: true, data: { url: pubData.publicUrl } };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : 'Image upload failed.' };
   }
 }
 
@@ -238,8 +432,8 @@ export async function deleteSupabaseProduct(id: string): Promise<boolean> {
 export async function createSupabaseOrder(
   order: PlacedOrder,
   userId?: string | null
-): Promise<boolean> {
-  if (!supabase) return false;
+): Promise<ActionResult<{ orderCode: string }>> {
+  if (!supabase) return { ok: false, error: 'Supabase client is not configured.' };
   try {
     // 1. Insert into orders table
     const { data: orderData, error: orderErr } = await supabase
@@ -256,7 +450,7 @@ export async function createSupabaseOrder(
         postal_code: order.postalCode || '',
         shipping_method: order.shippingMethod || 'Standard Courier',
         payment_method: order.paymentMethod || 'Cash on Delivery',
-        payment_status: order.paymentMethod === 'Cash on Delivery' ? 'Pending' : 'Pending',
+        payment_status: 'Pending',
         subtotal: order.subtotal ?? order.total,
         discount: order.discount ?? 0,
         tax: order.tax ?? 0,
@@ -266,53 +460,97 @@ export async function createSupabaseOrder(
         items: order.items,
         status: order.status || 'Confirmed',
       })
-      .select('id')
+      .select('id, order_code')
       .single();
 
     if (orderErr) {
       console.warn('Supabase order insert notice:', orderErr.message);
-      return false;
+      return { ok: false, error: orderErr.message };
     }
 
     const orderRowId = orderData?.id;
 
-    // 2. Insert into order_items table
+    // 2. Insert into order_items table (verify valid product IDs so custom baskets don't trigger FK errors)
     if (orderRowId && Array.isArray(order.items) && order.items.length > 0) {
-      const itemRows = order.items.map((item) => ({
-        order_id: orderRowId,
-        order_code: order.orderId,
-        product_id: item.id.includes('::') ? item.id.split('::')[0] : item.id,
-        product_name: item.name,
-        product_image: item.image,
-        price: item.price,
-        quantity: item.quantity,
-        custom_items: item.customItems || [],
-      }));
+      const candidateIds = order.items
+        .map((it) => (it.id.includes('::') ? it.id.split('::')[0] : it.id))
+        .filter((id) => !id.startsWith('basket-'));
 
-      try {
-        await supabase.from('order_items').insert(itemRows);
-      } catch {
-        // non-blocking
+      const validProductIds = new Set<string>();
+      if (candidateIds.length > 0) {
+        const { data: foundProds } = await supabase
+          .from('products')
+          .select('id')
+          .in('id', candidateIds);
+        if (Array.isArray(foundProds)) {
+          foundProds.forEach((fp) => validProductIds.add(String(fp.id)));
+        }
+      }
+
+      const itemRows = order.items.map((item) => {
+        const baseId = item.id.includes('::') ? item.id.split('::')[0] : item.id;
+        return {
+          order_id: orderRowId,
+          order_code: order.orderId,
+          product_id: validProductIds.has(baseId) ? baseId : null,
+          product_name: item.name,
+          product_image: item.image,
+          price: item.price,
+          quantity: item.quantity,
+          custom_items: item.customItems || [],
+        };
+      });
+
+      const { error: itemsErr } = await supabase.from('order_items').insert(itemRows);
+      if (itemsErr) {
+        console.warn('Supabase order_items insert warning:', itemsErr.message);
       }
     }
 
-    // 3. Decrement product stock in Supabase
+    // 3. Insert into payments table
+    if (orderRowId) {
+      const { error: payErr } = await supabase.from('payments').insert({
+        order_id: orderRowId,
+        order_code: order.orderId,
+        user_id: userId ?? null,
+        amount: order.total,
+        currency: 'PKR',
+        payment_method: order.paymentMethod || 'Cash on Delivery',
+        status: 'Pending',
+      });
+      if (payErr) {
+        console.warn('Supabase payments insert warning:', payErr.message);
+      }
+    }
+
+    // 4. Decrement product stock atomically via RPC (fallback to direct update if RPC not yet deployed)
     for (const it of order.items) {
       const prodId = it.id.includes('::') ? it.id.split('::')[0] : it.id;
+      if (prodId.startsWith('basket-')) continue;
       try {
-        const { data: p } = await supabase.from('products').select('stock').eq('id', prodId).single();
-        if (p && typeof p.stock === 'number') {
-          const nextStock = Math.max(0, p.stock - it.quantity);
-          await supabase.from('products').update({ stock: nextStock }).eq('id', prodId);
+        const { error: rpcStockErr } = await supabase.rpc('process_order_stock', {
+          p_product_id: prodId,
+          p_qty: it.quantity,
+        });
+        if (rpcStockErr) {
+          const { data: p } = await supabase
+            .from('products')
+            .select('stock')
+            .eq('id', prodId)
+            .maybeSingle();
+          if (p && typeof p.stock === 'number') {
+            const nextStock = Math.max(0, p.stock - it.quantity);
+            await supabase.from('products').update({ stock: nextStock }).eq('id', prodId);
+          }
         }
       } catch {
         // non-blocking
       }
     }
 
-    return true;
-  } catch {
-    return false;
+    return { ok: true, data: { orderCode: orderData?.order_code || order.orderId } };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : 'Failed to save order.' };
   }
 }
 
@@ -326,29 +564,37 @@ export async function fetchUserOrders(userId: string): Promise<PlacedOrder[]> {
       .order('created_at', { ascending: false });
 
     if (error || !data) return [];
-    return data.map((r) => ({
-      orderId: r.order_code,
-      customerName: r.customer_name,
-      phone: r.phone,
-      email: r.email || undefined,
-      country: r.country || 'Pakistan',
-      city: r.city,
-      address: r.address,
-      postalCode: r.postal_code || undefined,
-      shippingMethod: r.shipping_method || 'Standard Courier',
-      paymentMethod: r.payment_method || 'Cash on Delivery',
-      subtotal: Number(r.subtotal || r.total),
-      discount: Number(r.discount || 0),
-      tax: Number(r.tax || 0),
-      shippingFee: Number(r.shipping_fee || 0),
-      couponCode: r.coupon_code || undefined,
-      items: Array.isArray(r.items) ? r.items : [],
-      total: Number(r.total),
-      createdAt: r.created_at,
-      status: r.status as PlacedOrder['status'],
-    }));
+    return data.map((r) => mapOrderRow(r as Record<string, unknown>));
   } catch {
     return [];
+  }
+}
+
+export async function trackSupabaseOrder(orderCode: string): Promise<PlacedOrder | null> {
+  const clean = orderCode.trim();
+  if (!supabase || !clean) return null;
+  try {
+    const { data: rpcData, error: rpcErr } = await supabase.rpc('get_order_by_code', {
+      p_order_code: clean,
+    });
+    if (!rpcErr && rpcData) {
+      const row = Array.isArray(rpcData) ? rpcData[0] : rpcData;
+      if (row && typeof row === 'object' && 'order_code' in row) {
+        return mapOrderRow(row as Record<string, unknown>);
+      }
+    }
+
+    const { data, error } = await supabase
+      .from('orders')
+      .select('*')
+      .ilike('order_code', clean)
+      .maybeSingle();
+    if (!error && data) {
+      return mapOrderRow(data as Record<string, unknown>);
+    }
+    return null;
+  } catch {
+    return null;
   }
 }
 
@@ -361,43 +607,28 @@ export async function fetchAllAdminOrders(): Promise<PlacedOrder[]> {
       .order('created_at', { ascending: false });
 
     if (error || !data) return [];
-    return data.map((r) => ({
-      orderId: r.order_code,
-      customerName: r.customer_name,
-      phone: r.phone,
-      email: r.email || undefined,
-      country: r.country || 'Pakistan',
-      city: r.city,
-      address: r.address,
-      postalCode: r.postal_code || undefined,
-      shippingMethod: r.shipping_method || 'Standard Courier',
-      paymentMethod: r.payment_method || 'Cash on Delivery',
-      subtotal: Number(r.subtotal || r.total),
-      discount: Number(r.discount || 0),
-      tax: Number(r.tax || 0),
-      shippingFee: Number(r.shipping_fee || 0),
-      couponCode: r.coupon_code || undefined,
-      items: Array.isArray(r.items) ? r.items : [],
-      total: Number(r.total),
-      createdAt: r.created_at,
-      status: r.status as PlacedOrder['status'],
-    }));
+    return data.map((r) => mapOrderRow(r as Record<string, unknown>));
   } catch {
     return [];
   }
 }
 
-export async function updateOrderStatus(orderCode: string, status: string): Promise<boolean> {
-  if (!supabase) return false;
+export async function updateOrderStatus(orderCode: string, status: string): Promise<ActionResult> {
+  if (!supabase) return { ok: false, error: 'Supabase client is not configured.' };
   try {
-    const { error } = await supabase
+    const { data, error } = await supabase
       .from('orders')
       .update({ status, updated_at: new Date().toISOString() })
-      .eq('order_code', orderCode);
+      .eq('order_code', orderCode)
+      .select('order_code');
 
-    return !error;
-  } catch {
-    return false;
+    if (error) return { ok: false, error: error.message };
+    if (!data || data.length === 0) {
+      return { ok: false, error: `Order #${orderCode} not found or admin update denied by RLS.` };
+    }
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : 'Order status update failed.' };
   }
 }
 
@@ -431,7 +662,6 @@ export async function fetchUserCart(userId: string): Promise<CartItem[]> {
 export async function syncUserCart(userId: string, items: CartItem[]): Promise<void> {
   if (!supabase) return;
   try {
-    // Clear previous items and insert new ones
     await supabase.from('cart_items').delete().eq('user_id', userId);
     if (items.length > 0) {
       const records = items.map((it) => ({
@@ -529,31 +759,49 @@ export async function submitReview(review: {
   rating: number;
   comment: string;
   userId?: string;
-}): Promise<boolean> {
-  if (!supabase) return false;
+}): Promise<ActionResult<ProductReview>> {
+  if (!supabase) return { ok: false, error: 'Supabase client is not configured.' };
   try {
-    const { error } = await supabase.from('reviews').insert({
-      product_id: review.productId,
-      author_name: review.authorName,
-      rating: review.rating,
-      comment: review.comment,
-      user_id: review.userId || null,
-      verified: true,
-      is_approved: true,
-    });
-    return !error;
-  } catch {
-    return false;
+    const { data, error } = await supabase
+      .from('reviews')
+      .insert({
+        product_id: review.productId,
+        author_name: review.authorName,
+        rating: review.rating,
+        comment: review.comment,
+        user_id: review.userId || null,
+        verified: true,
+        is_approved: true,
+      })
+      .select('*')
+      .single();
+
+    if (error) return { ok: false, error: error.message };
+    return {
+      ok: true,
+      data: {
+        id: data.id,
+        productId: data.product_id,
+        authorName: data.author_name,
+        rating: Number(data.rating),
+        comment: data.comment,
+        verified: Boolean(data.verified),
+        createdAt: data.created_at,
+      },
+    };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : 'Failed to submit review.' };
   }
 }
 
-export async function deleteReview(reviewId: string): Promise<boolean> {
-  if (!supabase) return false;
+export async function deleteReview(reviewId: string): Promise<ActionResult> {
+  if (!supabase) return { ok: false, error: 'Supabase client is not configured.' };
   try {
     const { error } = await supabase.from('reviews').delete().eq('id', reviewId);
-    return !error;
-  } catch {
-    return false;
+    if (error) return { ok: false, error: error.message };
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : 'Failed to delete review.' };
   }
 }
 
@@ -569,7 +817,6 @@ export async function validateCoupon(
     return { valid: false, discountAmount: 0, message: 'Please enter a coupon code.' };
   }
 
-  // 1. Try Supabase coupons table
   if (supabase) {
     try {
       const { data, error } = await supabase
@@ -604,11 +851,10 @@ export async function validateCoupon(
         };
       }
     } catch {
-      // fallback to hardcoded coupons
+      // fallback to built-in promo codes
     }
   }
 
-  // 2. Built-in promo code fallbacks
   if (cleanCode === 'HIKMAT10') {
     const disc = Math.round(subtotal * 0.1);
     return {
@@ -674,30 +920,64 @@ export async function saveCoupon(coupon: {
   discountValue: number;
   minOrderAmount: number;
   maxDiscount?: number;
-}): Promise<boolean> {
-  if (!supabase) return false;
+}): Promise<ActionResult<CouponItem>> {
+  if (!supabase) return { ok: false, error: 'Supabase client is not configured.' };
   try {
-    const { error } = await supabase.from('coupons').upsert({
-      code: coupon.code.trim().toUpperCase(),
-      discount_type: coupon.discountType,
-      discount_value: coupon.discountValue,
-      min_order_amount: coupon.minOrderAmount,
-      max_discount: coupon.maxDiscount ?? null,
-      is_active: true,
-    });
-    return !error;
-  } catch {
-    return false;
+    const { data, error } = await supabase
+      .from('coupons')
+      .upsert(
+        {
+          code: coupon.code.trim().toUpperCase(),
+          discount_type: coupon.discountType,
+          discount_value: coupon.discountValue,
+          min_order_amount: coupon.minOrderAmount,
+          max_discount: coupon.maxDiscount ?? null,
+          is_active: true,
+        },
+        { onConflict: 'code' }
+      )
+      .select('*')
+      .single();
+
+    if (error) {
+      console.error('Supabase coupon save error:', error.message);
+      return { ok: false, error: error.message };
+    }
+    return {
+      ok: true,
+      data: {
+        id: data.id,
+        code: data.code,
+        discountType: data.discount_type,
+        discountValue: Number(data.discount_value),
+        minOrderAmount: Number(data.min_order_amount || 0),
+        maxDiscount: data.max_discount ? Number(data.max_discount) : undefined,
+        usageLimit: Number(data.usage_limit || 1000),
+        usageCount: Number(data.usage_count || 0),
+        isActive: Boolean(data.is_active),
+        expiresAt: data.expires_at || undefined,
+      },
+    };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'Coupon save failed.';
+    console.error('Supabase coupon save exception:', msg);
+    return { ok: false, error: msg };
   }
 }
 
-export async function deleteCoupon(id: string): Promise<boolean> {
-  if (!supabase) return false;
+export async function deleteCoupon(id: string): Promise<ActionResult> {
+  if (!supabase) return { ok: false, error: 'Supabase client is not configured.' };
   try {
     const { error } = await supabase.from('coupons').delete().eq('id', id);
-    return !error;
-  } catch {
-    return false;
+    if (error) {
+      console.error('Supabase coupon delete error:', error.message);
+      return { ok: false, error: error.message };
+    }
+    return { ok: true };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'Coupon delete failed.';
+    console.error('Supabase coupon delete exception:', msg);
+    return { ok: false, error: msg };
   }
 }
 
@@ -710,8 +990,8 @@ export async function submitContactMessage(message: {
   phone?: string;
   subject?: string;
   message: string;
-}): Promise<boolean> {
-  if (!supabase) return false;
+}): Promise<ActionResult> {
+  if (!supabase) return { ok: false, error: 'Supabase client is not configured.' };
   try {
     const { error } = await supabase.from('contact_messages').insert({
       name: message.name.trim(),
@@ -721,9 +1001,15 @@ export async function submitContactMessage(message: {
       message: message.message.trim(),
       status: 'Unread',
     });
-    return !error;
-  } catch {
-    return false;
+    if (error) {
+      console.error('Supabase contact message error:', error.message);
+      return { ok: false, error: error.message };
+    }
+    return { ok: true };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'Contact message save failed.';
+    console.error('Supabase contact message exception:', msg);
+    return { ok: false, error: msg };
   }
 }
 
@@ -751,6 +1037,23 @@ export async function fetchAllContactMessages(): Promise<ContactMessageItem[]> {
   }
 }
 
+export async function updateContactMessageStatus(
+  id: string,
+  status: ContactMessageItem['status']
+): Promise<ActionResult> {
+  if (!supabase) return { ok: false, error: 'Supabase client is not configured.' };
+  try {
+    const { error } = await supabase
+      .from('contact_messages')
+      .update({ status })
+      .eq('id', id);
+    if (error) return { ok: false, error: error.message };
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : 'Status update failed.' };
+  }
+}
+
 /* -------------------------------------------------------------------------- */
 /*                               SETTINGS SERVICE                             */
 /* -------------------------------------------------------------------------- */
@@ -770,16 +1073,193 @@ export async function fetchSupabaseSettings(): Promise<StoreConfig | null> {
   }
 }
 
-export async function saveSupabaseSettings(settings: StoreConfig): Promise<boolean> {
-  if (!supabase) return false;
+export async function saveSupabaseSettings(settings: StoreConfig): Promise<ActionResult> {
+  if (!supabase) return { ok: false, error: 'Supabase client is not configured.' };
   try {
     const { error } = await supabase
       .from('site_settings')
-      .upsert({ key: 'store_config', value: settings, updated_at: new Date().toISOString() });
+      .upsert(
+        { key: 'store_config', value: settings, updated_at: new Date().toISOString() },
+        { onConflict: 'key' }
+      );
 
-    return !error;
+    if (error) {
+      console.error('Supabase settings save error:', error.message);
+      return { ok: false, error: error.message };
+    }
+    return { ok: true };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'Settings save failed.';
+    console.error('Supabase settings save exception:', msg);
+    return { ok: false, error: msg };
+  }
+}
+
+/* -------------------------------------------------------------------------- */
+/*                              CATEGORIES SERVICE                            */
+/* -------------------------------------------------------------------------- */
+export async function fetchSupabaseCategories(): Promise<CategoryRecord[]> {
+  if (!supabase) return [];
+  try {
+    const { data, error } = await supabase
+      .from('categories')
+      .select('*')
+      .order('display_order', { ascending: true });
+    if (error || !data) return [];
+    return data.map((c) => ({
+      id: c.id,
+      name: c.name,
+      slug: c.slug,
+      description: c.description || '',
+      icon: c.icon || '',
+      iconType: inferCategoryIconType({
+        id: c.id,
+        slug: c.slug,
+        icon: c.icon,
+        name: c.name,
+      }),
+      image: c.image || '',
+      productCount: c.product_count || 0,
+      displayOrder: c.display_order || 0,
+    }));
   } catch {
-    return false;
+    return [];
+  }
+}
+
+export async function saveSupabaseCategory(cat: CategoryRecord): Promise<ActionResult> {
+  if (!supabase) return { ok: false, error: 'Supabase client is not configured.' };
+  try {
+    const resolvedIcon = cat.icon || cat.iconType || inferCategoryIconType(cat);
+    const { error } = await supabase.from('categories').upsert(
+      {
+        id: cat.id,
+        name: cat.name,
+        slug: cat.slug,
+        description: cat.description || '',
+        icon: resolvedIcon,
+        image: cat.image || '',
+        product_count: cat.productCount || 0,
+        display_order: cat.displayOrder || 0,
+      },
+      { onConflict: 'id' }
+    );
+    if (error) {
+      console.error('Supabase category save error:', error.message);
+      return { ok: false, error: error.message };
+    }
+    return { ok: true };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'Category save failed.';
+    console.error('Supabase category save exception:', msg);
+    return { ok: false, error: msg };
+  }
+}
+
+export async function deleteSupabaseCategory(id: string): Promise<ActionResult> {
+  if (!supabase) return { ok: false, error: 'Supabase client is not configured.' };
+  try {
+    const { error } = await supabase.from('categories').delete().eq('id', id);
+    if (error) {
+      console.error('Supabase category delete error:', error.message);
+      return { ok: false, error: error.message };
+    }
+    return { ok: true };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'Category delete failed.';
+    console.error('Supabase category delete exception:', msg);
+    return { ok: false, error: msg };
+  }
+}
+
+/* -------------------------------------------------------------------------- */
+/*                       AUTO-SEED EMPTY SUPABASE TABLES                      */
+/* -------------------------------------------------------------------------- */
+export async function seedStoreDefaultsIfEmpty(): Promise<ActionResult<{ seeded: string[] }>> {
+  if (!supabase) return { ok: false, error: 'Supabase client is not configured.' };
+  const seeded: string[] = [];
+  const errors: string[] = [];
+
+  try {
+    // 1. Categories
+    const { count: catCount, error: catCountErr } = await supabase
+      .from('categories')
+      .select('id', { count: 'exact', head: true });
+    if (!catCountErr && (catCount ?? 0) === 0) {
+      const catRows = HEALTH_CATEGORIES.map((c, idx) => ({
+        id: c.id,
+        name: c.name,
+        slug: c.id,
+        description: `${c.name} — Pure Unani herbal formulations`,
+        icon: c.iconType,
+        image: c.image || '',
+        product_count: 0,
+        display_order: idx + 1,
+      }));
+      const { error: catInsErr } = await supabase
+        .from('categories')
+        .upsert(catRows, { onConflict: 'id' });
+      if (catInsErr) errors.push(`categories: ${catInsErr.message}`);
+      else seeded.push('categories');
+    }
+
+    // 2. Products
+    const { count: prodCount, error: prodCountErr } = await supabase
+      .from('products')
+      .select('id', { count: 'exact', head: true });
+    if (!prodCountErr && (prodCount ?? 0) === 0) {
+      const prodRows = ALL_PRODUCTS.map((p) => buildProductPayload(p));
+      const { error: prodInsErr } = await supabase
+        .from('products')
+        .upsert(prodRows, { onConflict: 'id' });
+      if (prodInsErr) errors.push(`products: ${prodInsErr.message}`);
+      else seeded.push('products');
+    }
+
+    // 3. Site Settings
+    const { count: setCount, error: setCountErr } = await supabase
+      .from('site_settings')
+      .select('key', { count: 'exact', head: true });
+    if (!setCountErr && (setCount ?? 0) === 0) {
+      const { error: setInsErr } = await supabase
+        .from('site_settings')
+        .upsert(
+          { key: 'store_config', value: DEFAULT_STORE_CONFIG, updated_at: new Date().toISOString() },
+          { onConflict: 'key' }
+        );
+      if (setInsErr) errors.push(`site_settings: ${setInsErr.message}`);
+      else seeded.push('site_settings');
+    }
+
+    // 4. Reviews
+    const { count: revCount, error: revCountErr } = await supabase
+      .from('reviews')
+      .select('id', { count: 'exact', head: true });
+    if (!revCountErr && (revCount ?? 0) === 0) {
+      const revRows = CUSTOMER_REVIEWS_SEED.map((r) => ({
+        product_id: r.productId,
+        author_name: r.authorName,
+        rating: r.rating,
+        comment: r.comment,
+        verified: r.verified,
+        is_approved: true,
+        created_at: r.createdAt,
+      }));
+      const { error: revInsErr } = await supabase.from('reviews').insert(revRows);
+      if (revInsErr) errors.push(`reviews: ${revInsErr.message}`);
+      else seeded.push('reviews');
+    }
+
+    if (errors.length > 0) {
+      return { ok: false, error: errors.join('; '), data: { seeded } };
+    }
+    return { ok: true, data: { seeded } };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'Auto-seed failed.',
+      data: { seeded },
+    };
   }
 }
 
@@ -797,19 +1277,7 @@ export function subscribeToOrders(onNewOrUpdatedOrder: (order: PlacedOrder) => v
         (payload) => {
           const row = (payload.new || {}) as Record<string, unknown>;
           if (row && row.order_code) {
-            onNewOrUpdatedOrder({
-              orderId: String(row.order_code),
-              customerName: String(row.customer_name || 'Customer'),
-              phone: String(row.phone || ''),
-              email: row.email ? String(row.email) : undefined,
-              country: row.country ? String(row.country) : 'Pakistan',
-              city: String(row.city || ''),
-              address: String(row.address || ''),
-              items: Array.isArray(row.items) ? (row.items as CartItem[]) : [],
-              total: Number(row.total || 0),
-              createdAt: String(row.created_at || new Date().toISOString()),
-              status: (row.status as PlacedOrder['status']) || 'Confirmed',
-            });
+            onNewOrUpdatedOrder(mapOrderRow(row));
           }
         }
       )
@@ -833,6 +1301,72 @@ export function subscribeToProducts(onProductChange: () => void) {
         { event: '*', schema: 'public', table: 'products' },
         () => {
           onProductChange();
+        }
+      )
+      .subscribe();
+
+    return () => {
+      supabase?.removeChannel(channel);
+    };
+  } catch {
+    return () => {};
+  }
+}
+
+export function subscribeToCategories(onCategoryChange: () => void) {
+  if (!supabase) return () => {};
+  try {
+    const channel = supabase
+      .channel('public:categories')
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'categories' },
+        () => {
+          onCategoryChange();
+        }
+      )
+      .subscribe();
+
+    return () => {
+      supabase?.removeChannel(channel);
+    };
+  } catch {
+    return () => {};
+  }
+}
+
+export function subscribeToSettings(onSettingsChange: () => void) {
+  if (!supabase) return () => {};
+  try {
+    const channel = supabase
+      .channel('public:site_settings')
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'site_settings' },
+        () => {
+          onSettingsChange();
+        }
+      )
+      .subscribe();
+
+    return () => {
+      supabase?.removeChannel(channel);
+    };
+  } catch {
+    return () => {};
+  }
+}
+
+export function subscribeToReviews(onReviewChange: () => void) {
+  if (!supabase) return () => {};
+  try {
+    const channel = supabase
+      .channel('public:reviews')
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'reviews' },
+        () => {
+          onReviewChange();
         }
       )
       .subscribe();

@@ -1,6 +1,6 @@
 import React from 'react';
 
-export function CategoryIcon({ type }: { type: 'gut' | 'joint' | 'vitality' | 'immunity' | 'oil' }) {
+export function CategoryIcon({ type }: { type?: string }) {
   switch (type) {
     case 'gut':
       return (
@@ -69,6 +69,14 @@ export function CategoryIcon({ type }: { type: 'gut' | 'joint' | 'vitality' | 'i
           <path d="M22 26.5v4M20 28.5h4" strokeWidth="1.5" />
           {/* Droplet */}
           <path d="M33.5 28.5c-2.2 2.8-2.9 4.6-2.9 6a2.9 2.9 0 0 0 5.8 0c0-1.4-.7-3.2-2.9-6z" />
+        </svg>
+      );
+    default:
+      return (
+        <svg viewBox="0 0 48 48" className="w-11 h-11 text-[#234d36]" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round">
+          <path d="M35 13c-11 0-19 6.5-19 18 0 1.2.1 2.4.4 3.5C27 34.5 35 26 35 13z" />
+          <path d="M13 36c3.5-5 9.5-11 17-16" />
+          <path d="M20 24c1.2-3 4-5.5 7.5-7" strokeWidth="1.4" />
         </svg>
       );
   }

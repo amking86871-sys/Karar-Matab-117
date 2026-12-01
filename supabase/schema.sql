@@ -321,25 +321,50 @@ ON CONFLICT (id) DO UPDATE SET
 
 -- ==============================================================================
 -- ROW LEVEL SECURITY (RLS) POLICIES
+-- First drop ALL prior policies on all 12 tables so no old permissive policy survives
 -- ==============================================================================
+DO $$
+DECLARE
+  pol RECORD;
+BEGIN
+  FOR pol IN
+    SELECT policyname, tablename
+    FROM pg_policies
+    WHERE schemaname = 'public'
+      AND tablename IN (
+        'profiles', 'categories', 'products', 'orders', 'order_items',
+        'payments', 'cart_items', 'wishlists', 'reviews', 'coupons',
+        'contact_messages', 'site_settings'
+      )
+  LOOP
+    EXECUTE format('DROP POLICY IF EXISTS %I ON public.%I', pol.policyname, pol.tablename);
+  END LOOP;
+END $$;
 
 -- 1. PROFILES RLS
 ALTER TABLE public.profiles ENABLE ROW LEVEL SECURITY;
 
-DROP POLICY IF EXISTS "profiles_select_policy" ON public.profiles;
 CREATE POLICY "profiles_select_policy" ON public.profiles
   FOR SELECT
   USING (auth.uid() = id OR public.is_admin());
 
-DROP POLICY IF EXISTS "profiles_update_policy" ON public.profiles;
 CREATE POLICY "profiles_update_policy" ON public.profiles
   FOR UPDATE
-  USING (auth.uid() = id OR public.is_admin());
+  USING (auth.uid() = id OR public.is_admin())
+  WITH CHECK (
+    public.is_admin()
+    OR (
+      auth.uid() = id
+      AND role = (SELECT p.role FROM public.profiles p WHERE p.id = auth.uid())
+    )
+  );
 
-DROP POLICY IF EXISTS "profiles_insert_policy" ON public.profiles;
 CREATE POLICY "profiles_insert_policy" ON public.profiles
   FOR INSERT
-  WITH CHECK (auth.uid() = id OR public.is_admin());
+  WITH CHECK (
+    public.is_admin()
+    OR (auth.uid() = id AND role = 'customer')
+  );
 
 -- 2. CATEGORIES RLS
 ALTER TABLE public.categories ENABLE ROW LEVEL SECURITY;
@@ -513,19 +538,20 @@ CREATE POLICY "site_settings_admin" ON public.site_settings
 -- INITIAL SEED DATA
 -- ==============================================================================
 
--- Seed Categories
-INSERT INTO public.categories (id, name, slug, description, display_order)
+-- Seed Categories (Aligned with HEALTH_CATEGORIES)
+INSERT INTO public.categories (id, name, slug, description, icon, image, display_order)
 VALUES
-  ('men-vitality', 'Men''s Vitality', 'mens-vitality', 'Classical Shilajit, Majoon, and vitality herbal formulations', 1),
-  ('joint-pain', 'Joint & Muscle Relief', 'joint-muscle-relief', 'Herbal liniments, oils, and restorative joint pastes', 2),
-  ('stomach-gut', 'Piles & Gut Care', 'piles-gut-care', 'Pure Triphala, Safoof, and digestive soothing syrups', 3),
-  ('immunity-stamina', 'Immunity & Stamina', 'immunity-stamina', 'Wild mountain herbs and revitalizing tonics', 4),
-  ('respiratory-lungs', 'Respiratory & Lungs', 'respiratory-lungs', 'Herbal lozenges, decoctions, and cough syrups', 5),
-  ('herbal-oils', 'Herbal Oils', 'herbal-oils', 'Pure cold-pressed and botanically slow-infused oils', 6),
-  ('raw-herbs', 'Pure Raw Herbs', 'pure-raw-herbs', 'Authentic mountain-harvested Jari Bootiyan', 7)
+  ('pain-gut', 'Piles & Gut Care', 'pain-gut', 'Pure Triphala, Safoof, and digestive soothing syrups', 'gut', '', 1),
+  ('joint-pain', 'Joint & Pain Relief', 'joint-pain', 'Herbal liniments, oils, and restorative joint pastes', 'joint', '', 2),
+  ('mens-vitality', 'Men''s Vitality', 'mens-vitality', 'Classical Shilajit, Majoon, and vitality herbal formulations', 'vitality', '', 3),
+  ('immunity', 'Immunity & Stamina', 'immunity', 'Wild mountain herbs and revitalizing tonics', 'immunity', '', 4),
+  ('pure-herbs', 'Pure Raw Herbs', 'pure-herbs', 'Authentic mountain-harvested Jari Bootiyan', 'herbs-img', '/images/cat-pure-herbs.png', 5),
+  ('herbal-oils', 'Herbal Oils', 'herbal-oils', 'Pure cold-pressed and botanically slow-infused oils', 'oil', '', 6)
 ON CONFLICT (id) DO UPDATE SET
   name = EXCLUDED.name,
-  slug = EXCLUDED.slug;
+  slug = EXCLUDED.slug,
+  icon = EXCLUDED.icon,
+  image = CASE WHEN EXCLUDED.image <> '' THEN EXCLUDED.image ELSE public.categories.image END;
 
 -- Seed Default Active Coupons
 INSERT INTO public.coupons (code, discount_type, discount_value, min_order_amount, max_discount, is_active)
@@ -572,6 +598,129 @@ VALUES (
   }'::jsonb
 )
 ON CONFLICT (key) DO NOTHING;
+
+-- ==============================================================================
+-- PUBLIC ORDER TRACKING RPC (Safe lookup by exact order code only)
+-- ==============================================================================
+CREATE OR REPLACE FUNCTION public.get_order_by_code(p_order_code TEXT)
+RETURNS TABLE (
+  order_code TEXT,
+  customer_name TEXT,
+  phone TEXT,
+  email TEXT,
+  country TEXT,
+  city TEXT,
+  address TEXT,
+  postal_code TEXT,
+  shipping_method TEXT,
+  payment_method TEXT,
+  subtotal NUMERIC,
+  discount NUMERIC,
+  tax NUMERIC,
+  shipping_fee NUMERIC,
+  coupon_code TEXT,
+  items JSONB,
+  total NUMERIC,
+  status TEXT,
+  created_at TIMESTAMPTZ
+)
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = public
+AS $$
+  SELECT
+    o.order_code,
+    o.customer_name,
+    o.phone,
+    o.email,
+    o.country,
+    o.city,
+    o.address,
+    o.postal_code,
+    o.shipping_method,
+    o.payment_method,
+    o.subtotal,
+    o.discount,
+    o.tax,
+    o.shipping_fee,
+    o.coupon_code,
+    o.items,
+    o.total,
+    o.status,
+    o.created_at
+  FROM public.orders o
+  WHERE LOWER(o.order_code) = LOWER(TRIM(p_order_code))
+  LIMIT 1;
+$$;
+
+GRANT EXECUTE ON FUNCTION public.get_order_by_code(TEXT) TO anon, authenticated;
+
+-- ==============================================================================
+-- ATOMIC CHECKOUT STOCK DECREMENT RPC
+-- ==============================================================================
+CREATE OR REPLACE FUNCTION public.process_order_stock(p_product_id TEXT, p_qty INTEGER)
+RETURNS VOID
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+BEGIN
+  IF p_qty IS NULL OR p_qty <= 0 THEN
+    RETURN;
+  END IF;
+  UPDATE public.products
+  SET stock = GREATEST(0, COALESCE(stock, 0) - p_qty),
+      updated_at = NOW()
+  WHERE id = p_product_id;
+END;
+$$;
+
+GRANT EXECUTE ON FUNCTION public.process_order_stock(TEXT, INTEGER) TO anon, authenticated;
+
+-- ==============================================================================
+-- PRODUCT IMAGES STORAGE BUCKET & RLS POLICIES
+-- ==============================================================================
+INSERT INTO storage.buckets (id, name, public)
+VALUES ('product-images', 'product-images', true)
+ON CONFLICT (id) DO UPDATE SET public = true;
+
+DROP POLICY IF EXISTS "product_images_public_read" ON storage.objects;
+CREATE POLICY "product_images_public_read" ON storage.objects
+  FOR SELECT USING (bucket_id = 'product-images');
+
+DROP POLICY IF EXISTS "product_images_admin_insert" ON storage.objects;
+CREATE POLICY "product_images_admin_insert" ON storage.objects
+  FOR INSERT WITH CHECK (bucket_id = 'product-images' AND public.is_admin());
+
+DROP POLICY IF EXISTS "product_images_admin_update" ON storage.objects;
+CREATE POLICY "product_images_admin_update" ON storage.objects
+  FOR UPDATE USING (bucket_id = 'product-images' AND public.is_admin());
+
+DROP POLICY IF EXISTS "product_images_admin_delete" ON storage.objects;
+CREATE POLICY "product_images_admin_delete" ON storage.objects
+  FOR DELETE USING (bucket_id = 'product-images' AND public.is_admin());
+
+-- ==============================================================================
+-- REALTIME PUBLICATIONS (Idempotent)
+-- ==============================================================================
+DO $$
+DECLARE
+  t TEXT;
+BEGIN
+  FOREACH t IN ARRAY ARRAY['products', 'categories', 'orders', 'site_settings', 'reviews']
+  LOOP
+    IF NOT EXISTS (
+      SELECT 1
+      FROM pg_publication_tables
+      WHERE pubname = 'supabase_realtime'
+        AND schemaname = 'public'
+        AND tablename = t
+    ) THEN
+      EXECUTE format('ALTER PUBLICATION supabase_realtime ADD TABLE public.%I', t);
+    END IF;
+  END LOOP;
+END $$;
 
 -- ==============================================================================
 -- END OF SCHEMA

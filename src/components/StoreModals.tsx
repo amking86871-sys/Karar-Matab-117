@@ -35,7 +35,7 @@ import {
 } from '../data/products';
 import type { SavedCustomerAddress } from './CustomerDashboardPage';
 import { EASE_PREMIUM } from './MotionPrimitives';
-import { validateCoupon } from '../lib/supabaseService';
+import { validateCoupon, CategoryRecord, submitContactMessage } from '../lib/supabaseService';
 
 export interface CartItem {
   id: string;
@@ -68,7 +68,7 @@ export interface PlacedOrder {
   items: CartItem[];
   total: number;
   createdAt: string;
-  status: 'Confirmed' | 'Preparing Herbal Pack' | 'Dispatched';
+  status: 'Confirmed' | 'Preparing Herbal Pack' | 'Dispatched' | 'Delivered' | 'Cancelled';
 }
 
 export interface OnlineOrderContext {
@@ -2098,7 +2098,7 @@ export function CartDrawer({
                       <strong className="text-[#054223] tabular-nums">
                         Rs. {order.total.toLocaleString()}
                       </strong>{' '}
-                      (COD)
+                      ({order.paymentMethod || 'Cash on Delivery'})
                     </p>
                   </div>
                   <div className="pt-1 flex justify-end">
@@ -2407,20 +2407,41 @@ export function CustomizeBasketModal({
 export function BookRemedyModal({
   isOpen,
   onClose,
+  categories = HEALTH_CATEGORIES,
 }: {
   isOpen: boolean;
   onClose: () => void;
+  categories?: CategoryRecord[];
 }) {
   const [name, setName] = useState('');
   const [phone, setPhone] = useState('');
-  const [concern, setConcern] = useState(HEALTH_CATEGORIES[0].name);
+  const [concern, setConcern] = useState(categories[0]?.name || HEALTH_CATEGORIES[0].name);
   const [notes, setNotes] = useState('');
   const [submitted, setSubmitted] = useState(false);
+  const [submitError, setSubmitError] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim() || !phone.trim()) return;
-    setSubmitted(true);
+    setSubmitting(true);
+    setSubmitError(null);
+    try {
+      const res = await submitContactMessage({
+        name: name.trim(),
+        email: `${phone.replace(/[^0-9a-zA-Z]/g, '') || 'guest'}@consultation.kararmatab.com`,
+        phone: phone.trim(),
+        subject: `Hakeem Consultation: ${concern}`,
+        message: notes.trim() || `Consultation request regarding ${concern}`,
+      });
+      if (!res.ok) {
+        setSubmitError(res.error || 'Could not submit consultation request. Please try again.');
+        return;
+      }
+      setSubmitted(true);
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
@@ -2477,6 +2498,11 @@ export function BookRemedyModal({
             <p className="text-xs text-gray-600">
               Share your wellness goals and receive a personalized 100% pure Unani herbal prescription.
             </p>
+            {submitError && (
+              <div className="p-2.5 rounded-lg bg-red-50 border border-red-200 text-xs text-red-700 font-medium">
+                {submitError}
+              </div>
+            )}
             <div>
               <label className="block text-xs font-semibold text-gray-700 mb-1">Your Name</label>
               <input
@@ -2504,7 +2530,7 @@ export function BookRemedyModal({
                 onChange={(e) => setConcern(e.target.value)}
                 className="w-full px-3 py-2 text-sm border border-gray-300 rounded-lg focus:outline-none focus:border-[#074d1b]"
               >
-                {HEALTH_CATEGORIES.map((c) => (
+                {categories.map((c) => (
                   <option key={c.id} value={c.name}>
                     {c.name}
                   </option>
@@ -2526,9 +2552,10 @@ export function BookRemedyModal({
               whileHover={{ scale: 1.015 }}
               whileTap={{ scale: 0.97 }}
               type="submit"
-              className="btn-sheen w-full py-2.5 rounded-lg bg-[#074d1b] hover:bg-[#053b14] text-white font-bold text-sm transition-colors cursor-pointer"
+              disabled={submitting}
+              className="btn-sheen w-full py-2.5 rounded-lg bg-[#074d1b] hover:bg-[#053b14] disabled:opacity-60 text-white font-bold text-sm transition-colors cursor-pointer"
             >
-              Book Remedy Consultation
+              {submitting ? 'Submitting...' : 'Book Remedy Consultation'}
             </motion.button>
           </form>
         )}
