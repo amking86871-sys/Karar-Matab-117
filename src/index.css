@@ -25,6 +25,51 @@
 }
 
 /* Custom subtle section divider lines matching the Karar Matab layout */
+@keyframes headingGlowSweepLeft {
+  0% {
+    transform: translateX(-100%);
+    opacity: 0;
+  }
+  25% {
+    opacity: 1;
+  }
+  75% {
+    opacity: 1;
+  }
+  100% {
+    transform: translateX(220%);
+    opacity: 0;
+  }
+}
+
+@keyframes headingGlowSweepRight {
+  0% {
+    transform: translateX(220%);
+    opacity: 0;
+  }
+  25% {
+    opacity: 1;
+  }
+  75% {
+    opacity: 1;
+  }
+  100% {
+    transform: translateX(-100%);
+    opacity: 0;
+  }
+}
+
+@keyframes sectionDividerPulse {
+  0%, 100% {
+    background-position: 0% 50%;
+    opacity: 0.75;
+  }
+  50% {
+    background-position: 100% 50%;
+    opacity: 1;
+  }
+}
+
 .section-heading-lines {
   display: flex;
   align-items: center;
@@ -37,12 +82,31 @@
   content: '';
   flex: 1;
   max-width: 140px;
-  height: 1.5px;
-  background: linear-gradient(90deg, transparent, #86b87f);
+  height: 2px;
+  border-radius: 9999px;
+  background-size: 200% 100%;
+  background-image: linear-gradient(90deg, transparent, #86b87f, #facc15, #074d1b);
+  animation: sectionDividerPulse 3s ease-in-out infinite;
 }
 
 .section-heading-lines::after {
-  background: linear-gradient(270deg, transparent, #86b87f);
+  background-image: linear-gradient(270deg, transparent, #86b87f, #facc15, #074d1b);
+}
+
+.heading-line-glow {
+  position: absolute;
+  inset-block: 0;
+  width: 48%;
+  border-radius: 9999px;
+  background: linear-gradient(90deg, transparent, #facc15, #a3e635, transparent);
+}
+
+.heading-line-glow-left {
+  animation: headingGlowSweepLeft 2.4s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+.heading-line-glow-right {
+  animation: headingGlowSweepRight 2.4s cubic-bezier(0.4, 0, 0.2, 1) infinite;
 }
 
 /* Attractive sheen hover sweep for primary herbal & gold CTA buttons */
@@ -93,6 +157,12 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .section-heading-lines::before,
+  .section-heading-lines::after,
+  .heading-line-glow-left,
+  .heading-line-glow-right {
+    animation: none;
+  }
   .btn-sheen::after {
     display: none;
   }

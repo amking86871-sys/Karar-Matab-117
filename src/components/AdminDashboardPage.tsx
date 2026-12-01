@@ -696,7 +696,7 @@ export function AdminDashboardPage({
   /* -------------------------- ADMIN LOGIN FORM -------------------------- */
   if (!isAuthorizedAdmin) {
     return (
-      <main className="flex-1 min-h-[90vh] bg-[#074d1b] flex items-center justify-center p-4 sm:p-6 lg:p-8">
+      <main className="flex-1 min-h-screen bg-[#074d1b] flex items-center justify-center p-4 sm:p-6 lg:p-8">
         <div className="max-w-[1100px] w-full bg-[#074d1b] rounded-3xl shadow-2xl overflow-hidden grid grid-cols-1 lg:grid-cols-12 gap-0 border border-emerald-800">
           
           {/* LEFT SECTION (col-span-7) */}
@@ -880,7 +880,7 @@ export function AdminDashboardPage({
 
   /* --------------------------- AUTHENTICATED ADMIN PANEL --------------------- */
   return (
-    <main className="flex-1 bg-[#f5f7f5] dark:bg-[#0b1610] pb-10">
+    <main className="flex-1 min-h-screen bg-[#f5f7f5] dark:bg-[#0b1610] pb-10">
       {/* Top Bar */}
       <div className="bg-[#043c22] text-white py-5 border-b border-emerald-900">
         <div className="max-w-[1100px] mx-auto px-4 flex flex-wrap items-center justify-between gap-4">

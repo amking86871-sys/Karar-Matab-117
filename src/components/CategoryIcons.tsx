@@ -106,9 +106,9 @@ export function ScallopedDiscountBadge({
 
   return (
     <div className="relative w-[92px] h-[92px] sm:w-[104px] sm:h-[104px] shrink-0 flex items-center justify-center select-none drop-shadow-md">
-      <svg viewBox="0 0 100 100" className="absolute inset-0 w-full h-full">
+      <svg viewBox="0 0 100 100" className="absolute inset-0 w-full h-full animate-[spin_8s_linear_infinite]">
         <polygon points={points.join(' ')} fill="#facc15" stroke="#eab308" strokeWidth="1.5" />
-        <circle cx="50" cy="50" r="37" fill="none" stroke="#854d0e" strokeWidth="0.8" strokeDasharray="2 2" opacity="0.45" />
+        <circle cx="50" cy="50" r="37" fill="none" stroke="#854d0e" strokeWidth="0.9" strokeDasharray="3 2.5" opacity="0.55" />
       </svg>
       <div className="relative z-10 flex flex-col items-center justify-center leading-none text-[#142611] font-extrabold text-center">
         <span className="text-[11px] sm:text-xs tracking-wider uppercase">{topText}</span>

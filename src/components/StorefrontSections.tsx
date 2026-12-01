@@ -146,10 +146,22 @@ export function ProductShowcaseSection({
   return (
     <ScrollRevealSection id={id} className={`${bgClass} py-6 border-b border-gray-100 dark:border-emerald-950/60`}>
       <div className="max-w-[980px] mx-auto px-4">
-        <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
-          <div className="flex items-center gap-2.5">
+        <div className="flex items-center justify-center gap-3 sm:gap-4 mb-5">
+          <motion.div
+            aria-hidden="true"
+            initial={{ scaleX: 0, opacity: 0 }}
+            whileInView={{ scaleX: 1, opacity: 1 }}
+            viewport={{ once: true, amount: 0.3 }}
+            transition={{ duration: 0.55, ease: EASE_PREMIUM }}
+            style={{ originX: 1 }}
+            className="relative flex-1 min-w-[28px] max-w-[160px] h-[2px] rounded-full overflow-hidden bg-gradient-to-r from-transparent via-[#74b66c] to-[#074d1b] dark:to-[#dcb555]"
+          >
+            <span className="heading-line-glow heading-line-glow-left" />
+          </motion.div>
+
+          <div className="flex flex-wrap items-center justify-center gap-2 text-center max-w-[72%] sm:max-w-none">
             {badgeText && (
-              <span className="px-2.5 py-0.5 rounded-md bg-[#074d1b] text-[#facc15] text-[10px] font-extrabold uppercase tracking-wide">
+              <span className="px-2.5 py-0.5 rounded-md bg-[#074d1b] text-[#facc15] text-[10px] font-extrabold uppercase tracking-wide shadow-xs">
                 {badgeText}
               </span>
             )}
@@ -157,6 +169,18 @@ export function ProductShowcaseSection({
               <MaskedTextReveal>{title}</MaskedTextReveal>
             </h2>
           </div>
+
+          <motion.div
+            aria-hidden="true"
+            initial={{ scaleX: 0, opacity: 0 }}
+            whileInView={{ scaleX: 1, opacity: 1 }}
+            viewport={{ once: true, amount: 0.3 }}
+            transition={{ duration: 0.55, ease: EASE_PREMIUM }}
+            style={{ originX: 0 }}
+            className="relative flex-1 min-w-[28px] max-w-[160px] h-[2px] rounded-full overflow-hidden bg-gradient-to-l from-transparent via-[#74b66c] to-[#074d1b] dark:to-[#dcb555]"
+          >
+            <span className="heading-line-glow heading-line-glow-right" />
+          </motion.div>
         </div>
 
         <StaggerGrid className="grid grid-cols-2 sm:grid-cols-4 gap-3.5" stagger={0.05}>

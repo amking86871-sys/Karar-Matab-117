@@ -662,8 +662,9 @@ export default function App() {
   }, [catalog]);
 
   useEffect(() => {
-    const onHashChange = () => {
+    const syncRouteFromLocation = () => {
       const hash = window.location.hash;
+      const path = window.location.pathname;
       setMegaMenuOpen(false);
       if (hash === '#payment') {
         setActiveCategoryPage(null);
@@ -677,7 +678,11 @@ export default function App() {
         hash === '#page/admin' ||
         hash === '#page/adman' ||
         hash === '#admin' ||
-        hash === '#adman'
+        hash === '#adman' ||
+        path === '/admin' ||
+        path === '/adman' ||
+        path.endsWith('/admin') ||
+        path.endsWith('/adman')
       ) {
         setActivePaymentPage(false);
         setActiveCategoryPage(null);
@@ -742,9 +747,19 @@ export default function App() {
         setActiveSearchPageQuery(null);
       }
     };
-    window.addEventListener('hashchange', onHashChange);
-    return () => window.removeEventListener('hashchange', onHashChange);
+    window.addEventListener('hashchange', syncRouteFromLocation);
+    window.addEventListener('popstate', syncRouteFromLocation);
+    return () => {
+      window.removeEventListener('hashchange', syncRouteFromLocation);
+      window.removeEventListener('popstate', syncRouteFromLocation);
+    };
   }, [catalog, liveCategories]);
+
+  useEffect(() => {
+    document.title = activeAdminPage
+      ? 'Admin Portal | Karar Matab'
+      : 'Karar Matab | Authentic Unani & Herbal Remedies Online';
+  }, [activeAdminPage]);
 
   // Keep deep-linked category & product views synced when live Supabase data loads or updates
   useEffect(() => {
@@ -824,7 +839,7 @@ export default function App() {
     setSearchQuery('');
     clearRouteFlags();
     setActiveAdminPage(true);
-    window.history.pushState(null, '', '#admin');
+    window.history.pushState(null, '', '/admin');
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
@@ -866,7 +881,12 @@ export default function App() {
 
   const goHome = (scrollTargetId?: string) => {
     clearRouteFlags();
+    const path = window.location.pathname;
     if (
+      path === '/admin' ||
+      path === '/adman' ||
+      path.endsWith('/admin') ||
+      path.endsWith('/adman') ||
       window.location.hash === '#payment' ||
       window.location.hash === '#admin' ||
       window.location.hash === '#adman' ||
@@ -875,7 +895,7 @@ export default function App() {
       window.location.hash.startsWith('#product/') ||
       window.location.hash.startsWith('#search/')
     ) {
-      window.history.pushState(null, '', '#');
+      window.history.pushState(null, '', '/');
     }
     if (scrollTargetId) {
       window.setTimeout(() => scrollToSection(scrollTargetId), 60);
@@ -1005,6 +1025,8 @@ export default function App() {
     <MotionConfig reducedMotion="user">
     <div className="min-h-screen flex flex-col bg-white dark:bg-[#0b1610] text-gray-900 dark:text-gray-100 transition-colors">
       <PageLoadCurtain />
+      {!activeAdminPage && (
+        <>
       {/* 1. TOP ANNOUNCEMENT BAR */}
       {storeConfig.sections.announcementBar && (
       <motion.div
@@ -1400,6 +1422,8 @@ export default function App() {
           )}
         </AnimatePresence>
       </nav>
+        </>
+      )}
 
       <AnimatePresence mode="wait">
       <motion.div
@@ -1660,12 +1684,11 @@ export default function App() {
                   </span>
                 </h1>
                 <motion.div
-                  initial={{ scale: 0.8, opacity: 0, rotate: -6 }}
-                  animate={{ scale: [1, 1.03, 1], opacity: 1, rotate: [-1.5, 1.5, -1.5] }}
+                  initial={{ scale: 0.8, opacity: 0 }}
+                  animate={{ scale: [1, 1.04, 1], opacity: 1 }}
                   transition={{
                     opacity: { duration: 0.45, delay: 0.16 },
-                    scale: { duration: 4.5, repeat: Infinity, ease: 'easeInOut' },
-                    rotate: { duration: 5.5, repeat: Infinity, ease: 'easeInOut' },
+                    scale: { duration: 3.5, repeat: Infinity, ease: 'easeInOut' },
                   }}
                 >
                   <ScallopedDiscountBadge
@@ -2368,6 +2391,7 @@ export default function App() {
       </AnimatePresence>
 
       {/* 12. FOOTER */}
+      {!activeAdminPage && (
       <motion.footer
         initial={{ opacity: 0, y: 16 }}
         whileInView={{ opacity: 1, y: 0 }}
@@ -2559,6 +2583,7 @@ export default function App() {
           </div>
         </div>
       </motion.footer>
+      )}
 
       {/* TOAST NOTIFICATION */}
       <AnimatePresence>
