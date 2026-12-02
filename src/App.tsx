@@ -1,4 +1,4 @@
-import React, { useMemo, useState, useEffect, useCallback } from 'react';
+import React, { useMemo, useState, useEffect, useCallback, useRef } from 'react';
 import {
   Search,
   ShoppingCart,
@@ -19,6 +19,8 @@ import {
   Moon,
   LayoutDashboard,
   User,
+  Bell,
+  Heart,
 } from 'lucide-react';
 import {
   ALL_PRODUCTS,
@@ -82,6 +84,15 @@ import {
   StaggerGrid,
   StaggerItem,
 } from './components/MotionPrimitives';
+import { LineworkHeroTitle } from './components/LineworkHeroTitle';
+import {
+  AnimorioToastNotice,
+  FlightRequest,
+  FlightSourceRect,
+  FlyingProductLayer,
+  RollingBadgeCount,
+  ToastNoticeState,
+} from './components/FlyingProductOverlay';
 import { supabase } from './lib/supabase';
 import {
   CategoryRecord,
@@ -140,6 +151,7 @@ export default function App() {
 
   const [heroIndex, setHeroIndex] = useState(0);
   const [isHeroPaused, setIsHeroPaused] = useState(false);
+  const [heroInitialDelayMs, setHeroInitialDelayMs] = useState(1650);
   const [searchQuery, setSearchQuery] = useState('');
   const [isSearchFocused, setIsSearchFocused] = useState(false);
   const [isVoiceListening, setIsVoiceListening] = useState(false);
@@ -230,10 +242,17 @@ export default function App() {
   const [user, setUser] = useState<{ name: string; email: string } | null>(null);
   const [authToken, setAuthToken] = useState<string | null>(null);
 
-  // Newsletter & Toast
+  // Newsletter, Toast & Animorio Flying Product State
   const [newsletterEmail, setNewsletterEmail] = useState('');
   const [newsletterDone, setNewsletterDone] = useState(false);
-  const [toast, setToast] = useState<string | null>(null);
+  const [toastNotice, setToastNotice] = useState<ToastNoticeState | null>(null);
+  const [flights, setFlights] = useState<FlightRequest[]>([]);
+  const [cartLandPulse, setCartLandPulse] = useState(0);
+  const [favLandPulse, setFavLandPulse] = useState(0);
+  const [isFavPeekOpen, setIsFavPeekOpen] = useState(false);
+  const cartBtnRef = useRef<HTMLButtonElement | null>(null);
+  const favBtnRef = useRef<HTMLDivElement | null>(null);
+  const favPeekAutoCloseRef = useRef<number | null>(null);
 
   // Modals & Drawers
   const [isCartOpen, setIsCartOpen] = useState(false);
@@ -459,23 +478,84 @@ export default function App() {
   }, [authToken]);
 
   useEffect(() => {
+    const t = window.setTimeout(() => setHeroInitialDelayMs(0), 2100);
+    return () => window.clearTimeout(t);
+  }, []);
+
+  useEffect(() => {
     if (isHeroPaused) return;
     const timer = window.setInterval(() => {
+      setHeroInitialDelayMs(0);
       setHeroIndex((prev) => (prev + 1) % HERO_SLIDES.length);
-    }, 4000);
+    }, 7000);
     return () => window.clearInterval(timer);
   }, [isHeroPaused]);
 
-  const showToast = (msg: string) => {
-    setToast(msg);
-    window.setTimeout(() => {
-      setToast((current) => (current === msg ? null : current));
-    }, 2800);
-  };
+  const showToast = useCallback(
+    (
+      msg: string,
+      extra?: {
+        subtitle?: string;
+        image?: string;
+        actionLabel?: string;
+        onAction?: () => void;
+      }
+    ) => {
+      setToastNotice({
+        id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        title: msg,
+        subtitle: extra?.subtitle,
+        image: extra?.image,
+        actionLabel: extra?.actionLabel,
+        onAction: extra?.onAction,
+      });
+    },
+    []
+  );
+
+  const launchProductFlight = useCallback(
+    (product: Product, target: 'cart' | 'fav', sourceRect?: FlightSourceRect) => {
+      if (!sourceRect) {
+        if (target === 'cart') setCartLandPulse((n) => n + 1);
+        else setFavLandPulse((n) => n + 1);
+        return;
+      }
+      setFlights((prev) => [
+        ...prev,
+        {
+          id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          image: product.image,
+          name: product.name,
+          target,
+          sourceRect,
+        },
+      ]);
+    },
+    []
+  );
+
+  const handleFlightLanded = useCallback((flight: FlightRequest) => {
+    setFlights((prev) => prev.filter((f) => f.id !== flight.id));
+    if (flight.target === 'cart') {
+      setCartLandPulse((n) => n + 1);
+    } else {
+      setFavLandPulse((n) => n + 1);
+      setIsFavPeekOpen(true);
+      if (favPeekAutoCloseRef.current) clearTimeout(favPeekAutoCloseRef.current);
+      favPeekAutoCloseRef.current = window.setTimeout(() => {
+        setIsFavPeekOpen(false);
+      }, 2400);
+    }
+  }, []);
 
   const totalCartCount = cart.reduce((sum, item) => sum + item.quantity, 0);
 
-  const handleAddToCart = (product: Product, qty = 1, variantNote?: string) => {
+  const handleAddToCart = (
+    product: Product,
+    qty = 1,
+    variantNote?: string,
+    sourceRect?: FlightSourceRect
+  ) => {
     const itemId = variantNote ? `${product.id}::${variantNote}` : product.id;
     setCart((prev) => {
       const existing = prev.find((i) => i.id === itemId);
@@ -495,7 +575,13 @@ export default function App() {
         },
       ];
     });
-    showToast(`Added "${product.name}" to your basket`);
+    launchProductFlight(product, 'cart', sourceRect);
+    showToast(`Added to Bag`, {
+      subtitle: `${product.name}${variantNote ? ` · ${variantNote}` : ''}`,
+      image: product.image,
+      actionLabel: 'View',
+      onAction: () => setIsCartOpen(true),
+    });
   };
 
   const handleBuyNow = (product: Product, qty = 1, variantNote?: string) => {
@@ -528,7 +614,12 @@ export default function App() {
         },
       ];
     });
-    showToast(`Custom 3-piece basket added (30% savings applied!)`);
+    showToast(`Custom 3-piece basket added`, {
+      subtitle: `${basket.name} (30% savings applied!)`,
+      image: basket.image,
+      actionLabel: 'View',
+      onAction: () => setIsCartOpen(true),
+    });
   };
 
   const handleUpdateQty = (id: string, delta: number) => {
@@ -543,12 +634,22 @@ export default function App() {
     setCart((prev) => prev.filter((item) => item.id !== id));
   };
 
-  const handleToggleSaveProduct = (product: Product) => {
+  const handleToggleSaveProduct = (product: Product, sourceRect?: FlightSourceRect) => {
     const exists = savedProducts.some((p) => p.id === product.id);
     setSavedProducts((prev) =>
       exists ? prev.filter((p) => p.id !== product.id) : [product, ...prev]
     );
-    showToast(exists ? `Removed "${product.name}" from Saved` : `Saved "${product.name}" for later`);
+    if (!exists) {
+      launchProductFlight(product, 'fav', sourceRect);
+      showToast('Saved to Favourites', {
+        subtitle: product.name,
+        image: product.image,
+        actionLabel: 'View',
+        onAction: () => setIsFavPeekOpen(true),
+      });
+    } else {
+      showToast(`Removed "${product.name}" from Favourites`);
+    }
 
     if (supabase) {
       supabase.auth.getUser().then(({ data }) => {
@@ -1119,8 +1220,8 @@ export default function App() {
             </div>
           </a>
 
-          {/* Search Input with Voice Search & Dedicated Product/Search Page Routing */}
-          <div className="order-3 sm:order-2 w-full sm:flex-1 sm:max-w-[430px] relative">
+          {/* Search Input using Uiverse.io tidy-warthog-91 style */}
+          <div className="order-3 sm:order-2 w-auto sm:flex-1 sm:max-w-[430px] relative">
             <form
               onSubmit={(e) => {
                 e.preventDefault();
@@ -1128,7 +1229,7 @@ export default function App() {
                   openSearchPage(searchQuery);
                 }
               }}
-              className="relative"
+              className="karar-search-container relative flex items-center"
             >
               <input
                 type="text"
@@ -1141,33 +1242,30 @@ export default function App() {
                 }}
                 placeholder={t.searchPlaceholder}
                 aria-label="Search for products"
-                className="w-full rounded-full border border-gray-300 dark:border-emerald-800 bg-white dark:bg-[#13241b] pl-4 pr-22 py-1.5 text-[13.5px] text-gray-800 dark:text-white placeholder:text-gray-400 focus:outline-none focus:border-[#074d1b]"
+                className="karar-search-input w-full dark:bg-[#13241b] dark:text-white"
               />
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" className="karar-search-icon pointer-events-none">
+                <g strokeWidth="0" id="SVGRepo_bgCarrier"></g>
+                <g strokeLinejoin="round" strokeLinecap="round" id="SVGRepo_tracerCarrier"></g>
+                <g id="SVGRepo_iconCarrier">
+                  <rect fill="white"></rect>
+                  <path d="M7.25007 2.38782C8.54878 2.0992 10.1243 2 12 2C13.8757 2 15.4512 2.0992 16.7499 2.38782C18.06 2.67897 19.1488 3.176 19.9864 4.01358C20.824 4.85116 21.321 5.94002 21.6122 7.25007C21.9008 8.54878 22 10.1243 22 12C22 13.8757 21.9008 15.4512 21.6122 16.7499C21.321 18.06 20.824 19.1488 19.9864 19.9864C19.1488 20.824 18.06 21.321 16.7499 21.6122C15.4512 21.9008 13.8757 22 12 22C10.1243 22 8.54878 21.9008 7.25007 21.6122C5.94002 21.321 4.85116 20.824 4.01358 19.9864C3.176 19.1488 2.67897 18.06 2.38782 16.7499C2.0992 15.4512 2 13.8757 2 12C2 10.1243 2.0992 8.54878 2.38782 7.25007C2.67897 5.94002 3.176 4.85116 4.01358 4.01358C4.85116 3.176 5.94002 2.67897 7.25007 2.38782ZM9 11.5C9 10.1193 10.1193 9 11.5 9C12.8807 9 14 10.1193 14 11.5C14 12.8807 12.8807 14 11.5 14C10.1193 14 9 12.8807 9 11.5ZM11.5 7C9.01472 7 7 9.01472 7 11.5C7 13.9853 9.01472 16 11.5 16C12.3805 16 13.202 15.7471 13.8957 15.31L15.2929 16.7071C15.6834 17.0976 16.3166 17.0976 16.7071 16.7071C17.0976 16.3166 17.0976 15.6834 16.7071 15.2929L15.31 13.8957C15.7471 13.202 16 12.3805 16 11.5C16 9.01472 13.9853 7 11.5 7Z" clipRule="evenodd" fillRule="evenodd" fill="#074d1b"></path>
+                </g>
+              </svg>
               {searchQuery && (
                 <button
                   type="button"
                   onClick={() => setSearchQuery('')}
                   aria-label="Clear search"
-                  className="absolute right-16 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-700 dark:hover:text-white cursor-pointer"
+                  className="absolute right-9 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-700 dark:hover:text-white cursor-pointer z-10"
                 >
                   <X className="w-4 h-4" />
                 </button>
               )}
               <button
-                type="button"
-                onClick={handleHeaderVoiceSearch}
-                aria-label="Voice Search"
-                title="Voice Search"
-                className={`absolute right-9 top-1/2 -translate-y-1/2 p-1 rounded-full transition-colors cursor-pointer ${
-                  isVoiceListening ? 'text-red-500 animate-pulse' : 'text-gray-400 hover:text-[#074d1b] dark:hover:text-[#facc15]'
-                }`}
-              >
-                <Mic className="w-4 h-4" />
-              </button>
-              <button
                 type="submit"
                 aria-label="Submit search"
-                className="absolute right-1.5 top-1/2 -translate-y-1/2 bg-[#074d1b] hover:bg-[#053b14] text-white p-1.5 rounded-full transition-colors cursor-pointer"
+                className="absolute right-1.5 top-1/2 -translate-y-1/2 bg-[#074d1b] hover:bg-[#053b14] text-white p-1.5 rounded-full transition-colors cursor-pointer z-10"
               >
                 <Search className="w-3.5 h-3.5" />
               </button>
@@ -1287,25 +1385,183 @@ export default function App() {
           </div>
 
           {/* Cart + WhatsApp CTA */}
-          <div className="order-2 sm:order-3 flex items-center gap-3.5 shrink-0">
-            <motion.button
-              whileHover={{ scale: 1.07 }}
-              whileTap={{ scale: 0.93 }}
-              onClick={() => setIsCartOpen(true)}
-              aria-label="Open shopping cart"
-              className="relative p-1.5 text-[#0c4a22] hover:bg-green-50 rounded-full transition-colors cursor-pointer"
-            >
-              <ShoppingCart className="w-6 h-6 stroke-[2]" />
-              <motion.span
-                key={totalCartCount}
-                initial={{ scale: 0.65 }}
-                animate={{ scale: 1 }}
-                transition={{ type: 'spring', stiffness: 450, damping: 20 }}
-                className="absolute -top-0.5 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-[#e61610] text-white text-[10.5px] font-bold flex items-center justify-center tabular-nums"
+          <div className="order-2 sm:order-3 flex items-center gap-3 shrink-0">
+            {/* Animated Notification Bell Button matching video */}
+            <div className="relative flex items-center justify-center">
+              <motion.button
+                whileHover={{ scale: 1.08 }}
+                whileTap={{ scale: 0.92 }}
+                onClick={() => {
+                  showToast('3 New Herbal Remedies & Orders Updates');
+                  openSitePage('track');
+                }}
+                aria-label="Notifications"
+                className="relative w-10 h-10 rounded-full flex items-center justify-center cursor-pointer group"
               >
-                {totalCartCount}
-              </motion.span>
-            </motion.button>
+                {/* Rotating Purple Conic-Gradient Comet Ring */}
+                <span aria-hidden="true" className="karar-comet-ring karar-comet-ring-purple" />
+
+                <span className="relative z-10 flex items-center justify-center">
+                  <Bell className="karar-bell-wiggle w-[18px] h-[18px] text-[#1e1b4b] dark:text-[#facc15] stroke-[2]" />
+                </span>
+
+                <motion.span
+                  initial={{ scale: 0.6 }}
+                  animate={{ scale: 1 }}
+                  transition={{ type: 'spring', stiffness: 450, damping: 20 }}
+                  className="absolute -top-0.5 -right-0.5 min-w-[18px] h-[18px] px-1 rounded-full bg-[#f43f5e] text-white text-[10px] font-bold flex items-center justify-center tabular-nums shadow-xs z-20"
+                >
+                  3
+                </motion.span>
+              </motion.button>
+            </div>
+
+            {/* Favourites Pill Button (born from 0 width/scale) + Peek Grid Dropdown */}
+            <div ref={favBtnRef} className="relative flex items-center justify-center">
+              <AnimatePresence>
+                {savedProducts.length > 0 && (
+                  <motion.div
+                    key="fav-pill-wrap"
+                    initial={{ width: 0, scale: 0, opacity: 0 }}
+                    animate={{ width: 'auto', scale: 1, opacity: 1 }}
+                    exit={{ width: 0, scale: 0, opacity: 0 }}
+                    transition={{ duration: 0.3, ease: [0.22, 1, 0.36, 1] }}
+                    className="relative overflow-visible"
+                  >
+                    <motion.button
+                      key={`fav-btn-${favLandPulse}`}
+                      initial={favLandPulse > 0 ? { scaleX: 1.09, scaleY: 0.9 } : false}
+                      animate={{ scaleX: 1, scaleY: 1 }}
+                      transition={{ type: 'spring', stiffness: 420, damping: 16 }}
+                      whileHover={{ scale: 1.06 }}
+                      whileTap={{ scale: 0.93 }}
+                      type="button"
+                      onClick={() => {
+                        if (favPeekAutoCloseRef.current) clearTimeout(favPeekAutoCloseRef.current);
+                        setIsFavPeekOpen((v) => !v);
+                      }}
+                      aria-label="Favourites"
+                      aria-expanded={isFavPeekOpen}
+                      className="relative h-9 px-2.5 rounded-full bg-amber-50 dark:bg-amber-950/50 border border-amber-300/80 dark:border-amber-700/70 text-[#0c4a22] dark:text-[#facc15] flex items-center gap-1.5 shadow-xs cursor-pointer"
+                    >
+                      {favLandPulse > 0 && (
+                        <motion.span
+                          key={`fav-burst-${favLandPulse}`}
+                          aria-hidden="true"
+                          initial={{ scale: 0.4, opacity: 0.65 }}
+                          animate={{ scale: 1.55, opacity: 0 }}
+                          transition={{ duration: 0.55, ease: 'easeOut' }}
+                          className="absolute inset-0 rounded-full border-2 border-amber-400 pointer-events-none"
+                        />
+                      )}
+                      <Heart className="w-4 h-4 fill-rose-500 text-rose-500 shrink-0" />
+                      <span className="text-xs font-extrabold tabular-nums">
+                        <RollingBadgeCount value={savedProducts.length} />
+                      </span>
+                    </motion.button>
+
+                    {/* Peek Grid Dropdown (1 to 4 pieces) */}
+                    <AnimatePresence>
+                      {isFavPeekOpen && (
+                        <motion.div
+                          initial={{ opacity: 0, y: -8, scale: 0.96 }}
+                          animate={{ opacity: 1, y: 0, scale: 1 }}
+                          exit={{ opacity: 0, y: -4, scale: 0.96 }}
+                          transition={{ duration: 0.35, ease: [0.16, 1, 0.3, 1] }}
+                          className="absolute right-0 top-full mt-2 w-60 bg-white dark:bg-[#0e1b14] rounded-2xl border border-gray-200 dark:border-emerald-800 shadow-2xl p-3 z-50"
+                        >
+                          <div className="flex items-center justify-between mb-2">
+                            <span className="text-[11px] font-extrabold text-gray-800 dark:text-gray-100 uppercase tracking-wide">
+                              Favourites ({savedProducts.length}{' '}
+                              {savedProducts.length === 1 ? 'piece' : 'pieces'})
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setIsFavPeekOpen(false);
+                                openCustomerPage();
+                              }}
+                              className="text-[11px] font-bold text-[#074d1b] dark:text-[#facc15] hover:underline cursor-pointer"
+                            >
+                              View all
+                            </button>
+                          </div>
+                          <div
+                            className={`grid gap-2 ${
+                              savedProducts.length === 1 ? 'grid-cols-1' : 'grid-cols-2'
+                            }`}
+                          >
+                            {savedProducts.slice(0, 4).map((favItem, idx) => (
+                              <motion.button
+                                key={`peek-${favItem.id}`}
+                                type="button"
+                                initial={{ scale: 0.86, opacity: 0 }}
+                                animate={{ scale: 1, opacity: 1 }}
+                                transition={{
+                                  type: 'spring',
+                                  stiffness: 380,
+                                  damping: 20,
+                                  delay: 0.04 + idx * 0.05,
+                                }}
+                                onClick={() => {
+                                  setIsFavPeekOpen(false);
+                                  openProduct(favItem);
+                                }}
+                                className="rounded-xl border border-gray-100 dark:border-emerald-900 bg-[#fafafa] dark:bg-[#13241b] p-2 hover:border-[#074d1b] transition-colors flex flex-col items-center text-center cursor-pointer"
+                              >
+                                <img
+                                  src={favItem.image}
+                                  alt={favItem.name}
+                                  className="h-12 object-contain mb-1"
+                                />
+                                <span className="text-[10px] font-bold text-gray-800 dark:text-gray-200 line-clamp-1">
+                                  {favItem.name}
+                                </span>
+                              </motion.button>
+                            ))}
+                          </div>
+                        </motion.div>
+                      )}
+                    </AnimatePresence>
+                  </motion.div>
+                )}
+              </AnimatePresence>
+            </div>
+
+            {/* Shopping Cart Button with Crisp Rotating Emerald Conic-Gradient Ring */}
+            <div className="relative flex items-center justify-center">
+              <motion.button
+                ref={cartBtnRef}
+                key={`cart-btn-${cartLandPulse}`}
+                initial={cartLandPulse > 0 ? { scaleX: 1.09, scaleY: 0.9 } : false}
+                animate={{ scaleX: 1, scaleY: 1 }}
+                transition={{ type: 'spring', stiffness: 420, damping: 16 }}
+                whileHover={{ scale: 1.08 }}
+                whileTap={{ scale: 0.92 }}
+                onClick={() => setIsCartOpen(true)}
+                aria-label="Open shopping cart"
+                className="relative w-10 h-10 rounded-full flex items-center justify-center cursor-pointer group"
+              >
+                {/* Rotating Emerald Conic-Gradient Comet Ring */}
+                <span aria-hidden="true" className="karar-comet-ring karar-comet-ring-emerald" />
+
+                {cartLandPulse > 0 && (
+                  <motion.span
+                    key={`cart-burst-${cartLandPulse}`}
+                    aria-hidden="true"
+                    initial={{ scale: 0.45, opacity: 0.65 }}
+                    animate={{ scale: 1.55, opacity: 0 }}
+                    transition={{ duration: 0.55, ease: 'easeOut' }}
+                    className="absolute inset-0 rounded-full border-2 border-emerald-400 pointer-events-none"
+                  />
+                )}
+
+                <ShoppingCart className="w-[18px] h-[18px] text-[#0c4a22] dark:text-[#facc15] relative z-10 stroke-[2]" />
+                <span className="absolute -top-0.5 -right-0.5 min-w-[18px] h-[18px] px-1 rounded-full bg-[#054223] text-white text-[10px] font-bold flex items-center justify-center tabular-nums shadow-xs z-20 border border-white dark:border-[#0b1610]">
+                  <RollingBadgeCount value={totalCartCount} />
+                </span>
+              </motion.button>
+            </div>
 
             <motion.button
               whileHover={{ scale: 1.03 }}
@@ -1527,7 +1783,7 @@ export default function App() {
           onBackHome={() => goHome()}
           onOpenCategory={(name) => openCategoryPage(name)}
           onOpenProduct={(p) => openProductPage(p)}
-          onAddToCart={(p, qty, variantNote) => handleAddToCart(p, qty, variantNote)}
+          onAddToCart={(p, qty, variantNote, sourceRect) => handleAddToCart(p, qty, variantNote, sourceRect)}
           onBuyNow={handleBuyNow}
           onToggleSave={handleToggleSaveProduct}
           onOpenOnlineSend={(ctx) => setOnlineModalContext(ctx)}
@@ -1551,7 +1807,9 @@ export default function App() {
             goHome();
           }}
           onOpenProduct={(p) => openProductPage(p)}
-          onAddToCart={(p, qty) => handleAddToCart(p, qty || 1)}
+          onAddToCart={(p, qty, variantNote, sourceRect) =>
+            handleAddToCart(p, qty || 1, variantNote, sourceRect)
+          }
           onToggleSave={handleToggleSaveProduct}
         />
       ) : activeSitePage ? (
@@ -1640,7 +1898,10 @@ export default function App() {
         <motion.button
           whileHover={{ scale: 1.1 }}
           whileTap={{ scale: 0.92 }}
-          onClick={() => setHeroIndex((i) => (i - 1 + HERO_SLIDES.length) % HERO_SLIDES.length)}
+          onClick={() => {
+            setHeroInitialDelayMs(0);
+            setHeroIndex((i) => (i - 1 + HERO_SLIDES.length) % HERO_SLIDES.length);
+          }}
           aria-label="Previous slide"
           className="absolute left-3 top-1/2 -translate-y-1/2 z-20 w-8 h-8 rounded-full bg-black/45 hover:bg-black/65 text-white flex items-center justify-center transition-colors cursor-pointer"
         >
@@ -1649,7 +1910,10 @@ export default function App() {
         <motion.button
           whileHover={{ scale: 1.1 }}
           whileTap={{ scale: 0.92 }}
-          onClick={() => setHeroIndex((i) => (i + 1) % HERO_SLIDES.length)}
+          onClick={() => {
+            setHeroInitialDelayMs(0);
+            setHeroIndex((i) => (i + 1) % HERO_SLIDES.length);
+          }}
           aria-label="Next slide"
           className="absolute right-3 top-1/2 -translate-y-1/2 z-20 w-8 h-8 rounded-full bg-black/45 hover:bg-black/65 text-white flex items-center justify-center transition-colors cursor-pointer"
         >
@@ -1668,28 +1932,12 @@ export default function App() {
               className="max-w-[500px]"
             >
               <div className="flex items-center gap-4 sm:gap-5">
-                <h1 className="font-display font-extrabold text-[30px] sm:text-[38px] leading-[1.08] tracking-tight">
-                  <span className="block overflow-hidden">
-                    <motion.span
-                      initial={{ y: '105%', opacity: 0 }}
-                      animate={{ y: '0%', opacity: 1 }}
-                      transition={{ duration: 0.55, delay: 0.04, ease: EASE_PREMIUM }}
-                      className="block text-white"
-                    >
-                      {currentSlide.titleTop}
-                    </motion.span>
-                  </span>
-                  <span className="block overflow-hidden">
-                    <motion.span
-                      initial={{ y: '105%', opacity: 0 }}
-                      animate={{ y: '0%', opacity: 1 }}
-                      transition={{ duration: 0.58, delay: 0.12, ease: EASE_PREMIUM }}
-                      className="block text-[#facc15]"
-                    >
-                      {currentSlide.titleHighlight}
-                    </motion.span>
-                  </span>
-                </h1>
+                <LineworkHeroTitle
+                  titleTop={currentSlide.titleTop}
+                  titleHighlight={currentSlide.titleHighlight}
+                  slideKey={currentSlide.id}
+                  initialDelayMs={heroInitialDelayMs}
+                />
                 <motion.div
                   initial={{ scale: 0.8, opacity: 0 }}
                   animate={{ scale: [1, 1.04, 1], opacity: 1 }}
@@ -1738,7 +1986,10 @@ export default function App() {
             {HERO_SLIDES.map((s, idx) => (
               <button
                 key={s.id}
-                onClick={() => setHeroIndex(idx)}
+                onClick={() => {
+                  setHeroInitialDelayMs(0);
+                  setHeroIndex(idx);
+                }}
                 aria-label={`Slide ${idx + 1}`}
                 className={`h-2.5 rounded-full transition-all duration-300 cursor-pointer ${
                   idx === heroIndex ? 'w-6 bg-[#facc15]' : 'w-2.5 bg-white/85 hover:bg-white'
@@ -1851,7 +2102,16 @@ export default function App() {
                           PKR {product.price.toLocaleString()}
                         </p>
                         <button
-                          onClick={() => handleAddToCart(product)}
+                          onClick={(e) => {
+                            const imgEl = e.currentTarget.closest('.herbal-card-hover')?.querySelector('img') || e.currentTarget;
+                            const r = imgEl.getBoundingClientRect();
+                            handleAddToCart(product, 1, undefined, {
+                              left: r.left,
+                              top: r.top,
+                              width: r.width,
+                              height: r.height,
+                            });
+                          }}
                           className="btn-sheen w-full bg-[#074d1b] hover:bg-[#053b14] text-white text-[11px] font-bold py-1.5 rounded-md cursor-pointer"
                         >
                           Add to Cart
@@ -2100,7 +2360,7 @@ export default function App() {
           lang={language}
           bgClass="bg-white dark:bg-[#0e1b14]"
           onOpenProduct={(p) => openProductPage(p)}
-          onAddToCart={(p) => handleAddToCart(p)}
+          onAddToCart={(p, sourceRect) => handleAddToCart(p, 1, undefined, sourceRect)}
         />
       )}
 
@@ -2201,7 +2461,7 @@ export default function App() {
           lang={language}
           bgClass="bg-white dark:bg-[#0e1b14]"
           onOpenProduct={(p) => openProductPage(p)}
-          onAddToCart={(p) => handleAddToCart(p)}
+          onAddToCart={(p, sourceRect) => handleAddToCart(p, 1, undefined, sourceRect)}
         />
       )}
 
@@ -2216,7 +2476,7 @@ export default function App() {
           lang={language}
           bgClass="bg-[#f4f6f5] dark:bg-[#0b1610]"
           onOpenProduct={(p) => openProductPage(p)}
-          onAddToCart={(p) => handleAddToCart(p)}
+          onAddToCart={(p, sourceRect) => handleAddToCart(p, 1, undefined, sourceRect)}
         />
       )}
 
@@ -2268,7 +2528,16 @@ export default function App() {
                     <motion.button
                       whileHover={{ scale: 1.02 }}
                       whileTap={{ scale: 0.96 }}
-                      onClick={() => handleAddToCart(product)}
+                      onClick={(e) => {
+                        const imgEl = e.currentTarget.closest('.herbal-card-hover')?.querySelector('img') || e.currentTarget;
+                        const r = imgEl.getBoundingClientRect();
+                        handleAddToCart(product, 1, undefined, {
+                          left: r.left,
+                          top: r.top,
+                          width: r.width,
+                          height: r.height,
+                        });
+                      }}
                       className="btn-sheen mt-2 w-full bg-[#074d1b] hover:bg-[#053b14] text-white text-[11px] font-bold py-1.5 rounded-md flex items-center justify-center gap-1.5 cursor-pointer"
                     >
                       <ShoppingCart className="w-3.5 h-3.5" />
@@ -2294,7 +2563,7 @@ export default function App() {
           lang={language}
           bgClass="bg-white dark:bg-[#0e1b14]"
           onOpenProduct={(p) => openProductPage(p)}
-          onAddToCart={(p) => handleAddToCart(p)}
+          onAddToCart={(p, sourceRect) => handleAddToCart(p, 1, undefined, sourceRect)}
         />
       )}
 
@@ -2307,7 +2576,7 @@ export default function App() {
           currency={storeConfig.currency}
           lang={language}
           onOpenProduct={(p) => openProductPage(p)}
-          onAddToCart={(p) => handleAddToCart(p)}
+          onAddToCart={(p, sourceRect) => handleAddToCart(p, 1, undefined, sourceRect)}
         />
       )}
 
@@ -2592,29 +2861,17 @@ export default function App() {
       </motion.footer>
       )}
 
-      {/* TOAST NOTIFICATION */}
-      <AnimatePresence>
-      {toast && (
-        <motion.div
-          initial={{ opacity: 0, y: 18, scale: 0.96 }}
-          animate={{ opacity: 1, y: 0, scale: 1 }}
-          exit={{ opacity: 0, y: 12, scale: 0.96 }}
-          transition={{ duration: 0.22, ease: EASE_PREMIUM }}
-          className="fixed bottom-5 right-5 z-50 bg-[#054223] text-white text-xs font-semibold px-4 py-3 rounded-xl shadow-xl border border-green-700 flex items-center gap-2.5"
-        >
-          <Sparkles className="w-4 h-4 text-[#facc15] shrink-0" />
-          <span>{toast}</span>
-          <button
-            type="button"
-            onClick={() => setToast(null)}
-            aria-label="Dismiss notification"
-            className="ml-1 text-white/75 hover:text-white cursor-pointer"
-          >
-            <X className="w-3.5 h-3.5" />
-          </button>
-        </motion.div>
-      )}
-      </AnimatePresence>
+      {/* FLYING PARABOLIC PRODUCT ANIMATIONS + 5s TIMER TOAST NOTICE */}
+      <FlyingProductLayer
+        flights={flights}
+        cartTargetRef={cartBtnRef}
+        favTargetRef={favBtnRef}
+        onLanded={handleFlightLanded}
+      />
+      <AnimorioToastNotice
+        notice={toastNotice}
+        onDismiss={() => setToastNotice(null)}
+      />
 
       {/* MODALS & DRAWERS */}
       <CartDrawer

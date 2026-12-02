@@ -113,7 +113,7 @@
 .btn-sheen {
   position: relative;
   overflow: hidden;
-  transition: transform 200ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 220ms ease, background-color 180ms ease;
+  transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 250ms ease, background-color 180ms ease;
 }
 
 .btn-sheen::after {
@@ -124,7 +124,7 @@
   background: linear-gradient(
     90deg,
     transparent 0%,
-    rgba(255, 255, 255, 0.24) 50%,
+    rgba(255, 255, 255, 0.3) 50%,
     transparent 100%
   );
   transition: transform 550ms cubic-bezier(0.22, 1, 0.36, 1);
@@ -136,11 +136,26 @@
 }
 
 .btn-sheen:hover {
-  transform: translateY(-1px);
-  box-shadow: 0 8px 20px -6px rgba(5, 66, 35, 0.35);
+  transform: translateY(-2px);
+  box-shadow: 0 10px 24px -6px rgba(7, 77, 27, 0.4);
 }
 
 .btn-sheen:active {
+  transform: translateY(0) scale(0.97);
+  box-shadow: 0 4px 12px -4px rgba(7, 77, 27, 0.3);
+}
+
+/* General interactive button animation */
+.karar-interactive-btn {
+  transition: transform 200ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 200ms ease, background-color 180ms ease, color 180ms ease;
+}
+
+.karar-interactive-btn:hover {
+  transform: translateY(-1.5px) scale(1.02);
+  box-shadow: 0 6px 16px -4px rgba(0, 0, 0, 0.15);
+}
+
+.karar-interactive-btn:active {
   transform: translateY(0) scale(0.98);
 }
 
@@ -156,18 +171,153 @@
   box-shadow: 0 12px 26px -10px rgba(5, 66, 35, 0.2);
 }
 
+/* Crisp rotating conic-gradient arc rings for notification bell & cart buttons */
+@keyframes kararCometSpin {
+  0% {
+    transform: rotate(0deg);
+  }
+  100% {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes kararBellRing {
+  0%, 100% {
+    transform: rotate(0deg);
+  }
+  18% {
+    transform: rotate(14deg);
+  }
+  36% {
+    transform: rotate(-12deg);
+  }
+  54% {
+    transform: rotate(8deg);
+  }
+  72% {
+    transform: rotate(-5deg);
+  }
+}
+
+.karar-comet-ring {
+  position: absolute;
+  inset: 0;
+  border-radius: 9999px;
+  pointer-events: none;
+  -webkit-mask-image: radial-gradient(farthest-side, transparent calc(100% - 2.5px), #000 calc(100% - 2px));
+  mask-image: radial-gradient(farthest-side, transparent calc(100% - 2.5px), #000 calc(100% - 2px));
+  animation: kararCometSpin 1.4s linear infinite;
+  will-change: transform;
+}
+
+.karar-comet-ring-purple {
+  background: conic-gradient(
+    from 0deg,
+    rgba(139, 92, 246, 0.14) 0deg,
+    rgba(167, 139, 250, 0.25) 110deg,
+    rgba(124, 58, 237, 0.65) 245deg,
+    #4c1d95 340deg,
+    rgba(139, 92, 246, 0.14) 360deg
+  );
+}
+
+.karar-comet-ring-emerald {
+  background: conic-gradient(
+    from 0deg,
+    rgba(16, 185, 129, 0.14) 0deg,
+    rgba(163, 230, 53, 0.35) 120deg,
+    rgba(16, 185, 129, 0.78) 250deg,
+    #054223 342deg,
+    rgba(16, 185, 129, 0.14) 360deg
+  );
+}
+
+.group:hover .karar-bell-wiggle {
+  transform-origin: top center;
+  animation: kararBellRing 0.65s ease-in-out;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .section-heading-lines::before,
   .section-heading-lines::after,
   .heading-line-glow-left,
-  .heading-line-glow-right {
+  .heading-line-glow-right,
+  .karar-comet-ring,
+  .group:hover .karar-bell-wiggle {
     animation: none;
   }
   .btn-sheen::after {
     display: none;
   }
   .btn-sheen:hover,
+  .karar-interactive-btn:hover,
   .herbal-card-hover:hover {
     transform: none;
   }
 }
+
+/*
+From Uiverse.io by Yaya12085 - https://uiverse.io/Yaya12085/tidy-warthog-91
+MIT License, Copyright (c) Yaya12085 (Yaya Mohamed)
+*/
+.karar-search-container {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.karar-search-input {
+  width: 40px;
+  height: 40px;
+  border-radius: 10px;
+  border: none;
+  outline: none;
+  padding: 18px 16px;
+  background-color: transparent;
+  cursor: pointer;
+  transition: all .5s ease-in-out;
+}
+
+.karar-search-input::placeholder {
+  color: transparent;
+}
+
+.karar-search-input:focus::placeholder {
+  color: rgb(131, 128, 128);
+}
+
+.karar-search-input:focus,.karar-search-input:not(:placeholder-shown) {
+  background-color: #fff;
+  border: 1px solid rgb(7, 77, 27);
+  width: 290px;
+  cursor: text;
+  padding: 18px 16px 18px 40px;
+}
+
+.karar-search-icon {
+  position: absolute;
+  left: 0;
+  top: 0;
+  height: 40px;
+  width: 40px;
+  background-color: #fff;
+  border-radius: 10px;
+  z-index: -1;
+  fill: rgb(7, 77, 27);
+  border: 1px solid rgb(7, 77, 27);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.karar-search-input:hover + .karar-search-icon {
+  transform: rotate(360deg);
+  transition: .2s ease-in-out;
+}
+
+.karar-search-input:focus + .karar-search-icon,.karar-search-input:not(:placeholder-shown) + .karar-search-icon {
+  z-index: 0;
+  background-color: transparent;
+  border: none;
+}
+

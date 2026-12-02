@@ -41,6 +41,7 @@ import {
   StaggerGrid,
   StaggerItem,
 } from './MotionPrimitives';
+import type { FlightSourceRect } from './FlyingProductOverlay';
 
 export function rankSearchProducts(query: string, catalog: Product[] = ALL_PRODUCTS): Product[] {
   const q = query.trim().toLowerCase();
@@ -102,9 +103,9 @@ export function ProductDetailPage({
   onBackHome: () => void;
   onOpenCategory: (categoryName: string) => void;
   onOpenProduct: (product: Product) => void;
-  onAddToCart: (product: Product, qty: number, variantNote?: string) => void;
+  onAddToCart: (product: Product, qty: number, variantNote?: string, sourceRect?: FlightSourceRect) => void;
   onBuyNow?: (product: Product, qty: number, variantNote?: string) => void;
-  onToggleSave: (product: Product) => void;
+  onToggleSave: (product: Product, sourceRect?: FlightSourceRect) => void;
   onOpenOnlineSend?: (ctx: OnlineOrderContext) => void;
   onNotify?: (msg: string) => void;
   onReviewAdded?: () => Promise<void> | void;
@@ -501,7 +502,11 @@ export function ProductDetailPage({
                   whileTap={{ scale: 0.97 }}
                   disabled={isOutOfStock}
                   type="button"
-                  onClick={() => onAddToCart(product, qty, variantNote)}
+                  onClick={(e) => {
+                    const imgEl = e.currentTarget.closest('section')?.querySelector('img') || e.currentTarget;
+                    const r = imgEl.getBoundingClientRect();
+                    onAddToCart(product, qty, variantNote, { left: r.left, top: r.top, width: r.width, height: r.height });
+                  }}
                   className="btn-sheen flex-1 py-3 px-4 rounded-xl bg-[#074d1b] hover:bg-[#053b14] disabled:opacity-45 text-white font-bold text-sm flex items-center justify-center gap-2 transition-colors cursor-pointer"
                 >
                   <ShoppingBag className="w-4 h-4" />
@@ -510,7 +515,11 @@ export function ProductDetailPage({
 
                 <button
                   type="button"
-                  onClick={() => onToggleSave(product)}
+                  onClick={(e) => {
+                    const imgEl = e.currentTarget.closest('section')?.querySelector('img') || e.currentTarget;
+                    const r = imgEl.getBoundingClientRect();
+                    onToggleSave(product, { left: r.left, top: r.top, width: r.width, height: r.height });
+                  }}
                   aria-label={isSaved ? 'Remove from wishlist' : 'Add to wishlist'}
                   title={isSaved ? 'In Wishlist' : 'Add to Wishlist'}
                   className={`p-3 rounded-xl border transition-colors cursor-pointer ${
@@ -776,7 +785,11 @@ export function ProductDetailPage({
                       </span>
                       <button
                         type="button"
-                        onClick={() => onAddToCart(rel, 1)}
+                        onClick={(e) => {
+                          const imgEl = e.currentTarget.closest('.herbal-card-hover')?.querySelector('img') || e.currentTarget;
+                          const r = imgEl.getBoundingClientRect();
+                          onAddToCart(rel, 1, undefined, { left: r.left, top: r.top, width: r.width, height: r.height });
+                        }}
                         className="btn-sheen px-2.5 py-1.5 rounded-lg bg-[#074d1b] hover:bg-[#053b14] text-white text-[11px] font-bold cursor-pointer"
                       >
                         Add
@@ -848,8 +861,8 @@ export function SearchResultsPage({
   onSearchSubmit: (newQuery: string) => void;
   onBackHome: () => void;
   onOpenProduct: (product: Product) => void;
-  onAddToCart: (product: Product, qty?: number) => void;
-  onToggleSave: (product: Product) => void;
+  onAddToCart: (product: Product, qty?: number, variantNote?: string, sourceRect?: FlightSourceRect) => void;
+  onToggleSave: (product: Product, sourceRect?: FlightSourceRect) => void;
 }) {
   const [localInput, setLocalInput] = useState(query);
   const [selectedCategory, setSelectedCategory] = useState('All');
@@ -1282,7 +1295,11 @@ export function SearchResultsPage({
 
                     <button
                       type="button"
-                      onClick={() => onToggleSave(product)}
+                      onClick={(e) => {
+                        const imgEl = e.currentTarget.closest('.herbal-card-hover')?.querySelector('img') || e.currentTarget;
+                        const r = imgEl.getBoundingClientRect();
+                        onToggleSave(product, { left: r.left, top: r.top, width: r.width, height: r.height });
+                      }}
                       aria-label={isSaved ? 'Remove from saved' : 'Save for later'}
                       className={`absolute top-3 right-3 p-1.5 rounded-lg border transition-colors cursor-pointer z-10 ${
                         isSaved
@@ -1337,7 +1354,11 @@ export function SearchResultsPage({
                         </button>
                         <button
                           type="button"
-                          onClick={() => onAddToCart(product, 1)}
+                          onClick={(e) => {
+                            const imgEl = e.currentTarget.closest('.herbal-card-hover')?.querySelector('img') || e.currentTarget;
+                            const r = imgEl.getBoundingClientRect();
+                            onAddToCart(product, 1, undefined, { left: r.left, top: r.top, width: r.width, height: r.height });
+                          }}
                           className="btn-sheen py-2 px-2.5 rounded-lg bg-[#074d1b] hover:bg-[#053b14] text-white text-xs font-bold cursor-pointer"
                         >
                           Add to Bag

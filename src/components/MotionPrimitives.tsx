@@ -11,7 +11,7 @@ export function PageLoadCurtain() {
   const [visible, setVisible] = useState(true);
 
   useEffect(() => {
-    const timer = window.setTimeout(() => setVisible(false), 620);
+    const timer = window.setTimeout(() => setVisible(false), 2000);
     return () => window.clearTimeout(timer);
   }, []);
 
@@ -21,35 +21,48 @@ export function PageLoadCurtain() {
         <motion.div
           key="karar-loader"
           initial={{ opacity: 1 }}
-          exit={{ opacity: 0, y: -14 }}
-          transition={{ duration: 0.42, ease: EASE_PREMIUM }}
+          exit={{ opacity: 0, scale: 1.05 }}
+          transition={{ duration: 0.45, ease: EASE_PREMIUM }}
           aria-hidden="true"
-          className="fixed inset-0 z-[100] pointer-events-none flex flex-col items-center justify-center bg-[#04371d] text-white"
+          className="fixed inset-0 z-[100] pointer-events-none flex flex-col items-center justify-center bg-[#032412] text-white overflow-hidden"
         >
+          {/* Subtle background glow */}
+          <div className="absolute w-[450px] h-[450px] rounded-full bg-gradient-to-tr from-[#074d1b]/30 via-[#facc15]/10 to-transparent blur-3xl animate-pulse" />
+
           <motion.div
-            initial={{ scale: 0.88, opacity: 0 }}
-            animate={{ scale: 1, opacity: 1 }}
-            transition={{ duration: 0.32, ease: EASE_PREMIUM }}
-            className="flex flex-col items-center gap-3"
+            initial={{ scale: 0.85, opacity: 0, y: 15 }}
+            animate={{ scale: 1, opacity: 1, y: 0 }}
+            transition={{ duration: 0.4, ease: EASE_PREMIUM }}
+            className="flex flex-col items-center gap-4 relative z-10"
           >
-            <div className="w-12 h-12 rounded-2xl bg-[#074d1b] border border-[#dcb555]/45 flex items-center justify-center shadow-lg">
-              <Leaf className="w-6 h-6 text-[#dcb555]" />
+            {/* Logo Emblem matching video */}
+            <div className="relative w-20 h-20 flex items-center justify-center my-1">
+              <div className="absolute inset-0 rounded-2xl bg-[#04371d] border-2 border-[#facc15] shadow-2xl flex items-center justify-center">
+                <Leaf className="w-9 h-9 text-[#facc15]" />
+              </div>
             </div>
-            <div className="text-center">
-              <p className="font-display font-extrabold text-lg tracking-wider text-white">
+
+            <motion.div
+              initial={{ y: 10, opacity: 0 }}
+              animate={{ y: 0, opacity: 1 }}
+              transition={{ duration: 0.4, delay: 0.15, ease: EASE_PREMIUM }}
+              className="text-center"
+            >
+              <p className="font-display font-black text-2xl tracking-wider text-white drop-shadow-md">
                 KARAR MATAB
               </p>
-              <p className="text-[11px] tracking-[0.2em] uppercase text-[#dcb555]/90 mt-0.5">
-                100% Pure Unani Herbal Care
+              <p className="text-[11.5px] tracking-[0.25em] uppercase text-[#facc15] mt-1 font-bold">
+                100% PURE UNANI HERBAL CARE
               </p>
-            </div>
-            <div className="w-36 h-0.5 bg-white/15 rounded-full overflow-hidden mt-1">
+            </motion.div>
+
+            <div className="w-48 h-1.5 bg-[#01180b] rounded-full overflow-hidden mt-2 border border-[#facc15]/30 shadow-inner">
               <motion.div
                 initial={{ scaleX: 0 }}
                 animate={{ scaleX: 1 }}
-                transition={{ duration: 0.52, ease: EASE_PREMIUM }}
+                transition={{ duration: 1.2, ease: EASE_PREMIUM }}
                 style={{ originX: 0 }}
-                className="h-full w-full bg-gradient-to-r from-[#dcb555] via-[#a3e635] to-[#dcb555]"
+                className="h-full w-full bg-gradient-to-r from-[#86b87f] via-[#facc15] to-[#074d1b]"
               />
             </div>
           </motion.div>

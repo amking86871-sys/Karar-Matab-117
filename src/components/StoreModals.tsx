@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { motion, AnimatePresence } from 'motion/react';
+import React, { useState, useRef, useEffect } from 'react';
+import { motion, AnimatePresence, useReducedMotion } from 'motion/react';
 import {
   X,
   Plus,
@@ -15,6 +15,7 @@ import {
   ShieldCheck,
   Tag,
   Bookmark,
+  Heart,
   Package,
   ArrowLeft,
   ArrowRight,
@@ -35,6 +36,7 @@ import {
 } from '../data/products';
 import type { SavedCustomerAddress } from './CustomerDashboardPage';
 import { EASE_PREMIUM } from './MotionPrimitives';
+import { FlightSourceRect, useRollingPrice } from './FlyingProductOverlay';
 import {
   validateCoupon,
   CategoryRecord,
@@ -2136,8 +2138,20 @@ export function CartDrawer({
 }
 
 /* -------------------------------------------------------------------------- */
-/*                           PRODUCT QUICK VIEW MODAL                         */
+/*               PRODUCT OPTIONS / FINISHES SLIDE-OVER DRAWER                 */
 /* -------------------------------------------------------------------------- */
+const PACK_OPTIONS = [
+  { id: '100g', label: 'Standard', weight: '100g / 1 Jar', multiplier: 1 },
+  { id: '250g', label: 'Family', weight: '250g / 2 Jars', multiplier: 1.85 },
+  { id: '500g', label: 'Course', weight: '500g / 3 Jars', multiplier: 2.6 },
+] as const;
+
+const FINISH_OPTIONS = [
+  { id: 'glass', name: 'Amber Glass', swatch: 'linear-gradient(135deg, #c99a62, #70452a 60%, #e3bf8c)', add: 0 },
+  { id: 'reserve', name: 'Gold Seal', swatch: 'linear-gradient(135deg, #facc15, #a16207 60%, #fef08a)', add: 150 },
+  { id: 'raw', name: 'Herbal Tin', swatch: 'linear-gradient(135deg, #074d1b, #032412 65%, #34d399)', add: 90 },
+] as const;
+
 export function ProductQuickViewModal({
   product,
   onClose,
@@ -2148,138 +2162,347 @@ export function ProductQuickViewModal({
 }: {
   product: Product | null;
   onClose: () => void;
-  onAddToCart: (product: Product, qty: number) => void;
+  onAddToCart: (
+    product: Product,
+    qty: number,
+    variantNote?: string,
+    sourceRect?: FlightSourceRect
+  ) => void;
   isSaved?: boolean;
-  onToggleSave?: (product: Product) => void;
+  onToggleSave?: (product: Product, sourceRect?: FlightSourceRect) => void;
   onViewFullPage?: (product: Product) => void;
 }) {
+  const prefersReduced = useReducedMotion();
   const [qty, setQty] = useState(1);
+  const [packId, setPackId] = useState<(typeof PACK_OPTIONS)[number]['id']>('100g');
+  const [finishId, setFinishId] = useState<(typeof FINISH_OPTIONS)[number]['id']>('glass');
+  const [sweepKey, setSweepKey] = useState(0);
+  const [imagePulse, setImagePulse] = useState(false);
+  const previewBoxRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (product) {
+      setQty(1);
+      setPackId('100g');
+      setFinishId('glass');
+      setSweepKey((k) => k + 1);
+    }
+  }, [product?.id]);
+
+  const activePack = PACK_OPTIONS.find((p) => p.id === packId) || PACK_OPTIONS[0];
+  const activeFinish = FINISH_OPTIONS.find((f) => f.id === finishId) || FINISH_OPTIONS[0];
+  const computedUnitPrice = product
+    ? Math.round(product.price * activePack.multiplier) + activeFinish.add
+    : 0;
+  const rollingTotal = useRollingPrice(computedUnitPrice * qty, 480);
+
+  const triggerOptionChange = (fn: () => void) => {
+    fn();
+    setSweepKey((k) => k + 1);
+    if (!prefersReduced) {
+      setImagePulse(true);
+      window.setTimeout(() => setImagePulse(false), 320);
+    }
+  };
+
+  const captureRect = (): FlightSourceRect | undefined => {
+    const r = previewBoxRef.current?.getBoundingClientRect();
+    if (!r) return undefined;
+    return { left: r.left, top: r.top, width: r.width, height: r.height };
+  };
+
+  const chosenVariantLabel = `${activePack.label} (${activePack.weight}), ${activeFinish.name}`;
+  const pricedProduct = product ? { ...product, price: computedUnitPrice } : null;
 
   return (
     <AnimatePresence>
-      {product && (
-        <motion.div
-          key={`qv-backdrop-${product.id}`}
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          exit={{ opacity: 0 }}
-          transition={{ duration: 0.2 }}
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/55 backdrop-blur-[1px]"
-          onClick={onClose}
-        >
+      {product && pricedProduct && (
+        <div className="fixed inset-0 z-50 overflow-hidden">
+          {/* Scrim Backdrop darkening smoothly */}
           <motion.div
-            key={`qv-dialog-${product.id}`}
-            initial={{ opacity: 0, scale: 0.94, y: 14 }}
-            animate={{ opacity: 1, scale: 1, y: 0 }}
-            exit={{ opacity: 0, scale: 0.95, y: 10 }}
-            transition={{ duration: 0.26, ease: EASE_PREMIUM }}
-            className="bg-white rounded-2xl max-w-xl w-full overflow-hidden shadow-2xl border border-gray-200"
+            key={`qv-backdrop-${product.id}`}
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: prefersReduced ? 0.2 : 0.55, ease: [0.87, 0, 0.13, 1] }}
+            className="fixed inset-0 bg-black/50 backdrop-blur-[2px]"
+            onClick={onClose}
+          />
+
+          {/* Right Slide-Over Finishes & Options Drawer */}
+          <motion.div
+            key={`qv-drawer-${product.id}`}
+            initial={prefersReduced ? { opacity: 0 } : { x: '110%', opacity: 0.5 }}
+            animate={{ x: '0%', opacity: 1 }}
+            exit={prefersReduced ? { opacity: 0 } : { x: '110%', opacity: 0.5 }}
+            transition={{
+              duration: prefersReduced ? 0.22 : 0.65,
+              delay: prefersReduced ? 0 : 0.1,
+              ease: [0.87, 0, 0.13, 1],
+            }}
             onClick={(e) => e.stopPropagation()}
+            className="fixed right-0 top-0 bottom-0 w-full max-w-[440px] bg-white dark:bg-[#0e1b14] shadow-2xl border-l border-gray-200 dark:border-emerald-900 flex flex-col justify-between overflow-y-auto"
           >
-        <div className="flex items-center justify-between px-5 py-3.5 bg-[#054223] text-white">
-          <span className="text-xs font-semibold uppercase tracking-wider text-yellow-300">{product.category}</span>
-          <button onClick={onClose} aria-label="Close modal" className="p-1 rounded-full hover:bg-white/10 cursor-pointer">
-            <X className="w-5 h-5" />
-          </button>
-        </div>
-
-        <div className="p-6 grid sm:grid-cols-2 gap-6 items-center">
-          <div className="relative bg-[#fafafa] border border-gray-200 rounded-xl p-4 flex items-center justify-center h-52">
-            {product.badge && (
-              <span className="absolute top-2.5 left-2.5 bg-[#e61610] text-white text-[10px] font-bold px-2.5 py-0.5 rounded-full">
-                {product.badge}
-              </span>
-            )}
-            <img src={product.image} alt={product.name} className="max-h-40 object-contain" />
-          </div>
-
-          <div className="space-y-3">
             <div>
-              <h3 className="text-lg font-extrabold text-gray-900 leading-tight">{product.name}</h3>
-              {product.subtitle && <p className="text-xs text-gray-500 mt-0.5">{product.subtitle}</p>}
-            </div>
-
-            <div className="flex items-baseline gap-2.5">
-              {product.originalPrice && (
-                <span className="text-sm text-gray-400 line-through tabular-nums">
-                  Rs. {product.originalPrice.toLocaleString()}
-                </span>
-              )}
-              <span className="text-xl font-extrabold text-[#054223] tabular-nums">
-                Rs. {product.price.toLocaleString()}
-              </span>
-            </div>
-
-            <p className="text-xs text-gray-600 leading-relaxed">{product.description}</p>
-
-            <ul className="space-y-1">
-              {product.benefits.map((b) => (
-                <li key={b} className="text-xs text-gray-700 flex items-center gap-1.5">
-                  <CheckCircle2 className="w-3.5 h-3.5 text-[#19b34a] shrink-0" />
-                  <span>{b}</span>
-                </li>
-              ))}
-            </ul>
-
-            <div className="flex items-center gap-2.5 pt-2">
-              <div className="flex items-center border border-gray-300 rounded-lg">
-                <button
-                  onClick={() => setQty((q) => Math.max(1, q - 1))}
-                  className="px-2.5 py-1.5 text-gray-700 hover:bg-gray-100 cursor-pointer"
+              {/* Drawer Header */}
+              <div className="flex items-center justify-between px-5 py-4 bg-[#054223] text-white sticky top-0 z-20">
+                <div>
+                  <span className="text-[10px] font-bold uppercase tracking-[0.18em] text-[#facc15] block">
+                    {product.category}
+                  </span>
+                  <h3 className="text-base font-extrabold leading-tight truncate max-w-[310px]">
+                    {product.name}
+                  </h3>
+                </div>
+                <motion.button
+                  whileHover={{ scale: 1.08 }}
+                  whileTap={{ scale: 0.92 }}
+                  onClick={onClose}
+                  aria-label="Close options drawer"
+                  className="p-1.5 rounded-full hover:bg-white/15 cursor-pointer"
                 >
-                  <Minus className="w-3.5 h-3.5" />
-                </button>
-                <span className="px-3 text-sm font-bold tabular-nums">{qty}</span>
-                <button
-                  onClick={() => setQty((q) => q + 1)}
-                  className="px-2.5 py-1.5 text-gray-700 hover:bg-gray-100 cursor-pointer"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                </button>
+                  <X className="w-5 h-5" />
+                </motion.button>
               </div>
-              <motion.button
-                whileHover={{ scale: 1.02 }}
-                whileTap={{ scale: 0.96 }}
-                onClick={() => {
-                  onAddToCart(product, qty);
-                  onClose();
-                }}
-                className="btn-sheen flex-1 py-2 px-4 rounded-lg bg-[#074d1b] hover:bg-[#053b14] text-white font-bold text-sm transition-colors cursor-pointer"
-              >
-                Add to Cart
-              </motion.button>
-              {onToggleSave && (
+
+              <div className="p-5 space-y-5">
+                {/* Preview Box with Diagonal Light Sweep on Option Change */}
+                <motion.div
+                  ref={previewBoxRef}
+                  animate={{ scale: imagePulse ? 1.02 : 1 }}
+                  transition={{ duration: 0.24, ease: 'easeOut' }}
+                  className="relative bg-[#f8faf7] dark:bg-[#13241b] border border-gray-200 dark:border-emerald-900/80 rounded-2xl p-5 flex items-center justify-center h-48 overflow-hidden"
+                >
+                  {product.badge && (
+                    <span className="absolute top-3 left-3 bg-[#e61610] text-white text-[10px] font-bold px-2.5 py-0.5 rounded-full z-10">
+                      {product.badge}
+                    </span>
+                  )}
+
+                  {/* Light Sweep Overlay */}
+                  {!prefersReduced && (
+                    <motion.div
+                      key={sweepKey}
+                      aria-hidden="true"
+                      initial={{ x: '-140%' }}
+                      animate={{ x: '260%' }}
+                      transition={{ duration: 0.95, ease: 'easeInOut' }}
+                      className="pointer-events-none absolute inset-y-0 w-1/2 -skew-x-12 bg-gradient-to-r from-transparent via-white/55 to-transparent z-20"
+                    />
+                  )}
+
+                  <img
+                    src={product.image}
+                    alt={product.name}
+                    className="max-h-36 object-contain relative z-10 drop-shadow-sm"
+                  />
+
+                  <span className="absolute bottom-2.5 right-3 text-[10.5px] font-bold text-[#074d1b] dark:text-[#facc15] bg-white/90 dark:bg-black/40 px-2.5 py-0.5 rounded-full border border-emerald-200 dark:border-emerald-800">
+                    {activePack.label} · {activeFinish.name}
+                  </span>
+                </motion.div>
+
+                {/* Packaging / Finish Chips with Springy Ring */}
+                <motion.div
+                  initial={prefersReduced ? false : { y: 14, opacity: 0 }}
+                  animate={{ y: 0, opacity: 1 }}
+                  transition={{ duration: 0.45, delay: 0.18, ease: EASE_PREMIUM }}
+                  className="space-y-2"
+                >
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-bold text-gray-800 dark:text-gray-200">Packaging</span>
+                    <span className="font-semibold text-[#074d1b] dark:text-[#facc15]">
+                      {activeFinish.name}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-3 gap-2.5">
+                    {FINISH_OPTIONS.map((f) => {
+                      const active = finishId === f.id;
+                      return (
+                        <button
+                          key={f.id}
+                          type="button"
+                          onClick={() => triggerOptionChange(() => setFinishId(f.id))}
+                          className="relative rounded-xl border border-gray-200 dark:border-emerald-900 p-2.5 flex flex-col items-center gap-1.5 bg-white dark:bg-[#13241b] cursor-pointer hover:border-emerald-400 transition-colors"
+                        >
+                          <span className="relative w-9 h-9 rounded-full flex items-center justify-center">
+                            {active && (
+                              <motion.span
+                                layoutId={`qv-prep-ring-${product.id}`}
+                                transition={{ type: 'spring', stiffness: 360, damping: 20 }}
+                                className="absolute -inset-1 rounded-full border-2 border-[#074d1b] dark:border-[#facc15]"
+                              />
+                            )}
+                            <span
+                              className="w-7 h-7 rounded-full shadow-inner border border-black/15"
+                              style={{ background: f.swatch }}
+                            />
+                          </span>
+                          <span className="text-[11px] font-bold text-gray-800 dark:text-gray-200">
+                            {f.name}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </motion.div>
+
+                {/* Pack Size Segmented Thumb Selector */}
+                <motion.div
+                  initial={prefersReduced ? false : { y: 14, opacity: 0 }}
+                  animate={{ y: 0, opacity: 1 }}
+                  transition={{ duration: 0.45, delay: 0.24, ease: EASE_PREMIUM }}
+                  className="space-y-2"
+                >
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-bold text-gray-800 dark:text-gray-200">Pack Size</span>
+                    <span className="font-semibold text-[#074d1b] dark:text-[#facc15]">
+                      {activePack.weight}
+                    </span>
+                  </div>
+                  <div className="relative grid grid-cols-3 p-1 rounded-xl bg-gray-100 dark:bg-[#13241b] border border-gray-200 dark:border-emerald-900">
+                    {PACK_OPTIONS.map((opt) => {
+                      const active = packId === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => triggerOptionChange(() => setPackId(opt.id))}
+                          className={`relative z-10 py-2 text-xs font-bold rounded-lg transition-colors cursor-pointer ${
+                            active
+                              ? 'text-[#054223] dark:text-[#142611]'
+                              : 'text-gray-600 dark:text-gray-300 hover:text-gray-900'
+                          }`}
+                        >
+                          {active && (
+                            <motion.span
+                              layoutId={`qv-size-thumb-${product.id}`}
+                              transition={{ type: 'spring', stiffness: 360, damping: 22 }}
+                              className="absolute inset-0 bg-white dark:bg-[#facc15] rounded-lg shadow-sm -z-10"
+                            />
+                          )}
+                          {opt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </motion.div>
+
+                {/* Description & Benefits */}
+                <motion.div
+                  initial={prefersReduced ? false : { y: 14, opacity: 0 }}
+                  animate={{ y: 0, opacity: 1 }}
+                  transition={{ duration: 0.45, delay: 0.3, ease: EASE_PREMIUM }}
+                  className="space-y-2.5 pt-1"
+                >
+                  <p className="text-xs text-gray-600 dark:text-gray-300 leading-relaxed">
+                    {product.description}
+                  </p>
+                  <ul className="space-y-1">
+                    {product.benefits.slice(0, 3).map((b) => (
+                      <li key={b} className="text-xs text-gray-700 dark:text-gray-200 flex items-center gap-1.5">
+                        <CheckCircle2 className="w-3.5 h-3.5 text-[#19b34a] shrink-0" />
+                        <span>{b}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </motion.div>
+              </div>
+            </div>
+
+            {/* Sticky Drawer Footer with Rolling Price & Flying Launch Actions */}
+            <div className="sticky bottom-0 bg-white dark:bg-[#0e1b14] border-t border-gray-200 dark:border-emerald-900 p-4 space-y-3 z-20">
+              <div className="flex items-center justify-between">
+                <div>
+                  <span className="text-[11px] text-gray-500 dark:text-gray-400 block">
+                    Total ({qty} × Rs. {computedUnitPrice.toLocaleString()})
+                  </span>
+                  <div className="flex items-baseline gap-2">
+                    <span className="text-2xl font-extrabold text-[#054223] dark:text-[#facc15] tabular-nums">
+                      Rs. {rollingTotal.toLocaleString()}
+                    </span>
+                    {product.originalPrice && (
+                      <span className="text-xs text-gray-400 line-through tabular-nums">
+                        Rs. {Math.round(product.originalPrice * activePack.multiplier * qty).toLocaleString()}
+                      </span>
+                    )}
+                  </div>
+                </div>
+
+                <div className="flex items-center border border-gray-300 dark:border-emerald-800 rounded-xl bg-gray-50 dark:bg-[#13241b]">
+                  <button
+                    type="button"
+                    onClick={() => setQty((q) => Math.max(1, q - 1))}
+                    aria-label="Decrease quantity"
+                    className="px-2.5 py-2 text-gray-700 dark:text-gray-200 hover:bg-gray-200/70 dark:hover:bg-emerald-900 rounded-l-xl cursor-pointer"
+                  >
+                    <Minus className="w-3.5 h-3.5" />
+                  </button>
+                  <span className="px-3 text-sm font-bold tabular-nums">{qty}</span>
+                  <button
+                    type="button"
+                    onClick={() => setQty((q) => q + 1)}
+                    aria-label="Increase quantity"
+                    className="px-2.5 py-2 text-gray-700 dark:text-gray-200 hover:bg-gray-200/70 dark:hover:bg-emerald-900 rounded-r-xl cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2">
+                {onToggleSave && (
+                  <motion.button
+                    whileHover={{ scale: 1.03 }}
+                    whileTap={{ scale: 0.94 }}
+                    type="button"
+                    onClick={() => {
+                      const rect = captureRect();
+                      onToggleSave(pricedProduct, rect);
+                      onClose();
+                    }}
+                    aria-label={isSaved ? 'Remove from favourites' : 'Save to favourites'}
+                    className={`py-2.5 px-3.5 rounded-xl border font-bold text-xs inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+                      isSaved
+                        ? 'border-rose-300 bg-rose-50 text-rose-600 dark:bg-rose-950/40 dark:text-rose-300'
+                        : 'border-gray-300 dark:border-emerald-800 text-gray-800 dark:text-gray-100 hover:bg-gray-50 dark:hover:bg-[#13241b]'
+                    }`}
+                  >
+                    <Heart className={`w-4 h-4 ${isSaved ? 'fill-current text-rose-500' : ''}`} />
+                    <span>{isSaved ? 'Saved' : 'Favourite'}</span>
+                  </motion.button>
+                )}
+
+                <motion.button
+                  whileHover={{ scale: 1.02 }}
+                  whileTap={{ scale: 0.95 }}
+                  onClick={() => {
+                    const rect = captureRect();
+                    onAddToCart(pricedProduct, qty, chosenVariantLabel, rect);
+                    onClose();
+                  }}
+                  className="btn-sheen flex-1 py-2.5 px-4 rounded-xl bg-[#074d1b] hover:bg-[#053b14] text-white font-bold text-sm transition-colors cursor-pointer inline-flex items-center justify-center gap-2 shadow-md"
+                >
+                  <ShoppingBag className="w-4 h-4" />
+                  <span>Add to Bag</span>
+                </motion.button>
+              </div>
+
+              {onViewFullPage && (
                 <button
                   type="button"
-                  onClick={() => onToggleSave(product)}
-                  aria-label={isSaved ? 'Remove from saved' : 'Save for later'}
-                  title={isSaved ? 'Saved' : 'Save for later'}
-                  className={`p-2 rounded-lg border transition-colors cursor-pointer ${
-                    isSaved
-                      ? 'border-[#dcb555] bg-[#faf6ec] text-[#054223]'
-                      : 'border-gray-300 text-gray-600 hover:bg-gray-50'
-                  }`}
+                  onClick={() => {
+                    onClose();
+                    onViewFullPage(product);
+                  }}
+                  className="w-full text-center text-xs font-bold text-[#074d1b] dark:text-[#facc15] hover:underline cursor-pointer"
                 >
-                  <Bookmark className={`w-4 h-4 ${isSaved ? 'fill-current text-[#dcb555]' : ''}`} />
+                  Open Full Product Page →
                 </button>
               )}
             </div>
-            {onViewFullPage && (
-              <button
-                type="button"
-                onClick={() => {
-                  onClose();
-                  onViewFullPage(product);
-                }}
-                className="w-full pt-1 text-center text-xs font-bold text-[#074d1b] hover:underline cursor-pointer"
-              >
-                Open Full Product Page →
-              </button>
-            )}
-          </div>
+          </motion.div>
         </div>
-      </motion.div>
-    </motion.div>
       )}
     </AnimatePresence>
   );

@@ -35,6 +35,7 @@ import {
   StaggerGrid,
   StaggerItem,
 } from './MotionPrimitives';
+import type { FlightSourceRect } from './FlyingProductOverlay';
 
 /* -------------------------------------------------------------------------- */
 /*                          LIVE FLASH SALE COUNTDOWN                         */
@@ -138,7 +139,7 @@ export function ProductShowcaseSection({
   lang: StoreLanguage;
   bgClass?: string;
   onOpenProduct: (p: Product) => void;
-  onAddToCart: (p: Product) => void;
+  onAddToCart: (p: Product, sourceRect?: FlightSourceRect) => void;
 }) {
   const t = getTranslations(lang);
   if (products.length === 0) return null;
@@ -244,7 +245,12 @@ export function ProductShowcaseSection({
                       whileHover={{ scale: 1.02 }}
                       whileTap={{ scale: 0.96 }}
                       type="button"
-                      onClick={() => onAddToCart(product)}
+                      onClick={(e) => {
+                        const cardEl = e.currentTarget.closest('.herbal-card-hover');
+                        const imgBox = cardEl?.querySelector('img') || cardEl || e.currentTarget;
+                        const r = imgBox.getBoundingClientRect();
+                        onAddToCart(product, { left: r.left, top: r.top, width: r.width, height: r.height });
+                      }}
                       className="btn-sheen w-full bg-[#074d1b] hover:bg-[#053b14] text-white text-[11px] font-bold py-1.5 rounded-md flex items-center justify-center gap-1.5 cursor-pointer"
                     >
                       <ShoppingCart className="w-3.5 h-3.5" />
@@ -279,7 +285,7 @@ export function AiRecommendedSection({
   currency: 'PKR' | 'USD' | 'AED';
   lang: StoreLanguage;
   onOpenProduct: (p: Product) => void;
-  onAddToCart: (p: Product) => void;
+  onAddToCart: (p: Product, sourceRect?: FlightSourceRect) => void;
 }) {
   const t = getTranslations(lang);
   const [concernInput, setConcernInput] = useState('');
@@ -448,7 +454,12 @@ export function AiRecommendedSection({
                     </span>
                     <button
                       type="button"
-                      onClick={() => onAddToCart(product)}
+                      onClick={(e) => {
+                        const cardEl = e.currentTarget.closest('.bg-white, .dark\\:bg-\\[\\#13241b\\]') || e.currentTarget.parentElement?.parentElement;
+                        const imgEl = cardEl?.querySelector('img') || cardEl || e.currentTarget;
+                        const r = imgEl.getBoundingClientRect();
+                        onAddToCart(product, { left: r.left, top: r.top, width: r.width, height: r.height });
+                      }}
                       className="btn-sheen px-2.5 py-1 rounded bg-[#074d1b] text-white text-[11px] font-bold cursor-pointer"
                     >
                       Add

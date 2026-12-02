@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { motion, AnimatePresence, useReducedMotion } from 'motion/react';
 import {
   AlertTriangle,
   ArrowLeft,
@@ -137,8 +138,11 @@ export function AdminDashboardPage({
   const [authEmail, setAuthEmail] = useState('');
   const [authPassword, setAuthPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
+  const prefersReduced = useReducedMotion();
   const [authError, setAuthError] = useState<string | null>(null);
   const [authLoading, setAuthLoading] = useState(false);
+  const [authPhase, setAuthPhase] = useState<'idle' | 'loading' | 'success'>('idle');
+  const [rememberMe, setRememberMe] = useState(true);
 
   // 10 Admin Tabs
   const [activeTab, setActiveTab] = useState<
@@ -300,8 +304,10 @@ export function AdminDashboardPage({
 
   const handleAuthSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (authPhase !== 'idle') return;
     setAuthError(null);
     setAuthLoading(true);
+    setAuthPhase('loading');
 
     const emailTrimmed = authEmail.trim().toLowerCase();
     const passwordTrimmed = authPassword.trim();
@@ -309,12 +315,14 @@ export function AdminDashboardPage({
     if (emailTrimmed !== 'mushahidrafiqe744@gmail.com') {
       setAuthError('Access denied. Only authorized store admin can sign in here.');
       setAuthLoading(false);
+      setAuthPhase('idle');
       return;
     }
 
     if (!supabase) {
       setAuthError('Supabase client is not initialized.');
       setAuthLoading(false);
+      setAuthPhase('idle');
       return;
     }
 
@@ -326,22 +334,34 @@ export function AdminDashboardPage({
 
       if (signInErr || !signInData.session || !signInData.user) {
         setAuthError(signInErr?.message || 'Invalid admin email or password.');
+        setAuthLoading(false);
+        setAuthPhase('idle');
         return;
       }
 
+      setAuthPhase('success');
+      setAuthLoading(false);
       setAuthPassword('');
-      onLogin(
-        {
-          name:
-            (signInData.user.user_metadata?.full_name as string) || 'Mushahid Rafiqe',
-          email: signInData.user.email || emailTrimmed,
-        },
-        signInData.session.access_token
-      );
+
+      const loggedUser = {
+        name:
+          (signInData.user.user_metadata?.full_name as string) || 'Mushahid Rafiqe',
+        email: signInData.user.email || emailTrimmed,
+      };
+      const accessToken = signInData.session.access_token;
+
+      if (prefersReduced) {
+        onLogin(loggedUser, accessToken);
+      } else {
+        window.setTimeout(() => {
+          onLogin(loggedUser, accessToken);
+          setAuthPhase('idle');
+        }, 680);
+      }
     } catch {
       setAuthError('Unable to reach Supabase authentication server. Please check your connection.');
-    } finally {
       setAuthLoading(false);
+      setAuthPhase('idle');
     }
   };
 
@@ -873,11 +893,24 @@ export function AdminDashboardPage({
                 </p>
               </div>
 
-              {authError && (
-                <div className="mb-5 p-3.5 rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 text-xs text-red-600 dark:text-red-300 font-medium leading-relaxed">
-                  {authError}
-                </div>
-              )}
+              <AnimatePresence mode="wait">
+                {authError && (
+                  <motion.div
+                    key={authError}
+                    initial={prefersReduced ? { opacity: 0 } : { opacity: 0, x: -8 }}
+                    animate={
+                      prefersReduced
+                        ? { opacity: 1 }
+                        : { opacity: 1, x: [0, -6, 6, -4, 4, 0] }
+                    }
+                    exit={{ opacity: 0, y: -4 }}
+                    transition={{ duration: 0.36 }}
+                    className="mb-5 p-3.5 rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 text-xs text-red-600 dark:text-red-300 font-medium leading-relaxed"
+                  >
+                    {authError}
+                  </motion.div>
+                )}
+              </AnimatePresence>
 
               <form onSubmit={handleAuthSubmit} className="space-y-4">
                 <div>
@@ -886,10 +919,11 @@ export function AdminDashboardPage({
                     <input
                       type="email"
                       required
+                      disabled={authPhase !== 'idle'}
                       value={authEmail}
                       onChange={(e) => setAuthEmail(e.target.value)}
                       placeholder="Admin Email"
-                      className="w-full pl-10 pr-4 py-3 text-sm border border-gray-300 dark:border-emerald-800 rounded-xl bg-white dark:bg-[#13241b] text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#074d1b]"
+                      className="w-full pl-10 pr-4 py-3 text-sm border border-gray-300 dark:border-emerald-800 rounded-xl bg-white dark:bg-[#13241b] text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#074d1b] transition-shadow disabled:opacity-75"
                     />
                   </div>
                 </div>
@@ -900,27 +934,77 @@ export function AdminDashboardPage({
                     <input
                       type={showPassword ? 'text' : 'password'}
                       required
+                      disabled={authPhase !== 'idle'}
                       value={authPassword}
                       onChange={(e) => setAuthPassword(e.target.value)}
                       placeholder="Password"
-                      className="w-full pl-10 pr-10 py-3 text-sm border border-gray-300 dark:border-emerald-800 rounded-xl bg-white dark:bg-[#13241b] text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#074d1b]"
+                      className="w-full pl-10 pr-10 py-3 text-sm border border-gray-300 dark:border-emerald-800 rounded-xl bg-white dark:bg-[#13241b] text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#074d1b] transition-shadow disabled:opacity-75"
                     />
-                    <button
+                    <motion.button
+                      whileHover={{ scale: 1.12 }}
+                      whileTap={{ scale: 0.88 }}
                       type="button"
                       onClick={() => setShowPassword((v) => !v)}
                       aria-label={showPassword ? 'Hide password' : 'Show password'}
-                      className="absolute right-3.5 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-700 dark:hover:text-white cursor-pointer"
+                      className="absolute right-3.5 top-1/2 -translate-y-1/2 text-gray-400 hover:text-[#074d1b] dark:hover:text-[#facc15] cursor-pointer transition-colors"
                     >
-                      {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                    </button>
+                      <AnimatePresence mode="wait" initial={false}>
+                        {showPassword ? (
+                          <motion.span
+                            key="eye-off"
+                            initial={{ opacity: 0, scale: 0.75, rotate: -15 }}
+                            animate={{ opacity: 1, scale: 1, rotate: 0 }}
+                            exit={{ opacity: 0, scale: 0.75, rotate: 15 }}
+                            transition={{ duration: 0.16 }}
+                            className="block"
+                          >
+                            <EyeOff className="w-4 h-4" />
+                          </motion.span>
+                        ) : (
+                          <motion.span
+                            key="eye-on"
+                            initial={{ opacity: 0, scale: 0.75, rotate: 15 }}
+                            animate={{ opacity: 1, scale: 1, rotate: 0 }}
+                            exit={{ opacity: 0, scale: 0.75, rotate: -15 }}
+                            transition={{ duration: 0.16 }}
+                            className="block"
+                          >
+                            <Eye className="w-4 h-4" />
+                          </motion.span>
+                        )}
+                      </AnimatePresence>
+                    </motion.button>
                   </div>
                 </div>
 
                 <div className="flex items-center justify-between text-xs text-gray-600 dark:text-emerald-300/80 pt-1">
-                  <label className="flex items-center gap-2 cursor-pointer">
-                    <input type="checkbox" defaultChecked className="rounded text-[#074d1b] focus:ring-[#074d1b]" />
+                  <button
+                    type="button"
+                    role="checkbox"
+                    aria-checked={rememberMe}
+                    onClick={() => setRememberMe((v) => !v)}
+                    className="flex items-center gap-2 cursor-pointer select-none group"
+                  >
+                    <motion.span
+                      animate={{
+                        backgroundColor: rememberMe ? '#074d1b' : 'transparent',
+                        borderColor: rememberMe ? '#074d1b' : '#9ca3af',
+                        scale: rememberMe ? [1, 1.14, 1] : 1,
+                      }}
+                      transition={{ duration: 0.22 }}
+                      className="w-4 h-4 rounded flex items-center justify-center border transition-colors"
+                    >
+                      <svg viewBox="0 0 16 16" className="w-3 h-3 fill-none stroke-white stroke-[2.4]" strokeLinecap="round" strokeLinejoin="round">
+                        <motion.path
+                          d="M3.5 8.5L6.5 11.5L12.5 4.5"
+                          initial={false}
+                          animate={{ pathLength: rememberMe ? 1 : 0, opacity: rememberMe ? 1 : 0 }}
+                          transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
+                        />
+                      </svg>
+                    </motion.span>
                     <span>Remember Me</span>
-                  </label>
+                  </button>
                   <button
                     type="button"
                     onClick={() => onNotify('Please contact the store administrator to reset your admin password.')}
@@ -930,14 +1014,97 @@ export function AdminDashboardPage({
                   </button>
                 </div>
 
-                <button
-                  type="submit"
-                  disabled={authLoading}
-                  className="w-full py-3.5 px-4 rounded-xl bg-[#074d1b] hover:bg-[#053b14] active:scale-[0.99] text-white font-bold text-sm flex items-center justify-center gap-2 transition-all shadow-lg hover:shadow-emerald-900/20 cursor-pointer disabled:opacity-60"
-                >
-                  <span>{authLoading ? 'Verifying Credentials...' : 'Sign In'}</span>
-                  <span className="text-amber-400 font-bold">→</span>
-                </button>
+                {/* Morphing Sign-In Button: Full Pill -> Rotating Spinner Circle -> Checkmark Circle */}
+                <div className="flex justify-center pt-1">
+                  <motion.button
+                    type="submit"
+                    disabled={authLoading || authPhase !== 'idle'}
+                    layout
+                    initial={false}
+                    animate={{
+                      width: authPhase === 'idle' ? '100%' : '48px',
+                      height: '48px',
+                      borderRadius: authPhase === 'idle' ? '12px' : '9999px',
+                      backgroundColor:
+                        authPhase === 'success'
+                          ? '#065f46'
+                          : authPhase === 'loading'
+                          ? '#04371d'
+                          : '#074d1b',
+                    }}
+                    whileHover={authPhase === 'idle' ? { scale: 1.015, y: -1 } : undefined}
+                    whileTap={authPhase === 'idle' ? { scale: 0.97 } : undefined}
+                    transition={{
+                      width: { duration: prefersReduced ? 0.15 : 0.38, ease: [0.22, 1, 0.36, 1] },
+                      borderRadius: { duration: 0.32, ease: [0.22, 1, 0.36, 1] },
+                      backgroundColor: { duration: 0.28 },
+                    }}
+                    className="relative overflow-hidden text-white font-bold text-sm flex items-center justify-center shadow-lg hover:shadow-emerald-900/25 cursor-pointer disabled:cursor-default"
+                  >
+                    <AnimatePresence mode="wait" initial={false}>
+                      {authPhase === 'idle' && (
+                        <motion.span
+                          key="sign-in-label"
+                          initial={{ opacity: 0, y: 6 }}
+                          animate={{ opacity: 1, y: 0 }}
+                          exit={{ opacity: 0, scale: 0.85 }}
+                          transition={{ duration: 0.18 }}
+                          className="inline-flex items-center justify-center gap-2 whitespace-nowrap px-4"
+                        >
+                          <span>Sign In</span>
+                          <span className="text-amber-400 font-bold">→</span>
+                        </motion.span>
+                      )}
+
+                      {authPhase === 'loading' && (
+                        <motion.span
+                          key="sign-in-spinner"
+                          initial={{ opacity: 0, scale: 0.6 }}
+                          animate={{ opacity: 1, scale: 1 }}
+                          exit={{ opacity: 0, scale: 0.6 }}
+                          transition={{ duration: 0.2 }}
+                          className="relative w-7 h-7 flex items-center justify-center"
+                        >
+                          <motion.span
+                            animate={{ rotate: 360 }}
+                            transition={{ repeat: Infinity, duration: 0.85, ease: 'linear' }}
+                            className="w-6 h-6 rounded-full border-2 border-emerald-300/25 border-t-[#facc15] border-r-emerald-300 block"
+                          />
+                        </motion.span>
+                      )}
+
+                      {authPhase === 'success' && (
+                        <motion.span
+                          key="sign-in-success"
+                          initial={{ opacity: 0, scale: 0.6 }}
+                          animate={{ opacity: 1, scale: [0.85, 1.12, 1] }}
+                          transition={{ duration: 0.36, ease: [0.22, 1, 0.36, 1] }}
+                          className="relative flex items-center justify-center"
+                        >
+                          <motion.span
+                            initial={{ scale: 0.6, opacity: 0.7 }}
+                            animate={{ scale: 1.9, opacity: 0 }}
+                            transition={{ duration: 0.55, ease: 'easeOut' }}
+                            className="absolute inset-0 rounded-full border-2 border-[#facc15]"
+                          />
+                          <svg
+                            viewBox="0 0 24 24"
+                            className="w-6 h-6 fill-none stroke-[#facc15] stroke-[2.8]"
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                          >
+                            <motion.path
+                              d="M5 13l4 4L19 7"
+                              initial={{ pathLength: 0 }}
+                              animate={{ pathLength: 1 }}
+                              transition={{ duration: 0.34, ease: [0.22, 1, 0.36, 1] }}
+                            />
+                          </svg>
+                        </motion.span>
+                      )}
+                    </AnimatePresence>
+                  </motion.button>
+                </div>
               </form>
 
               <div className="relative my-6 text-center">
