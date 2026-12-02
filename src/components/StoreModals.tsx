@@ -37,6 +37,8 @@ import {
 import type { SavedCustomerAddress } from './CustomerDashboardPage';
 import { EASE_PREMIUM } from './MotionPrimitives';
 import { FlightSourceRect, useRollingPrice } from './FlyingProductOverlay';
+import { LivePackageTrackerCard } from './LivePackageTrackerCard';
+import { ThermalReceiptPrinter } from './ThermalReceiptPrinter';
 import {
   validateCoupon,
   CategoryRecord,
@@ -829,7 +831,7 @@ export function CartDrawer({
 
   return (
     <AnimatePresence>
-      {isOpen && activeTab === 'bag' && step === 'checkout' && (
+      {isOpen && activeTab === 'bag' && (step === 'checkout' || step === 'success') && (
         <motion.div
           key="checkout-backdrop"
           initial={{ opacity: 0 }}
@@ -849,13 +851,13 @@ export function CartDrawer({
             onClick={(e) => e.stopPropagation()}
           >
           {/* Top Brand & Navigation Header */}
-          <div className="px-6 sm:px-8 pt-5 pb-4 border-b border-gray-100 space-y-3">
+          <div className="px-6 sm:px-8 pt-5 pb-4 border-b border-gray-100 dark:border-emerald-900/60 space-y-3">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2">
                 <div className="w-7 h-7 rounded-lg bg-[#054223] text-[#dcb555] flex items-center justify-center">
                   <Leaf className="w-4 h-4" />
                 </div>
-                <span className="font-extrabold text-sm sm:text-base tracking-wider text-gray-900 uppercase">
+                <span className="font-extrabold text-sm sm:text-base tracking-wider text-gray-900 dark:text-white uppercase">
                   Karar Matab
                 </span>
               </div>
@@ -869,27 +871,117 @@ export function CartDrawer({
               </button>
             </div>
 
-            <div className="flex items-center justify-between text-xs">
-              <button
-                type="button"
-                onClick={() => {
-                  setStep('cart');
-                  setCheckoutStep(1);
-                  setError('');
-                }}
-                className="inline-flex items-center gap-1.5 font-semibold text-[#074d1b] hover:underline cursor-pointer"
-              >
-                <ArrowLeft className="w-3.5 h-3.5" />
-                <span>Back to Cart</span>
-              </button>
-              <span className="inline-flex items-center gap-1.5 text-gray-500 font-medium">
-                <Lock className="w-3.5 h-3.5 text-[#074d1b]" />
-                <span>Secure Checkout</span>
-              </span>
-            </div>
+            {step === 'checkout' ? (
+              <div className="flex items-center justify-between text-xs">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setStep('cart');
+                    setCheckoutStep(1);
+                    setError('');
+                  }}
+                  className="inline-flex items-center gap-1.5 font-semibold text-[#074d1b] dark:text-[#facc15] hover:underline cursor-pointer"
+                >
+                  <ArrowLeft className="w-3.5 h-3.5" />
+                  <span>Back to Cart</span>
+                </button>
+                <span className="inline-flex items-center gap-1.5 text-gray-500 dark:text-emerald-200/70 font-medium">
+                  <Lock className="w-3.5 h-3.5 text-[#074d1b] dark:text-emerald-400" />
+                  <span>Secure Checkout</span>
+                </span>
+              </div>
+            ) : null}
           </div>
 
-          {/* Main 2-Column Checkout Body */}
+          {step === 'success' && completedOrder ? (() => {
+            const liveCompletedOrder =
+              orders.find((o) => o.orderId === completedOrder.orderId) || completedOrder;
+            const isLocked = Boolean(liveCompletedOrder.awaitingConfirmation);
+            const liveStage =
+              liveCompletedOrder.status === 'Delivered'
+                ? 3
+                : liveCompletedOrder.status === 'Dispatched'
+                ? 2
+                : liveCompletedOrder.status === 'Preparing Herbal Pack'
+                ? 1
+                : 0;
+            return (
+              <div className="px-6 sm:px-8 py-6 space-y-6">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full text-[11px] font-bold mb-2 border bg-[#eef8eb] dark:bg-emerald-950/70 border-[#cde6d1] dark:border-emerald-800 text-[#054223] dark:text-[#facc15]">
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                      <span>
+                        {isLocked ? 'Order Submitted · Pending Admin Confirmation' : 'Order Confirmed'}
+                      </span>
+                    </div>
+                    <h2 className="font-display text-2xl font-extrabold text-gray-900 dark:text-white tracking-tight">
+                      Order #{liveCompletedOrder.orderId}
+                    </h2>
+                    <p className="text-xs sm:text-sm text-gray-600 dark:text-emerald-100/75 mt-1">
+                      JazakAllah Khair, <strong className="text-gray-900 dark:text-white">{liveCompletedOrder.customerName}</strong> ({submittedPaymentLabel}).{' '}
+                      {isLocked
+                        ? 'Your live parcel tracking and thermal receipt will advance once Admin confirms.'
+                        : 'Your order is confirmed and your receipt is ready! Admin will update packing, courier dispatch, and delivery steps next.'}
+                    </p>
+                  </div>
+
+                  <div className="flex items-center gap-2.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const id = liveCompletedOrder.orderId;
+                        resetAndClose();
+                        onTrackOrder(id);
+                      }}
+                      className="px-4 py-2.5 rounded-full border border-[#074d1b] dark:border-emerald-700 text-[#074d1b] dark:text-[#facc15] hover:bg-[#f2faf4] dark:hover:bg-emerald-950/60 font-bold text-xs cursor-pointer transition-colors"
+                    >
+                      Open Track Page →
+                    </button>
+                    <button
+                      type="button"
+                      onClick={resetAndClose}
+                      className="px-4 py-2.5 rounded-full bg-[#074d1b] hover:bg-[#053b14] text-white font-bold text-xs cursor-pointer transition-colors"
+                    >
+                      Continue Shopping
+                    </button>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-end">
+                  <LivePackageTrackerCard
+                    orderId={liveCompletedOrder.orderId}
+                    brandLabel="Karar Matab"
+                    productTitle={
+                      liveCompletedOrder.items?.[0]?.name
+                        ? `${liveCompletedOrder.items[0].name}${liveCompletedOrder.items.length > 1 ? ` + ${liveCompletedOrder.items.length - 1} more` : ''}`
+                        : `Order #${liveCompletedOrder.orderId}`
+                    }
+                    productImage={liveCompletedOrder.items?.[0]?.image || '/images/logo-leaf.png'}
+                    liveStage={liveStage}
+                    isAwaitingAdmin={isLocked}
+                    isCancelled={liveCompletedOrder.status === 'Cancelled'}
+                    courierName={liveCompletedOrder.courierPartner || 'TCS / Leopards Courier'}
+                    trackingNumber={liveCompletedOrder.trackingNumber}
+                    city={liveCompletedOrder.city}
+                    recipientName={liveCompletedOrder.customerName}
+                    onRefresh={() => {
+                      const id = liveCompletedOrder.orderId;
+                      resetAndClose();
+                      onTrackOrder(id);
+                    }}
+                  />
+
+                  <ThermalReceiptPrinter
+                    order={liveCompletedOrder}
+                    locked={isLocked}
+                    autoPrint={!isLocked}
+                    autoPrintOnUnlock={true}
+                  />
+                </div>
+              </div>
+            );
+          })() : (
           <div className="px-6 sm:px-8 py-6 grid grid-cols-1 lg:grid-cols-[1.2fr_0.95fr] gap-8 items-start">
             {/* Left Column: Multi-step Checkout Form */}
             <div>
@@ -1571,11 +1663,12 @@ export function CartDrawer({
               </div>
             </div>
           </div>
+          )}
         </motion.div>
       </motion.div>
       )}
 
-      {isOpen && !(activeTab === 'bag' && step === 'checkout') && (
+      {isOpen && !(activeTab === 'bag' && (step === 'checkout' || step === 'success')) && (
         <motion.div
           key="drawer-backdrop"
           initial={{ opacity: 0 }}
@@ -1939,46 +2032,38 @@ export function CartDrawer({
               </>
             )}
 
-            {step === 'success' && completedOrder && (
-              <div className="flex-1 p-6 flex flex-col items-center justify-center text-center bg-white overflow-y-auto">
-                <div className="w-14 h-14 rounded-full bg-[#e6f3ea] text-[#115e30] flex items-center justify-center mb-4">
-                  <CheckCircle2 className="w-7 h-7" />
+            {step === 'success' && completedOrder && (() => {
+              const liveCompletedOrder =
+                orders.find((o) => o.orderId === completedOrder.orderId) || completedOrder;
+              const isLocked = Boolean(liveCompletedOrder.awaitingConfirmation);
+              return (
+              <div className="flex-1 p-5 flex flex-col items-center text-center bg-white overflow-y-auto">
+                <div className="w-12 h-12 rounded-full bg-[#e6f3ea] text-[#115e30] flex items-center justify-center mb-3 shrink-0">
+                  <CheckCircle2 className="w-6 h-6" />
                 </div>
-                <h3 className="text-xl font-extrabold text-[#053519] tracking-tight">
-                  Order #{completedOrder.orderId} Confirmed
+                <h3 className="text-lg font-extrabold text-[#053519] tracking-tight">
+                  Order #{liveCompletedOrder.orderId} {isLocked ? 'Submitted' : 'Confirmed'}
                 </h3>
-                <p className="text-xs text-gray-600 mt-2 max-w-[300px] leading-relaxed">
-                  JazakAllah Khair, <strong className="text-gray-900">{completedOrder.customerName}</strong>! Your
-                  pure Unani remedies are queued for dispatch to{' '}
-                  <strong className="text-gray-900">{completedOrder.city}</strong>.
+                <p className="text-xs text-gray-600 mt-1 max-w-[300px] leading-relaxed">
+                  JazakAllah Khair, <strong className="text-gray-900">{liveCompletedOrder.customerName}</strong>! ({submittedPaymentLabel}) Once Admin confirms your order for{' '}
+                  <strong className="text-gray-900">{liveCompletedOrder.city}</strong>, your receipt &amp; tracking will advance automatically.
                 </p>
 
-                <div className="w-full mt-6 p-4 rounded-xl bg-[#faf6ec] border border-[#ece2c8] text-xs space-y-2.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-gray-600">Payment Method:</span>
-                    <span className="font-bold text-gray-900 text-right">{submittedPaymentLabel}</span>
-                  </div>
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-gray-600">Contact Number:</span>
-                    <span className="font-bold text-gray-900">{completedOrder.phone}</span>
-                  </div>
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-gray-600">Shipping:</span>
-                    <span className="font-bold text-gray-900">Express Courier</span>
-                  </div>
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-gray-600">Total Payable:</span>
-                    <span className="font-bold text-gray-900 tabular-nums">
-                      Rs. {completedOrder.total.toLocaleString()}
-                    </span>
-                  </div>
+                <div className="w-full mt-4">
+                  <ThermalReceiptPrinter
+                    order={liveCompletedOrder}
+                    locked={isLocked}
+                    autoPrint={!isLocked}
+                    autoPrintOnUnlock={true}
+                    compact={true}
+                  />
                 </div>
 
-                <div className="grid grid-cols-2 gap-3 w-full mt-5">
+                <div className="grid grid-cols-2 gap-3 w-full mt-4 shrink-0">
                   <button
                     type="button"
                     onClick={() => {
-                      const id = completedOrder.orderId;
+                      const id = liveCompletedOrder.orderId;
                       resetAndClose();
                       onTrackOrder(id);
                     }}
@@ -1995,7 +2080,8 @@ export function CartDrawer({
                   </button>
                 </div>
               </div>
-            )}
+              );
+            })()}
           </>
         )}
 
@@ -2931,23 +3017,29 @@ export function UtilityModal({
                 </button>
               </form>
               {matchedOrder ? (
-                <div className="p-4 rounded-xl bg-[#f3fbf1] border border-[#c7e8bd] space-y-2">
-                  <div className="flex items-center justify-between">
-                    <span className="font-bold text-[#054223] flex items-center gap-1.5">
-                      <PackageCheck className="w-4 h-4" />
-                      {matchedOrder.orderId}
-                    </span>
-                    <span className="text-xs font-bold px-2.5 py-0.5 rounded-full bg-[#074d1b] text-white">
-                      {matchedOrder.status}
-                    </span>
-                  </div>
-                  <p className="text-xs text-gray-600">
-                    Recipient: {matchedOrder.customerName} · {matchedOrder.city}
-                  </p>
-                  <p className="text-xs font-semibold text-gray-800 tabular-nums">
-                    Total (COD): PKR {matchedOrder.total.toLocaleString()}
-                  </p>
-                </div>
+                <LivePackageTrackerCard
+                  orderId={matchedOrder.orderId}
+                  brandLabel="Karar Matab"
+                  productTitle={matchedOrder.items?.[0]?.name || `Order #${matchedOrder.orderId}`}
+                  productImage={matchedOrder.items?.[0]?.image || '/images/logo-leaf.png'}
+                  liveStage={
+                    matchedOrder.status === 'Delivered'
+                      ? 3
+                      : matchedOrder.status === 'Dispatched'
+                      ? 2
+                      : matchedOrder.status === 'Preparing Herbal Pack'
+                      ? 1
+                      : 0
+                  }
+                  isAwaitingAdmin={Boolean(matchedOrder.awaitingConfirmation)}
+                  isCancelled={matchedOrder.status === 'Cancelled'}
+                  courierName={matchedOrder.courierPartner || 'TCS / Leopards Courier'}
+                  trackingNumber={matchedOrder.trackingNumber}
+                  city={matchedOrder.city}
+                  recipientName={matchedOrder.customerName}
+                  busy={modalTrackBusy}
+                  onRefresh={() => void handleModalTrack()}
+                />
               ) : (
                 <p className="text-xs text-gray-500">
                   Place an order through the cart to receive your live tracking ID, or enter your order ID above.

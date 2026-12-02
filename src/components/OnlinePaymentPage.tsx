@@ -21,6 +21,9 @@ import {
 } from './StoreModals';
 import { formatStorePrice } from '../data/products';
 import { AmbientBotanicalBackdrop, EASE_PREMIUM, MaskedTextReveal } from './MotionPrimitives';
+import { ThermalReceiptPrinter } from './ThermalReceiptPrinter';
+import { supabase } from '../lib/supabase';
+import { trackSupabaseOrder } from '../lib/supabaseService';
 
 export type OnlinePaymentMethodId = 'jazzcash' | 'easypaisa' | 'bank' | 'card';
 
@@ -106,6 +109,28 @@ export function OnlinePaymentPage({
     if (draft?.city) setCity(draft.city);
     if (draft?.address) setAddress(draft.address);
   }, [draft]);
+
+  useEffect(() => {
+    const orderId = confirmed?.order.orderId;
+    if (!orderId || !supabase) return;
+    const channel = supabase
+      .channel(`payment-confirm-${orderId}`)
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'orders' },
+        () => {
+          void trackSupabaseOrder(orderId).then((updated) => {
+            if (updated) {
+              setConfirmed((prev) => (prev ? { ...prev, order: updated } : prev));
+            }
+          });
+        }
+      )
+      .subscribe();
+    return () => {
+      supabase?.removeChannel(channel);
+    };
+  }, [confirmed?.order.orderId]);
 
   const methodOptions: {
     id: OnlinePaymentMethodId;
@@ -347,21 +372,14 @@ export function OnlinePaymentPage({
                 </p>
               </div>
 
-              <div className="max-w-md mx-auto rounded-xl bg-white border border-gray-200 p-4 text-xs space-y-2 text-left">
-                <div className="flex justify-between gap-2">
-                  <span className="text-gray-500">Order ID:</span>
-                  <span className="font-bold text-[#054223]">#{confirmed.order.orderId}</span>
-                </div>
-                <div className="flex justify-between gap-2">
-                  <span className="text-gray-500">Payment Method:</span>
-                  <span className="font-bold text-gray-900 text-right">{confirmed.methodLabel}</span>
-                </div>
-                <div className="flex justify-between gap-2">
-                  <span className="text-gray-500">Total Payable:</span>
-                  <span className="font-extrabold text-[#054223] tabular-nums">
-                    Rs. {confirmed.order.total.toLocaleString()}
-                  </span>
-                </div>
+              <div className="max-w-sm mx-auto">
+                <ThermalReceiptPrinter
+                  order={confirmed.order}
+                  locked={Boolean(confirmed.order.awaitingConfirmation)}
+                  autoPrint={!confirmed.order.awaitingConfirmation}
+                  autoPrintOnUnlock={true}
+                  compact={true}
+                />
               </div>
 
               <div className="flex flex-wrap items-center justify-center gap-3 pt-1">

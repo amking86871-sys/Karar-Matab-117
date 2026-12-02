@@ -58,6 +58,8 @@ import {
   StaggerGrid,
   StaggerItem,
 } from './MotionPrimitives';
+import { LivePackageTrackerCard } from './LivePackageTrackerCard';
+import { ThermalReceiptPrinter } from './ThermalReceiptPrinter';
 
 export type SitePageId =
   | 'remedies'
@@ -1290,114 +1292,76 @@ export function SitePages({
                     </div>
                   </div>
 
-                  {/* Live 4-Step Delivery Progress */}
-                  {isCancelled ? (
-                    <div className="p-3 rounded-lg bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 flex items-center gap-2 text-xs font-semibold text-red-700 dark:text-red-300">
-                      <XCircle className="w-4 h-4 shrink-0" />
-                      <span>This order has been cancelled. Contact Karar Matab support for help.</span>
+                  {/* Animated Live Package Tracker + Admin-Gated Thermal Receipt Printer */}
+                  {isAwaitingAdmin && !isCancelled && (
+                    <div className="p-3 rounded-lg bg-amber-50 dark:bg-amber-950/35 border border-amber-300 dark:border-amber-800 flex items-center gap-2 text-xs font-semibold text-amber-900 dark:text-amber-200">
+                      <Clock className="w-4 h-4 shrink-0 text-amber-600 dark:text-amber-400" />
+                      <span>
+                        Waiting for Admin confirmation. Once Admin confirms your order, live delivery tracking advances and your thermal receipt prints automatically.
+                      </span>
                     </div>
-                  ) : (
-                    <div className="space-y-3">
-                      {isAwaitingAdmin && (
-                        <div className="p-3 rounded-lg bg-amber-50 dark:bg-amber-950/35 border border-amber-300 dark:border-amber-800 flex items-center gap-2 text-xs font-semibold text-amber-900 dark:text-amber-200">
-                          <Clock className="w-4 h-4 shrink-0 text-amber-600 dark:text-amber-400" />
-                          <span>
-                            Waiting for Admin confirmation. Once confirmed, an email update will be sent to you and Step 1 (Order Confirmed) will fill automatically.
-                          </span>
-                        </div>
-                      )}
-                      {/* Animated Progress Bar */}
-                      <div className="w-full h-1.5 bg-white dark:bg-[#0b1610] rounded-full overflow-hidden border border-[#c7e8bd] dark:border-emerald-900">
-                        <motion.div
-                          initial={{ width: 0 }}
-                          animate={{ width: `${progressPct}%` }}
-                          transition={{ duration: 0.5, ease: EASE_PREMIUM }}
-                          className="h-full bg-gradient-to-r from-[#074d1b] via-[#19b34a] to-[#facc15] rounded-full"
-                        />
-                      </div>
+                  )}
 
-                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                        {trackingSteps.map((step, idx) => {
-                          const StepIcon = step.icon;
-                          const completed = idx <= activeStepIndex;
-                          const current = idx === activeStepIndex;
-                          const isSelected = idx === focusedStepIdx;
-                          return (
-                            <button
-                              key={step.key}
-                              type="button"
-                              onClick={() => setSelectedStepIdx(idx)}
-                              className={`p-2.5 rounded-lg border text-center transition-all cursor-pointer relative ${
-                                current
-                                  ? 'bg-white dark:bg-[#13241b] border-[#074d1b] dark:border-[#facc15] shadow-xs'
-                                  : completed
-                                  ? 'bg-[#e3f7df] dark:bg-emerald-950/60 border-[#a8d69c] dark:border-emerald-800 hover:border-[#074d1b]'
-                                  : 'bg-white/75 dark:bg-[#0b1610]/75 border-gray-200 dark:border-emerald-950 opacity-75 hover:opacity-100 hover:border-[#a8d69c]'
-                              } ${isSelected ? 'ring-2 ring-[#074d1b]/30 dark:ring-[#facc15]/40' : ''}`}
-                            >
-                              {current && (
-                                <span
-                                  aria-hidden="true"
-                                  className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-[#19b34a] animate-ping"
-                                />
-                              )}
-                              <StepIcon
-                                className={`w-4 h-4 mx-auto mb-1 ${
-                                  completed
-                                    ? 'text-[#074d1b] dark:text-[#facc15]'
-                                    : 'text-gray-400'
-                                }`}
-                              />
-                              <p
-                                className={`text-[11px] font-bold leading-tight ${
-                                  completed
-                                    ? 'text-[#054223] dark:text-white'
-                                    : 'text-gray-500 dark:text-gray-400'
-                                }`}
-                              >
-                                {step.label}
-                              </p>
-                              <span
-                                className={`mt-1 inline-block text-[9.5px] font-bold px-1.5 py-0.5 rounded-full ${
-                                  current
-                                    ? 'bg-[#074d1b] text-[#facc15]'
-                                    : completed
-                                    ? 'bg-[#c7e8bd] text-[#054223]'
-                                    : 'bg-gray-100 dark:bg-emerald-950 text-gray-500 dark:text-gray-400'
-                                }`}
-                              >
-                                {current ? 'Active Now' : completed ? 'Completed' : 'Pending'}
-                              </span>
-                            </button>
-                          );
-                        })}
-                      </div>
+                  <div className="py-2 grid grid-cols-1 md:grid-cols-2 gap-4 items-end">
+                    <LivePackageTrackerCard
+                      orderId={matched.orderId}
+                      brandLabel="Karar Matab"
+                      productTitle={
+                        matched.items?.[0]?.name
+                          ? `${matched.items[0].name}${matched.items.length > 1 ? ` + ${matched.items.length - 1} more` : ''}`
+                          : `Herbal Order #${matched.orderId}`
+                      }
+                      productImage={matched.items?.[0]?.image || catalog[0]?.image || '/images/logo-leaf.png'}
+                      updatedLabel={
+                        matched.updatedAt
+                          ? `Updated ${new Date(matched.updatedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
+                          : 'Updated just now'
+                      }
+                      liveStage={Math.max(0, activeStepIndex)}
+                      isAwaitingAdmin={isAwaitingAdmin}
+                      isCancelled={isCancelled}
+                      courierName={matched.courierPartner || 'TCS / Leopards Courier'}
+                      trackingNumber={matched.trackingNumber}
+                      city={matched.city}
+                      recipientName={matched.customerName}
+                      busy={trackingLookupBusy}
+                      onRefresh={() => void runOrderLookup(matched.orderId)}
+                      onSelectStage={(idx) => setSelectedStepIdx(idx)}
+                    />
 
-                      {/* Selected Stage Live Details */}
-                      <div className="p-3 rounded-lg bg-white dark:bg-[#13241b] border border-[#c7e8bd] dark:border-emerald-800/80 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                        <div className="space-y-0.5">
-                          <p className="font-bold text-[#054223] dark:text-[#facc15]">
-                            Stage {focusedStepIdx + 1}: {focusedStep.label} —{' '}
-                            {focusedStepIdx < activeStepIndex
-                              ? 'Completed'
-                              : focusedStepIdx === activeStepIndex
-                              ? 'In Progress'
-                              : 'Upcoming'}
-                          </p>
-                          <p className="text-[11.5px] text-gray-600 dark:text-gray-300 leading-relaxed">
-                            {focusedStep.detail}
-                          </p>
-                        </div>
-                        <div className="shrink-0 text-[11px] text-gray-600 dark:text-gray-300 sm:text-right">
-                          <p className="font-bold text-[#054223] dark:text-emerald-300">
-                            {matched.courierPartner || 'TCS / Leopards Courier'}
-                          </p>
-                          <p>
-                            {matched.trackingNumber
-                              ? `AWB: ${matched.trackingNumber}`
-                              : `Est. Delivery: 2–4 Working Days`}
-                          </p>
-                        </div>
+                    <ThermalReceiptPrinter
+                      order={matched}
+                      locked={isAwaitingAdmin || isCancelled}
+                      autoPrint={!isAwaitingAdmin && !isCancelled}
+                      autoPrintOnUnlock={true}
+                    />
+                  </div>
+
+                  {/* Selected Stage Live Details */}
+                  {!isCancelled && (
+                    <div className="p-3 rounded-lg bg-white dark:bg-[#13241b] border border-[#c7e8bd] dark:border-emerald-800/80 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                      <div className="space-y-0.5">
+                        <p className="font-bold text-[#054223] dark:text-[#facc15]">
+                          Stage {focusedStepIdx + 1}: {focusedStep.label} —{' '}
+                          {focusedStepIdx < activeStepIndex
+                            ? 'Completed'
+                            : focusedStepIdx === activeStepIndex
+                            ? 'In Progress'
+                            : 'Upcoming'}
+                        </p>
+                        <p className="text-[11.5px] text-gray-600 dark:text-gray-300 leading-relaxed">
+                          {focusedStep.detail}
+                        </p>
+                      </div>
+                      <div className="shrink-0 text-[11px] text-gray-600 dark:text-gray-300 sm:text-right">
+                        <p className="font-bold text-[#054223] dark:text-emerald-300">
+                          {matched.courierPartner || 'TCS / Leopards Courier'}
+                        </p>
+                        <p>
+                          {matched.trackingNumber
+                            ? `AWB: ${matched.trackingNumber}`
+                            : `Est. Delivery: 2–4 Working Days`}
+                        </p>
                       </div>
                     </div>
                   )}
@@ -1453,10 +1417,58 @@ export function SitePages({
                   )}
                 </div>
               ) : (
-                <div className="mt-5 p-4 rounded-xl bg-[#fef4d0]/70 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 text-xs text-gray-700 dark:text-amber-100">
-                  {trackingSearched && trackInput.trim()
-                    ? `No order found matching "${trackInput.trim()}". Please check your Order ID (e.g. KM-3497) and try again.`
-                    : 'No orders found yet. Enter your Order ID above or place an order through your shopping basket to generate a live tracking number!'}
+                <div className="mt-5 space-y-5">
+                  <div className="p-3.5 rounded-xl bg-[#fef4d0]/70 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 text-xs text-gray-700 dark:text-amber-100">
+                    {trackingSearched && trackInput.trim()
+                      ? `No order found matching "${trackInput.trim()}". Please check your Order ID (e.g. KM-3497) and try again.`
+                      : 'Enter your Order ID above to view your order, or preview how live Cash on Delivery tracking works below:'}
+                  </div>
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-end">
+                    <LivePackageTrackerCard
+                      orderId="KM-3497"
+                      brandLabel="Karar Matab"
+                      productTitle={catalog[0]?.name || 'Pure Shilajit Resin, 30g'}
+                      productImage={catalog[0]?.image || '/images/logo-leaf.png'}
+                      updatedLabel="Live tracking preview · Click steps or Track package"
+                      liveStage={0}
+                      courierName="TCS Courier"
+                      trackingNumber="KM 4482 9917"
+                      city="Lahore"
+                      recipientName="Customer"
+                      autoDemo={true}
+                    />
+                    <ThermalReceiptPrinter
+                      order={{
+                        orderId: 'KM-3497',
+                        customerName: 'Muhammad Bilal',
+                        phone: '0300-1234567',
+                        address: 'Johar Town',
+                        city: 'Lahore',
+                        paymentMethod: 'Cash on Delivery',
+                        items: [
+                          {
+                            id: catalog[0]?.id || 'shilajit',
+                            name: catalog[0]?.name || 'Pure Shilajit Resin',
+                            price: catalog[0]?.price || 1850,
+                            image: catalog[0]?.image || '/images/logo-leaf.png',
+                            quantity: 1,
+                          },
+                          {
+                            id: catalog[1]?.id || 'capsule',
+                            name: catalog[1]?.name || 'Herbal Vitality Pack',
+                            price: catalog[1]?.price || 950,
+                            image: catalog[1]?.image || '/images/logo-leaf.png',
+                            quantity: 1,
+                          },
+                        ],
+                        total: (catalog[0]?.price || 1850) + (catalog[1]?.price || 950),
+                        createdAt: new Date().toISOString(),
+                        status: 'Confirmed',
+                      }}
+                      locked={false}
+                      autoPrint={false}
+                    />
+                  </div>
                 </div>
               )}
             </div>

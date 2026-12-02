@@ -109,35 +109,130 @@
   animation: headingGlowSweepRight 2.4s cubic-bezier(0.4, 0, 0.2, 1) infinite;
 }
 
-/* Attractive sheen hover sweep for primary herbal & gold CTA buttons */
-.btn-sheen {
-  position: relative;
-  overflow: hidden;
-  transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 250ms ease, background-color 180ms ease;
+/* ========================================================================== */
+/*                DYNAMIC RUNNING COLOR ANIMATION FOR BUTTONS                */
+/* ========================================================================== */
+
+@keyframes buttonColorFlow {
+  0% {
+    background-position: 0% 50%;
+  }
+  100% {
+    background-position: 200% 50%;
+  }
 }
 
+@keyframes buttonContinuousLightRun {
+  0% {
+    transform: translateX(-140%) skewX(-18deg);
+    opacity: 0.12;
+  }
+  38% {
+    opacity: 0.9;
+  }
+  68% {
+    transform: translateX(160%) skewX(-18deg);
+    opacity: 0.9;
+  }
+  100% {
+    transform: translateX(160%) skewX(-18deg);
+    opacity: 0.12;
+  }
+}
+
+@keyframes buttonBorderColorRun {
+  0% {
+    filter: hue-rotate(0deg);
+  }
+  50% {
+    filter: hue-rotate(42deg);
+  }
+  100% {
+    filter: hue-rotate(0deg);
+  }
+}
+
+/* All primary herbal buttons: running emerald, leaf green, lime, gold, and jade stream */
+.btn-sheen,
+button.btn-sheen,
+button[type="submit"] {
+  position: relative;
+  overflow: hidden;
+  background-image: linear-gradient(
+    115deg,
+    #053b14 0%,
+    #0a5423 16%,
+    #16a34a 32%,
+    #22c55e 48%,
+    #a3e635 62%,
+    #15803d 78%,
+    #053b14 100%
+  ) !important;
+  background-size: 240% 100% !important;
+  animation: buttonColorFlow 3.6s linear infinite !important;
+  color: #ffffff !important;
+  transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 250ms ease !important;
+}
+
+/* Gold / amber buttons */
+.btn-sheen[class*="bg-[#facc15]"],
+.btn-sheen[class*="bg-[#dcb555]"],
+.btn-sheen[class*="bg-[#eab308]"],
+.btn-sheen[class*="bg-yellow"],
+.btn-sheen[class*="bg-amber"] {
+  background-image: linear-gradient(
+    115deg,
+    #92400e 0%,
+    #d97706 18%,
+    #facc15 36%,
+    #fef08a 52%,
+    #a3e635 68%,
+    #eab308 84%,
+    #92400e 100%
+  ) !important;
+  color: #142611 !important;
+}
+
+/* WhatsApp & bright emerald buttons */
+.btn-sheen[class*="bg-[#1db344]"],
+.btn-sheen[class*="bg-[#1ec856]"],
+.btn-sheen[class*="bg-[#25d366]"],
+.btn-sheen[class*="bg-emerald-500"],
+.btn-sheen[class*="bg-green-500"] {
+  background-image: linear-gradient(
+    115deg,
+    #0d7a2f 0%,
+    #16a34a 20%,
+    #22c55e 40%,
+    #4ade80 56%,
+    #a3e635 72%,
+    #1db344 86%,
+    #0d7a2f 100%
+  ) !important;
+  color: #ffffff !important;
+}
+
+/* Continuous running luminous light wave across every button */
 .btn-sheen::after {
   content: '';
   position: absolute;
   inset: 0;
-  transform: translateX(-110%) skewX(-18deg);
   background: linear-gradient(
     90deg,
     transparent 0%,
-    rgba(255, 255, 255, 0.3) 50%,
+    rgba(255, 255, 255, 0.05) 20%,
+    rgba(255, 255, 255, 0.42) 50%,
+    rgba(255, 255, 255, 0.05) 80%,
     transparent 100%
   );
-  transition: transform 550ms cubic-bezier(0.22, 1, 0.36, 1);
+  animation: buttonContinuousLightRun 2.6s cubic-bezier(0.4, 0, 0.2, 1) infinite;
   pointer-events: none;
-}
-
-.btn-sheen:hover::after {
-  transform: translateX(115%) skewX(-18deg);
 }
 
 .btn-sheen:hover {
   transform: translateY(-2px);
-  box-shadow: 0 10px 24px -6px rgba(7, 77, 27, 0.4);
+  box-shadow: 0 10px 24px -4px rgba(22, 163, 74, 0.45), 0 0 14px rgba(163, 230, 53, 0.35);
+  filter: brightness(1.08);
 }
 
 .btn-sheen:active {
@@ -243,8 +338,9 @@
   .heading-line-glow-left,
   .heading-line-glow-right,
   .karar-comet-ring,
-  .group:hover .karar-bell-wiggle {
-    animation: none;
+  .group:hover .karar-bell-wiggle,
+  .btn-sheen {
+    animation: none !important;
   }
   .btn-sheen::after {
     display: none;
@@ -255,69 +351,3 @@
     transform: none;
   }
 }
-
-/*
-From Uiverse.io by Yaya12085 - https://uiverse.io/Yaya12085/tidy-warthog-91
-MIT License, Copyright (c) Yaya12085 (Yaya Mohamed)
-*/
-.karar-search-container {
-  position: relative;
-  display: flex;
-  align-items: center;
-}
-
-.karar-search-input {
-  width: 40px;
-  height: 40px;
-  border-radius: 10px;
-  border: none;
-  outline: none;
-  padding: 18px 16px;
-  background-color: transparent;
-  cursor: pointer;
-  transition: all .5s ease-in-out;
-}
-
-.karar-search-input::placeholder {
-  color: transparent;
-}
-
-.karar-search-input:focus::placeholder {
-  color: rgb(131, 128, 128);
-}
-
-.karar-search-input:focus,.karar-search-input:not(:placeholder-shown) {
-  background-color: #fff;
-  border: 1px solid rgb(7, 77, 27);
-  width: 290px;
-  cursor: text;
-  padding: 18px 16px 18px 40px;
-}
-
-.karar-search-icon {
-  position: absolute;
-  left: 0;
-  top: 0;
-  height: 40px;
-  width: 40px;
-  background-color: #fff;
-  border-radius: 10px;
-  z-index: -1;
-  fill: rgb(7, 77, 27);
-  border: 1px solid rgb(7, 77, 27);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.karar-search-input:hover + .karar-search-icon {
-  transform: rotate(360deg);
-  transition: .2s ease-in-out;
-}
-
-.karar-search-input:focus + .karar-search-icon,.karar-search-input:not(:placeholder-shown) + .karar-search-icon {
-  z-index: 0;
-  background-color: transparent;
-  border: none;
-}
-

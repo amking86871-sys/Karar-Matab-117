@@ -14,7 +14,6 @@ import {
   Sparkles,
   Check,
   X,
-  Mic,
   Sun,
   Moon,
   LayoutDashboard,
@@ -78,6 +77,7 @@ import {
   AmbientBotanicalBackdrop,
   AnimatedImageReveal,
   EASE_PREMIUM,
+  GlobalSweepLine,
   MaskedTextReveal,
   PageLoadCurtain,
   ScrollRevealSection,
@@ -154,7 +154,9 @@ export default function App() {
   const [heroInitialDelayMs, setHeroInitialDelayMs] = useState(1650);
   const [searchQuery, setSearchQuery] = useState('');
   const [isSearchFocused, setIsSearchFocused] = useState(false);
-  const [isVoiceListening, setIsVoiceListening] = useState(false);
+  const [isSearchExpanded, setIsSearchExpanded] = useState(false);
+  const searchWrapperRef = useRef<HTMLDivElement>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
   const [megaMenuOpen, setMegaMenuOpen] = useState(false);
   const [activeCategory, setActiveCategory] = useState<string | null>(null);
   const [activeCategoryPage, setActiveCategoryPage] = useState<string | null>(() => {
@@ -285,6 +287,18 @@ export default function App() {
       // ignore storage errors
     }
   }, [language]);
+
+  useEffect(() => {
+    if (!isSearchExpanded) return;
+    const handleOutsideClick = (e: MouseEvent) => {
+      if (searchWrapperRef.current && !searchWrapperRef.current.contains(e.target as Node)) {
+        setIsSearchFocused(false);
+        setIsSearchExpanded(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutsideClick);
+    return () => document.removeEventListener('mousedown', handleOutsideClick);
+  }, [isSearchExpanded]);
 
   const refreshCatalog = useCallback(async () => {
     try {
@@ -674,14 +688,14 @@ export default function App() {
       orderId: `KM-${Math.floor(1000 + Math.random() * 9000)}`,
       createdAt: new Date().toISOString(),
       status: 'Confirmed',
-      awaitingConfirmation: true,
-      notes: 'Awaiting Admin Confirmation',
+      awaitingConfirmation: false,
+      notes: 'Order confirmed at checkout · Awaiting Admin dispatch updates',
     };
     setOrders((prev) => [newOrder, ...prev]);
     if (clearCart) {
       setCart([]);
     }
-    showToast(`Order #${newOrder.orderId} placed! Pending admin confirmation.`);
+    showToast(`Order #${newOrder.orderId} confirmed! Admin will update packing & delivery next.`);
 
     // 1. Persist to Supabase orders, order_items, payments, and update stock
     if (supabase) {
@@ -1008,46 +1022,6 @@ export default function App() {
     }
   };
 
-  const handleHeaderVoiceSearch = () => {
-    const win = window as unknown as {
-      SpeechRecognition?: new () => {
-        lang: string;
-        interimResults: boolean;
-        onresult: (e: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void;
-        onerror: () => void;
-        onend: () => void;
-        start: () => void;
-      };
-      webkitSpeechRecognition?: new () => {
-        lang: string;
-        interimResults: boolean;
-        onresult: (e: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void;
-        onerror: () => void;
-        onend: () => void;
-        start: () => void;
-      };
-    };
-    const SpeechCtor = win.SpeechRecognition || win.webkitSpeechRecognition;
-    if (!SpeechCtor) {
-      showToast('Voice search is not supported in this browser.');
-      return;
-    }
-    const recog = new SpeechCtor();
-    recog.lang = language === 'ur' ? 'ur-PK' : 'en-US';
-    recog.interimResults = false;
-    setIsVoiceListening(true);
-    recog.onresult = (event) => {
-      const spoken = event.results?.[0]?.[0]?.transcript?.trim();
-      if (spoken) {
-        setSearchQuery(spoken);
-        openSearchPage(spoken);
-      }
-    };
-    recog.onerror = () => setIsVoiceListening(false);
-    recog.onend = () => setIsVoiceListening(false);
-    recog.start();
-  };
-
   const handleNavClick = (label: string) => {
     setActiveNav(label);
     if (label === 'Herbal Remedies') {
@@ -1129,6 +1103,9 @@ export default function App() {
     <MotionConfig reducedMotion="user">
     <div className="min-h-screen flex flex-col bg-white dark:bg-[#0b1610] text-gray-900 dark:text-gray-100 transition-colors">
       <PageLoadCurtain />
+      <GlobalSweepLine
+        triggerKey={`${activeRouteKey}|qv:${quickViewProduct?.id ?? ''}|cart:${isCartOpen ? 1 : 0}|qty:${totalCartCount}|ord:${orders.length}|util:${utilityModal ?? ''}`}
+      />
       {!activeAdminPage && (
         <>
       {/* 1. TOP ANNOUNCEMENT BAR */}
@@ -1220,70 +1197,173 @@ export default function App() {
             </div>
           </a>
 
-          {/* Search Input using Uiverse.io tidy-warthog-91 style */}
-          <div className="order-3 sm:order-2 w-auto sm:flex-1 sm:max-w-[430px] relative">
-            <form
+          {/* Expandable Circular-Orb-to-Pill Search Bar */}
+          <div
+            ref={searchWrapperRef}
+            className="order-3 sm:order-2 w-full sm:flex-1 sm:max-w-[440px] flex justify-center relative"
+          >
+            <motion.form
               onSubmit={(e) => {
                 e.preventDefault();
+                if (!isSearchExpanded) {
+                  setIsSearchExpanded(true);
+                  setIsSearchFocused(true);
+                  window.setTimeout(() => searchInputRef.current?.focus(), 140);
+                  return;
+                }
                 if (searchQuery.trim()) {
+                  setIsSearchFocused(false);
                   openSearchPage(searchQuery);
+                } else {
+                  searchInputRef.current?.focus();
                 }
               }}
-              className="karar-search-container relative flex items-center"
+              initial={false}
+              animate={{
+                width: isSearchExpanded ? '100%' : 44,
+                paddingLeft: isSearchExpanded ? 4 : 0,
+                paddingRight: isSearchExpanded ? 10 : 0,
+              }}
+              transition={{
+                duration: 0.4,
+                ease: [0.22, 1, 0.36, 1],
+              }}
+              style={{ maxWidth: 440, minWidth: 44, height: 44 }}
+              className={`relative flex items-center rounded-full transition-colors duration-300 ${
+                isSearchExpanded
+                  ? 'bg-white dark:bg-[#13241b] border-[1.5px] border-[#16a34a] dark:border-emerald-500 shadow-[0_4px_18px_rgba(22,163,74,0.14)] ring-2 ring-emerald-500/10'
+                  : 'bg-transparent border-[1.5px] border-transparent'
+              }`}
             >
-              <input
-                type="text"
-                value={searchQuery}
-                onFocus={() => setIsSearchFocused(true)}
-                onBlur={() => window.setTimeout(() => setIsSearchFocused(false), 180)}
-                onChange={(e) => {
-                  setSearchQuery(e.target.value);
-                  setIsSearchFocused(true);
+              {/* Morphing Circular Search Orb: Search icon when collapsed, Website Logo when expanded */}
+              <motion.button
+                type="button"
+                aria-label={isSearchExpanded ? 'Submit search' : 'Open search'}
+                onClick={() => {
+                  if (!isSearchExpanded) {
+                    setIsSearchExpanded(true);
+                    setIsSearchFocused(true);
+                    window.setTimeout(() => searchInputRef.current?.focus(), 140);
+                  } else if (searchQuery.trim()) {
+                    setIsSearchFocused(false);
+                    openSearchPage(searchQuery);
+                  } else {
+                    searchInputRef.current?.focus();
+                  }
                 }}
-                placeholder={t.searchPlaceholder}
-                aria-label="Search for products"
-                className="karar-search-input w-full dark:bg-[#13241b] dark:text-white"
-              />
-              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" className="karar-search-icon pointer-events-none">
-                <g strokeWidth="0" id="SVGRepo_bgCarrier"></g>
-                <g strokeLinejoin="round" strokeLinecap="round" id="SVGRepo_tracerCarrier"></g>
-                <g id="SVGRepo_iconCarrier">
-                  <rect fill="white"></rect>
-                  <path d="M7.25007 2.38782C8.54878 2.0992 10.1243 2 12 2C13.8757 2 15.4512 2.0992 16.7499 2.38782C18.06 2.67897 19.1488 3.176 19.9864 4.01358C20.824 4.85116 21.321 5.94002 21.6122 7.25007C21.9008 8.54878 22 10.1243 22 12C22 13.8757 21.9008 15.4512 21.6122 16.7499C21.321 18.06 20.824 19.1488 19.9864 19.9864C19.1488 20.824 18.06 21.321 16.7499 21.6122C15.4512 21.9008 13.8757 22 12 22C10.1243 22 8.54878 21.9008 7.25007 21.6122C5.94002 21.321 4.85116 20.824 4.01358 19.9864C3.176 19.1488 2.67897 18.06 2.38782 16.7499C2.0992 15.4512 2 13.8757 2 12C2 10.1243 2.0992 8.54878 2.38782 7.25007C2.67897 5.94002 3.176 4.85116 4.01358 4.01358C4.85116 3.176 5.94002 2.67897 7.25007 2.38782ZM9 11.5C9 10.1193 10.1193 9 11.5 9C12.8807 9 14 10.1193 14 11.5C14 12.8807 12.8807 14 11.5 14C10.1193 14 9 12.8807 9 11.5ZM11.5 7C9.01472 7 7 9.01472 7 11.5C7 13.9853 9.01472 16 11.5 16C12.3805 16 13.202 15.7471 13.8957 15.31L15.2929 16.7071C15.6834 17.0976 16.3166 17.0976 16.7071 16.7071C17.0976 16.3166 17.0976 15.6834 16.7071 15.2929L15.31 13.8957C15.7471 13.202 16 12.3805 16 11.5C16 9.01472 13.9853 7 11.5 7Z" clipRule="evenodd" fillRule="evenodd" fill="#074d1b"></path>
-                </g>
-              </svg>
-              {searchQuery && (
-                <button
-                  type="button"
-                  onClick={() => setSearchQuery('')}
-                  aria-label="Clear search"
-                  className="absolute right-9 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-700 dark:hover:text-white cursor-pointer z-10"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              )}
-              <button
-                type="submit"
-                aria-label="Submit search"
-                className="absolute right-1.5 top-1/2 -translate-y-1/2 bg-[#074d1b] hover:bg-[#053b14] text-white p-1.5 rounded-full transition-colors cursor-pointer z-10"
+                whileHover={{ scale: isSearchExpanded ? 1.05 : 1.08 }}
+                whileTap={{ scale: 0.94 }}
+                animate={{
+                  width: isSearchExpanded ? 34 : 44,
+                  height: isSearchExpanded ? 34 : 44,
+                }}
+                transition={{
+                  duration: 0.35,
+                  ease: [0.22, 1, 0.36, 1],
+                }}
+                className={`shrink-0 rounded-full flex items-center justify-center cursor-pointer transition-shadow duration-300 ${
+                  isSearchExpanded
+                    ? 'p-[2px] bg-gradient-to-br from-[#16a34a] via-[#0c7a2c] to-[#054223] shadow-[0_4px_14px_rgba(7,77,27,0.28)] hover:shadow-[0_6px_18px_rgba(22,163,74,0.4)]'
+                    : 'bg-gradient-to-br from-[#16a34a] via-[#0c7a2c] to-[#054223] text-white shadow-[0_4px_14px_rgba(7,77,27,0.34)] hover:shadow-[0_6px_18px_rgba(22,163,74,0.42)]'
+                }`}
               >
-                <Search className="w-3.5 h-3.5" />
-              </button>
-            </form>
+                <AnimatePresence mode="wait" initial={false}>
+                  {isSearchExpanded ? (
+                    <motion.span
+                      key="brand-logo"
+                      initial={{ opacity: 0, scale: 0.65, rotate: -18 }}
+                      animate={{ opacity: 1, scale: 1, rotate: 0 }}
+                      exit={{ opacity: 0, scale: 0.65, rotate: 18 }}
+                      transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
+                      className="w-full h-full rounded-full bg-white flex items-center justify-center overflow-hidden p-1"
+                    >
+                      <img
+                        src="/images/logo-leaf.png"
+                        alt="Karar Matab"
+                        className="w-full h-full object-contain"
+                      />
+                    </motion.span>
+                  ) : (
+                    <motion.span
+                      key="search-icon"
+                      initial={{ opacity: 0, scale: 0.65, rotate: 18 }}
+                      animate={{ opacity: 1, scale: 1, rotate: 0 }}
+                      exit={{ opacity: 0, scale: 0.65, rotate: -18 }}
+                      transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+                      className="flex items-center justify-center"
+                    >
+                      <Search className="w-[18px] h-[18px] stroke-[2.3]" />
+                    </motion.span>
+                  )}
+                </AnimatePresence>
+              </motion.button>
+
+              {/* Expanding Input & Close Button */}
+              <AnimatePresence initial={false}>
+                {isSearchExpanded && (
+                  <motion.div
+                    key="expanded-search-fields"
+                    initial={{ opacity: 0, x: -8 }}
+                    animate={{ opacity: 1, x: 0 }}
+                    exit={{ opacity: 0, x: -6 }}
+                    transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
+                    className="flex items-center flex-1 min-w-0 gap-1.5 pl-2.5"
+                  >
+                    <input
+                      ref={searchInputRef}
+                      type="text"
+                      value={searchQuery}
+                      onFocus={() => setIsSearchFocused(true)}
+                      onChange={(e) => {
+                        setSearchQuery(e.target.value);
+                        setIsSearchFocused(true);
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Escape') {
+                          setIsSearchFocused(false);
+                          setIsSearchExpanded(false);
+                        }
+                      }}
+                      placeholder={t.searchPlaceholder}
+                      aria-label="Search for products"
+                      className="flex-1 min-w-0 bg-transparent text-[13.5px] text-gray-800 dark:text-white placeholder:text-gray-400 dark:placeholder:text-emerald-300/50 focus:outline-none"
+                    />
+                    <motion.button
+                      type="button"
+                      whileHover={{ scale: 1.12 }}
+                      whileTap={{ scale: 0.9 }}
+                      onClick={() => {
+                        if (searchQuery.trim()) {
+                          setSearchQuery('');
+                          searchInputRef.current?.focus();
+                        } else {
+                          setIsSearchFocused(false);
+                          setIsSearchExpanded(false);
+                        }
+                      }}
+                      aria-label={searchQuery.trim() ? 'Clear search text' : 'Close search'}
+                      className="w-6 h-6 rounded-full flex items-center justify-center text-gray-400 hover:text-gray-700 dark:hover:text-white hover:bg-gray-100 dark:hover:bg-emerald-900/50 cursor-pointer shrink-0 transition-colors"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </motion.button>
+                  </motion.div>
+                )}
+              </AnimatePresence>
+            </motion.form>
 
             {/* Instant Search Dropdown */}
             <AnimatePresence>
-            {isSearchFocused && (
+            {isSearchExpanded && isSearchFocused && (
               <motion.div
                 initial={{ opacity: 0, y: -6, scale: 0.99 }}
                 animate={{ opacity: 1, y: 0, scale: 1 }}
                 exit={{ opacity: 0, y: -4, scale: 0.99 }}
                 transition={{ duration: 0.18, ease: EASE_PREMIUM }}
-                className="absolute left-0 right-0 top-full mt-1.5 bg-white rounded-xl border border-gray-200 shadow-xl z-50 overflow-hidden max-h-[380px] overflow-y-auto"
+                className="absolute left-0 right-0 top-full mt-2 bg-white dark:bg-[#13241b] rounded-2xl border border-gray-200 dark:border-emerald-800 shadow-xl z-50 overflow-hidden max-h-[380px] overflow-y-auto"
               >
                 {searchQuery.trim() === '' ? (
                   <div className="p-3">
-                    <p className="text-[11px] font-bold text-gray-500 uppercase tracking-wide mb-2">
+                    <p className="text-[11px] font-bold text-gray-500 dark:text-emerald-300/80 uppercase tracking-wide mb-2">
                       Popular Searches
                     </p>
                     <div className="flex flex-wrap gap-1.5">
@@ -1301,9 +1381,10 @@ export default function App() {
                           onMouseDown={(e) => e.preventDefault()}
                           onClick={() => {
                             setSearchQuery(term);
+                            setIsSearchFocused(false);
                             openSearchPage(term);
                           }}
-                          className="text-xs px-2.5 py-1 rounded-full bg-[#eef8eb] text-[#074d1b] font-semibold hover:bg-[#074d1b] hover:text-white transition-colors cursor-pointer"
+                          className="text-xs px-2.5 py-1 rounded-full bg-[#eef8eb] dark:bg-emerald-900/60 text-[#074d1b] dark:text-emerald-200 font-semibold hover:bg-[#074d1b] hover:text-white transition-colors cursor-pointer"
                         >
                           {term}
                         </button>
@@ -1311,30 +1392,34 @@ export default function App() {
                     </div>
                   </div>
                 ) : filteredProducts.length === 0 ? (
-                  <div className="p-4 text-xs text-gray-500 text-center space-y-2">
+                  <div className="p-4 text-xs text-gray-500 dark:text-emerald-200/80 text-center space-y-2">
                     <p>No herbal product found for &ldquo;{searchQuery}&rdquo;.</p>
                     <button
                       type="button"
                       onMouseDown={(e) => e.preventDefault()}
-                      onClick={() => openSearchPage(searchQuery)}
-                      className="text-[#074d1b] font-bold hover:underline cursor-pointer"
+                      onClick={() => {
+                        setIsSearchFocused(false);
+                        openSearchPage(searchQuery);
+                      }}
+                      className="text-[#074d1b] dark:text-[#facc15] font-bold hover:underline cursor-pointer"
                     >
                       Open Search Page →
                     </button>
                   </div>
                 ) : (
                   <div>
-                    <div className="divide-y divide-gray-100">
+                    <div className="divide-y divide-gray-100 dark:divide-emerald-900/50">
                       {filteredProducts.map((product) => (
                         <div
                           key={`drop-${product.id}`}
-                          className="flex items-center justify-between gap-2.5 px-3 py-2 hover:bg-[#f3fbf1] transition-colors"
+                          className="flex items-center justify-between gap-2.5 px-3 py-2 hover:bg-[#f3fbf1] dark:hover:bg-emerald-900/30 transition-colors"
                         >
                           <button
                             type="button"
                             onMouseDown={(e) => e.preventDefault()}
                             onClick={() => {
                               setSearchQuery(product.name);
+                              setIsSearchFocused(false);
                               openProductPage(product);
                             }}
                             className="flex items-center gap-2.5 flex-1 min-w-0 text-left cursor-pointer"
@@ -1346,15 +1431,15 @@ export default function App() {
                             />
                             <div className="min-w-0">
                               <div className="flex items-center gap-1.5">
-                                <p className="text-xs font-bold text-gray-900 truncate">{product.name}</p>
+                                <p className="text-xs font-bold text-gray-900 dark:text-white truncate">{product.name}</p>
                                 {product.badge && (
                                   <span className="bg-[#e61610] text-white text-[8.5px] font-bold px-1.5 py-0.5 rounded-full leading-none shrink-0">
                                     {product.badge}
                                   </span>
                                 )}
                               </div>
-                              <p className="text-[11px] text-gray-500 tabular-nums">
-                                {product.category} · <strong className="text-[#054223]">Rs. {product.price.toLocaleString()}</strong>
+                              <p className="text-[11px] text-gray-500 dark:text-emerald-300/70 tabular-nums">
+                                {product.category} · <strong className="text-[#054223] dark:text-[#facc15]">Rs. {product.price.toLocaleString()}</strong>
                               </p>
                             </div>
                           </button>
@@ -1372,8 +1457,11 @@ export default function App() {
                     <button
                       type="button"
                       onMouseDown={(e) => e.preventDefault()}
-                      onClick={() => openSearchPage(searchQuery)}
-                      className="w-full py-2.5 px-3 bg-[#f4fbf1] hover:bg-[#e8f5e3] border-t border-gray-100 text-xs font-bold text-[#074d1b] text-center transition-colors cursor-pointer"
+                      onClick={() => {
+                        setIsSearchFocused(false);
+                        openSearchPage(searchQuery);
+                      }}
+                      className="w-full py-2.5 px-3 bg-[#f4fbf1] dark:bg-emerald-950/60 hover:bg-[#e8f5e3] border-t border-gray-100 dark:border-emerald-900 text-xs font-bold text-[#074d1b] dark:text-[#facc15] text-center transition-colors cursor-pointer"
                     >
                       View all {filteredProducts.length} result{filteredProducts.length === 1 ? '' : 's'} on page →
                     </button>
@@ -1562,6 +1650,17 @@ export default function App() {
                 </span>
               </motion.button>
             </div>
+
+            <motion.button
+              whileHover={{ scale: 1.03 }}
+              whileTap={{ scale: 0.96 }}
+              type="button"
+              onClick={() => openSitePage('track')}
+              className="btn-sheen hidden md:inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full border border-emerald-400/40 text-white font-bold text-[12px] whitespace-nowrap cursor-pointer shadow-xs"
+            >
+              <Truck className="w-3.5 h-3.5" />
+              <span>Track Package</span>
+            </motion.button>
 
             <motion.button
               whileHover={{ scale: 1.03 }}
