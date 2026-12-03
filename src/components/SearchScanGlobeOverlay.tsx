@@ -12,13 +12,127 @@ interface GlobePoint {
   lon: number;
 }
 
+const FEMALE_VOICE_HINT_RE =
+  /\b(female|woman|girl|aria|jenny|ava|emma|michelle|ana|zira|hazel|susan|libby|sonia|natasha|clara|neerja|swara|heera|kalpana|samantha|victoria|karen|tessa|moira|fiona|serena|kate|allison|veena|nicky|kathy|shelley|sandy|flo|grandma)\b|google uk english female|(^|[-_])(sfg|iob|tpf|gba|gbc|ena|enc|aua|auc)([-_]|$)/i;
+
+const GOOGLE_US_FEMALE_RE = /^google us english$/i;
+
+const MALE_VOICE_EXCLUDE_RE =
+  /\b(male|man|boy|david|mark|george|daniel|james|alex|fred|paul|richard|ryan|guy|christopher|eric|steffan|roger|thomas|oliver|rishi|aaron|arthur|bruce|lee|prabhat|hemant|ravi|brian|andrew|amit|william|liam|noah|benjamin|lucas|mason|ethan|jacob|michael|matthew|joshua|edward|albert|junior|ralph|reed|eddy|rocko|grandpa)\b|google uk english male|(^|[-_])(iom|iol|tpd|gbb|gbd|end|ene|aub|aud)([-_]|$)/i;
+
+let cachedVoices: SpeechSynthesisVoice[] = [];
+
+function refreshCachedVoices(): SpeechSynthesisVoice[] {
+  if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
+    return [];
+  }
+  try {
+    const list = window.speechSynthesis.getVoices();
+    if (list && list.length > 0) {
+      cachedVoices = list;
+    }
+    return cachedVoices.length > 0 ? cachedVoices : list || [];
+  } catch {
+    return cachedVoices;
+  }
+}
+
+if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+  refreshCachedVoices();
+  try {
+    window.speechSynthesis.addEventListener?.('voiceschanged', refreshCachedVoices);
+  } catch {
+    // ignore
+  }
+}
+
+function pickBestFemaleEnglishVoice(voices: SpeechSynthesisVoice[]): {
+  voice: SpeechSynthesisVoice | null;
+  isVerifiedFemale: boolean;
+  isMaleFallback: boolean;
+} {
+  if (!voices || voices.length === 0) {
+    return { voice: null, isVerifiedFemale: false, isMaleFallback: false };
+  }
+
+  let bestVoice: SpeechSynthesisVoice | null = null;
+  let bestScore = -Infinity;
+  let bestIsFemale = false;
+  let bestIsMale = false;
+
+  for (const voice of voices) {
+    const name = `${voice.name || ''} ${voice.voiceURI || ''}`;
+    const lang = voice.lang || '';
+    const isEnglish = /^en([-_]|$)/i.test(lang);
+    const isMale = MALE_VOICE_EXCLUDE_RE.test(name);
+    const isExplicitFemale = !isMale && FEMALE_VOICE_HINT_RE.test(name);
+    const isGoogleUsFemale = !isMale && GOOGLE_US_FEMALE_RE.test((voice.name || '').trim());
+
+    let score = 0;
+    if (isEnglish) score += 500;
+    if (isExplicitFemale) score += 300;
+    else if (isGoogleUsFemale) score += 240;
+
+    if (isMale) score -= 250;
+
+    if (/^en[-_](US|GB|AU|CA|IN)/i.test(lang)) score += 20;
+    if (/natural|neural|online|enhanced|premium/i.test(name)) score += 25;
+    if (/google/i.test(voice.name || '')) score += 12;
+
+    if (score > bestScore) {
+      bestScore = score;
+      bestVoice = voice;
+      bestIsFemale = isExplicitFemale || isGoogleUsFemale;
+      bestIsMale = isMale;
+    }
+  }
+
+  return { voice: bestVoice, isVerifiedFemale: bestIsFemale, isMaleFallback: bestIsMale };
+}
+
+function speakSearchQuery(queryText: string) {
+  if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+  const cleanQ = queryText.trim();
+  if (!cleanQ) return;
+
+  try {
+    const synth = window.speechSynthesis;
+    if (synth.speaking || synth.pending) {
+      synth.cancel();
+    }
+
+    const textToSpeak = `Searching for ${cleanQ}`;
+    const utterance = new SpeechSynthesisUtterance(textToSpeak);
+    utterance.lang = 'en-US';
+    utterance.rate = 0.95;
+    utterance.volume = 1;
+
+    const voices = refreshCachedVoices();
+    const { voice, isVerifiedFemale, isMaleFallback } = pickBestFemaleEnglishVoice(voices);
+    if (voice) {
+      utterance.voice = voice;
+      if (voice.lang) utterance.lang = voice.lang;
+      utterance.pitch = isVerifiedFemale ? 1.18 : isMaleFallback ? 1.65 : 1.5;
+    } else {
+      utterance.pitch = 1.52;
+    }
+
+    synth.speak(utterance);
+    if (synth.paused) {
+      synth.resume();
+    }
+  } catch {
+    // ignore
+  }
+}
+
 /**
  * Full-screen 3-second glowing cyan/blue 3D holographic globe scan overlay:
  * - Floating top halo ring + bright pole star
  * - 3D rotating sphere covered with sweeping luminous cyan filaments
  * - Karar Matab website logo hovering inside the holographic sphere core
  * - Bright horizontal laser scanner ring sweeping through the globe
- * - Searched item name + animated "Search ....." bar below the globe
+ * - Searched item name + animated "Search ....." bar below the globe with Girl Voice speech synthesis
  */
 export function SearchScanGlobeOverlay({
   isOpen,
@@ -27,17 +141,25 @@ export function SearchScanGlobeOverlay({
   const prefersReduced = useReducedMotion();
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [dotCount, setDotCount] = useState(1);
+  const lastSpokenQueryRef = useRef<string>('');
 
   useEffect(() => {
     if (!isOpen) {
       setDotCount(1);
+      lastSpokenQueryRef.current = '';
       return;
     }
+    const q = queryLabel.trim();
+    if (q && lastSpokenQueryRef.current !== q) {
+      lastSpokenQueryRef.current = q;
+      speakSearchQuery(q);
+    }
+
     const id = window.setInterval(() => {
       setDotCount((d) => (d >= 5 ? 1 : d + 1));
     }, 260);
     return () => window.clearInterval(id);
-  }, [isOpen]);
+  }, [isOpen, queryLabel]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -46,7 +168,6 @@ export function SearchScanGlobeOverlay({
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
-    // Sweeping full-sphere continent/energy filaments wrapping smoothly across the globe
     const filaments: GlobePoint[][] = [];
     for (let f = 0; f < 16; f++) {
       const chain: GlobePoint[] = [];
@@ -65,7 +186,6 @@ export function SearchScanGlobeOverlay({
       filaments.push(chain);
     }
 
-    // Secondary cross-branching lightning/root veins for organic holographic density
     for (let b = 0; b < 12; b++) {
       const chain: GlobePoint[] = [];
       const baseLon = (b / 12) * Math.PI * 2 + 0.25;
@@ -101,7 +221,6 @@ export function SearchScanGlobeOverlay({
       }
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-      // Deep cosmic space backdrop
       ctx.fillStyle = '#020408';
       ctx.fillRect(0, 0, w, h);
 
@@ -109,7 +228,6 @@ export function SearchScanGlobeOverlay({
       const cy = h * 0.49;
       const radius = Math.max(106, Math.min(w, h) * 0.235);
 
-      // Atmospheric cyan bloom around top pole and sphere
       const atmoGrad = ctx.createRadialGradient(cx, cy - radius * 0.72, 10, cx, cy, radius * 2.15);
       atmoGrad.addColorStop(0, 'rgba(125, 211, 252, 0.38)');
       atmoGrad.addColorStop(0.35, 'rgba(14, 165, 233, 0.16)');
@@ -118,7 +236,6 @@ export function SearchScanGlobeOverlay({
       ctx.fillStyle = atmoGrad;
       ctx.fillRect(0, 0, w, h);
 
-      // Smooth floor cyan light reflection below globe
       const groundY = cy + radius * 1.48;
       ctx.save();
       ctx.translate(cx, groundY);
@@ -133,13 +250,11 @@ export function SearchScanGlobeOverlay({
       ctx.fill();
       ctx.restore();
 
-      // Horizontal laser scan position sweeping smoothly top-to-bottom across the sphere
       const scanProgress = prefersReduced
         ? 0.25
         : (1 - Math.cos(elapsed * Math.PI * 1.35)) * 0.5;
       const scanY = cy - radius * 1.05 + scanProgress * (radius * 2.1);
 
-      // Dark sphere interior with crisp outer cyan rim
       ctx.save();
       const sphereGrad = ctx.createRadialGradient(
         cx,
@@ -190,7 +305,6 @@ export function SearchScanGlobeOverlay({
       ctx.arc(cx, cy, radius - 1, 0, Math.PI * 2);
       ctx.clip();
 
-      // Sweeping glowing cyan filaments across the sphere
       filaments.forEach((chain) => {
         for (let i = 0; i < chain.length - 1; i++) {
           const p1 = project(chain[i].lat, chain[i].lon);
@@ -216,7 +330,6 @@ export function SearchScanGlobeOverlay({
         }
       });
 
-      // Latitude grid rings illuminated by scan plane
       ctx.shadowBlur = 6;
       for (let latDeg = -60; latDeg <= 60; latDeg += 30) {
         const lat = (latDeg * Math.PI) / 180;
@@ -234,7 +347,6 @@ export function SearchScanGlobeOverlay({
         ctx.stroke();
       }
 
-      // Luminous bright slice band across the sphere at scanY
       const sliceBand = ctx.createLinearGradient(0, scanY - 26, 0, scanY + 26);
       sliceBand.addColorStop(0, 'rgba(56, 189, 248, 0)');
       sliceBand.addColorStop(0.5, 'rgba(186, 230, 253, 0.65)');
@@ -244,7 +356,6 @@ export function SearchScanGlobeOverlay({
 
       ctx.restore();
 
-      // Horizontal 3D tilted laser scanner ring sweeping around the sphere
       const dyNorm = Math.max(-1, Math.min(1, (scanY - cy) / (radius * 1.05)));
       const sliceWidthFactor = Math.sqrt(Math.max(0.24, 1 - dyNorm * dyNorm * 0.7));
       const ringRx = radius * 1.24 * sliceWidthFactor;
@@ -267,7 +378,6 @@ export function SearchScanGlobeOverlay({
       ctx.stroke();
       ctx.restore();
 
-      // Floating cyan sparkles trailing the scan ring
       if (!prefersReduced) {
         ctx.save();
         ctx.fillStyle = '#e0f2fe';
@@ -285,7 +395,6 @@ export function SearchScanGlobeOverlay({
         ctx.restore();
       }
 
-      // Top Pole Halo Ring + Luminous Star Orb
       const haloY = cy - radius * 1.24;
       const haloRx = radius * 0.56;
       const haloRy = haloRx * 0.24;
