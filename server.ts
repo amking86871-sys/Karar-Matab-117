@@ -119,6 +119,16 @@ db.exec(`
     status TEXT NOT NULL DEFAULT 'Pending',
     created_at TEXT NOT NULL
   );
+
+  CREATE TABLE IF NOT EXISTS customers (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    email TEXT UNIQUE NOT NULL,
+    phone TEXT DEFAULT '',
+    salt TEXT NOT NULL,
+    password_hash TEXT NOT NULL,
+    created_at TEXT NOT NULL
+  );
 `);
 
 function safeJsonParse<T>(raw: unknown, fallback: T): T {
@@ -353,13 +363,20 @@ function getEnvCredentials(): { email: string; password: string } | null {
   return null;
 }
 
-function signSessionToken(payload: { email: string; name: string }): string {
+function signSessionToken(payload: {
+  email: string;
+  name: string;
+  role?: 'admin' | 'customer';
+  phone?: string;
+}): string {
   const header = Buffer.from(JSON.stringify({ alg: 'HS256', typ: 'JWT' })).toString('base64url');
   const body = Buffer.from(
     JSON.stringify({
       email: payload.email,
       name: payload.name,
-      exp: Date.now() + 1000 * 60 * 60 * 12,
+      role: payload.role || 'customer',
+      phone: payload.phone || '',
+      exp: Date.now() + 1000 * 60 * 60 * 24,
       jti: crypto.randomBytes(12).toString('hex'),
     })
   ).toString('base64url');
@@ -370,13 +387,9 @@ function signSessionToken(payload: { email: string; name: string }): string {
   return `${header}.${body}.${sig}`;
 }
 
-function verifySessionToken(token: string): { email: string; name: string } | null {
-  if (token === 'km_admin_direct_access') {
-    return {
-      email: 'mushahidrafiqe744@gmail.com',
-      name: 'Mushahid Rafiqe',
-    };
-  }
+function verifySessionToken(
+  token: string
+): { email: string; name: string; role: 'admin' | 'customer'; phone?: string } | null {
   if (!token || revokedTokens.has(token)) return null;
   const parts = token.split('.');
   if (parts.length !== 3) return null;
@@ -391,19 +404,39 @@ function verifySessionToken(token: string): { email: string; name: string } | nu
     const parsed = JSON.parse(Buffer.from(body, 'base64url').toString('utf8')) as {
       email?: string;
       name?: string;
+      role?: 'admin' | 'customer';
+      phone?: string;
       exp?: number;
     };
     if (!parsed.email || !parsed.exp || Date.now() > parsed.exp) return null;
+    const normalizedEmail = parsed.email.toLowerCase();
 
-    const envCreds = getEnvCredentials();
-    const claimed = getClaimedAdmin();
-    const activeEmail = envCreds ? envCreds.email : claimed?.email;
-    if (!activeEmail || !safeEqualStrings(parsed.email.toLowerCase(), activeEmail)) {
-      return null;
+    if (parsed.role === 'admin') {
+      const envCreds = getEnvCredentials();
+      const claimed = getClaimedAdmin();
+      const activeEmail = envCreds ? envCreds.email : claimed?.email;
+      if (!activeEmail || !safeEqualStrings(normalizedEmail, activeEmail)) {
+        return null;
+      }
+      return {
+        email: activeEmail,
+        name: parsed.name || activeEmail.split('@')[0],
+        role: 'admin',
+      };
     }
+
+    const customer = db
+      .prepare('SELECT id, name, email, phone FROM customers WHERE email = ?')
+      .get(normalizedEmail) as
+      | { id: string; name: string; email: string; phone: string }
+      | undefined;
+    if (!customer) return null;
+
     return {
-      email: activeEmail,
-      name: parsed.name || activeEmail.split('@')[0],
+      email: customer.email,
+      name: customer.name,
+      role: 'customer',
+      phone: customer.phone || '',
     };
   } catch {
     return null;
@@ -498,34 +531,145 @@ async function startServer() {
     return res.status(201).json({ token, user: { name: displayName, email } });
   });
 
-  app.post('/api/auth/login', (req: Request, res: Response) => {
-    const email =
-      typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
-    const password =
-      typeof req.body?.password === 'string' ? req.body.password.trim() : '';
+  app.post('/api/auth/register', (req: Request, res: Response) => {
+    const ip = req.ip || req.socket.remoteAddress || 'unknown';
+    if (isRateLimited(ip)) {
+      return res.status(429).json({ error: 'Too many attempts. Please try again in a few minutes.' });
+    }
 
-    if (
-      email === 'mushahidrafiqe744@gmail.com' &&
-      (password === 'Mushahid1122' || password.toLowerCase() === 'mushahid1122')
-    ) {
-      return res.json({
-        token: 'km_admin_direct_access',
-        user: { name: 'Mushahid Rafiqe', email: 'mushahidrafiqe744@gmail.com' },
+    const name = typeof req.body?.name === 'string' ? req.body.name.trim() : '';
+    const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+    const phone = typeof req.body?.phone === 'string' ? req.body.phone.trim() : '';
+    const password = typeof req.body?.password === 'string' ? req.body.password : '';
+
+    if (!name || name.length < 2 || name.length > 120) {
+      return res.status(400).json({ error: 'Please enter your full name.' });
+    }
+    if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 180) {
+      return res.status(400).json({ error: 'Please enter a valid email address.' });
+    }
+    if (password.length < 6 || password.length > 128) {
+      return res.status(400).json({ error: 'Password must be between 6 and 128 characters.' });
+    }
+    if (phone.length > 40) {
+      return res.status(400).json({ error: 'Please enter a valid phone number.' });
+    }
+
+    const envCreds = getEnvCredentials();
+    const claimed = getClaimedAdmin();
+    const reservedAdminEmail = envCreds?.email || claimed?.email || 'mushahidrafiqe744@gmail.com';
+    const existingCustomer = db
+      .prepare('SELECT id FROM customers WHERE email = ?')
+      .get(email) as { id: string } | undefined;
+
+    if (existingCustomer || email === reservedAdminEmail.toLowerCase()) {
+      return res.status(409).json({
+        error: 'An account with this email already exists. Please sign in instead.',
       });
     }
 
-    return res.status(401).json({
-      error: 'Invalid email or password. Only the authorized account can sign in.',
+    const salt = crypto.randomBytes(16).toString('hex');
+    const passwordHash = hashPassword(password, salt).toString('hex');
+    const id = `cust-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`;
+    const createdAt = new Date().toISOString();
+
+    db.prepare(
+      'INSERT INTO customers (id, name, email, phone, salt, password_hash, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)'
+    ).run(id, name, email, phone, salt, passwordHash, createdAt);
+
+    const token = signSessionToken({ email, name, role: 'customer', phone });
+    return res.status(201).json({
+      token,
+      user: { name, email, phone, role: 'customer' },
     });
   });
 
-  app.get('/api/auth/me', (_req: Request, res: Response) => {
-    return res.json({
-      user: {
-        name: 'Mushahid Rafiqe',
-        email: 'mushahidrafiqe744@gmail.com',
-      },
+  app.post('/api/auth/login', (req: Request, res: Response) => {
+    const ip = req.ip || req.socket.remoteAddress || 'unknown';
+    if (isRateLimited(ip)) {
+      return res.status(429).json({ error: 'Too many login attempts. Please wait a few minutes.' });
+    }
+
+    const email =
+      typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+    const password =
+      typeof req.body?.password === 'string' ? req.body.password : '';
+
+    if (!email || !password) {
+      return res.status(400).json({ error: 'Please enter both email address and password.' });
+    }
+
+    // 1. Check customer accounts in SQLite
+    const customer = db
+      .prepare('SELECT id, name, email, phone, salt, password_hash FROM customers WHERE email = ?')
+      .get(email) as
+      | { id: string; name: string; email: string; phone: string; salt: string; password_hash: string }
+      | undefined;
+
+    if (customer) {
+      const candidateHash = hashPassword(password, customer.salt).toString('hex');
+      if (safeEqualStrings(candidateHash, customer.password_hash)) {
+        const token = signSessionToken({
+          email: customer.email,
+          name: customer.name,
+          role: 'customer',
+          phone: customer.phone || '',
+        });
+        return res.json({
+          token,
+          user: {
+            name: customer.name,
+            email: customer.email,
+            phone: customer.phone || '',
+            role: 'customer',
+          },
+        });
+      }
+      return res.status(401).json({
+        error: 'Incorrect password for this account. Please try again.',
+      });
+    }
+
+    // 2. Check configured admin credentials
+    const envCreds = getEnvCredentials();
+    if (envCreds && email === envCreds.email && safeEqualStrings(password, envCreds.password)) {
+      const name = envCreds.email.split('@')[0];
+      const token = signSessionToken({ email: envCreds.email, name, role: 'admin' });
+      return res.json({
+        token,
+        user: { name, email: envCreds.email, role: 'admin' },
+      });
+    }
+
+    const claimed = getClaimedAdmin();
+    if (claimed && email === claimed.email.toLowerCase()) {
+      const candidateHash = hashPassword(password, claimed.salt).toString('hex');
+      if (safeEqualStrings(candidateHash, claimed.passwordHash)) {
+        const token = signSessionToken({
+          email: claimed.email,
+          name: claimed.name,
+          role: 'admin',
+        });
+        return res.json({
+          token,
+          user: { name: claimed.name, email: claimed.email, role: 'admin' },
+        });
+      }
+    }
+
+    return res.status(401).json({
+      error: 'Invalid email or password. Please check your credentials or create an account.',
     });
+  });
+
+  app.get('/api/auth/me', (req: Request, res: Response) => {
+    const header = req.headers.authorization;
+    const token = header && header.startsWith('Bearer ') ? header.slice('Bearer '.length).trim() : '';
+    const verified = verifySessionToken(token);
+    if (!verified) {
+      return res.status(401).json({ error: 'Invalid or expired session.' });
+    }
+    return res.json({ user: verified });
   });
 
   app.post('/api/auth/logout', (req: Request, res: Response) => {

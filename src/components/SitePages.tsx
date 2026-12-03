@@ -74,7 +74,8 @@ export type SitePageId =
   | 'faq'
   | 'privacy'
   | 'terms'
-  | 'login';
+  | 'login'
+  | 'signup';
 
 interface BlogArticle {
   id: string;
@@ -248,37 +249,31 @@ export function SitePages({
   const [contactError, setContactError] = useState<string | null>(null);
   const [contactSubmitting, setContactSubmitting] = useState(false);
 
-  // Login / First-run setup page state
-  const [needsSetup, setNeedsSetup] = useState<boolean | null>(null);
-  const [authMode, setAuthMode] = useState<'login' | 'register'>('login');
+  // Login / Sign Up page state
+  const [authMode, setAuthMode] = useState<'login' | 'register'>(() =>
+    page === 'signup' ? 'register' : 'login'
+  );
   const [authFullName, setAuthFullName] = useState('');
   const [authEmail, setAuthEmail] = useState('');
   const [authPhone, setAuthPhone] = useState('');
   const [authPassword, setAuthPassword] = useState('');
+  const [authConfirmPassword, setAuthConfirmPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
   const [authNotice, setAuthNotice] = useState<string | null>(null);
   const [authLoading, setAuthLoading] = useState(false);
 
   useEffect(() => {
-    if (page !== 'login') return;
-    let active = true;
-    fetch('/api/auth/status')
-      .then((res) => res.json())
-      .then((data: { needsSetup?: boolean }) => {
-        if (active) {
-          setNeedsSetup(Boolean(data.needsSetup));
-        }
-      })
-      .catch(() => {
-        if (active) {
-          setNeedsSetup(false);
-        }
-      });
-    return () => {
-      active = false;
-    };
-  }, [page, user]);
+    if (page === 'signup') {
+      setAuthMode('register');
+      setAuthError(null);
+      setAuthNotice(null);
+    } else if (page === 'login') {
+      setAuthMode('login');
+      setAuthError(null);
+      setAuthNotice(null);
+    }
+  }, [page]);
 
   const runOrderLookup = async (rawQuery: string) => {
     const cleaned = rawQuery.trim().replace(/^#/, '').trim();
@@ -1665,8 +1660,8 @@ export function SitePages({
     );
   }
 
-  /* --------------------------- 7B. LOGIN / ACCOUNT PAGE ---------------------- */
-  if (page === 'login') {
+  /* ------------------------- 7B. LOGIN / SIGN UP PAGE ---------------------- */
+  if (page === 'login' || page === 'signup') {
     const handleAuthSubmit = async (e: React.FormEvent) => {
       e.preventDefault();
       setAuthError(null);
@@ -1681,60 +1676,70 @@ export function SitePages({
       try {
         // 1. Registering new customer account
         if (authMode === 'register') {
+          const displayName = authFullName.trim();
+          if (displayName.length < 2) {
+            setAuthError('Please enter your full name.');
+            return;
+          }
           if (authPassword.length < 6) {
             setAuthError('Password must be at least 6 characters long.');
-            setAuthLoading(false);
             return;
           }
-          if (!supabase) {
-            setAuthError('Authentication service is not configured.');
-            setAuthLoading(false);
-            return;
-          }
-          const displayName = authFullName.trim() || emailNormalized.split('@')[0];
-
-          const { data: signUpData, error: signUpErr } = await supabase.auth.signUp({
-            email: emailNormalized,
-            password: authPassword,
-            options: {
-              data: {
-                full_name: displayName,
-                phone: authPhone.trim(),
-              },
-            },
-          });
-
-          if (signUpErr) {
-            setAuthError(signUpErr.message);
-            setAuthLoading(false);
+          if (authPassword !== authConfirmPassword) {
+            setAuthError('Passwords do not match. Please re-enter carefully.');
             return;
           }
 
-          if (signUpData.user && signUpData.session) {
-            await supabase.from('profiles').upsert({
-              id: signUpData.user.id,
-              full_name: displayName,
+          const res = await fetch('/api/auth/register', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              name: displayName,
               email: emailNormalized,
               phone: authPhone.trim(),
-              role: 'customer',
-            });
-            const newUser = { name: displayName, email: emailNormalized };
-            onLogin(newUser, signUpData.session.access_token);
-            setAuthNotice('Welcome to Karar Matab! Your customer account is active.');
-            setAuthPassword('');
-            setAuthLoading(false);
+              password: authPassword,
+            }),
+          });
+          const data = (await res.json().catch(() => ({}))) as {
+            token?: string;
+            user?: { name: string; email: string };
+            error?: string;
+          };
+
+          if (!res.ok || !data.token || !data.user) {
+            setAuthError(data.error || 'Could not create your account. Please try again.');
             return;
           }
 
-          setAuthNotice(
-            'Account created! Please check your email inbox to confirm your email before signing in.'
-          );
           setAuthPassword('');
-          setAuthLoading(false);
+          setAuthConfirmPassword('');
+          onLogin(data.user, data.token);
+          setAuthNotice('Welcome to Karar Matab! Your account has been created and signed in.');
           return;
         }
 
-        // 2. Supabase Auth sign-in (works for both customers and authorized admin)
+        // 2. Customer / Member sign-in via server API first
+        const loginRes = await fetch('/api/auth/login', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            email: emailNormalized,
+            password: authPassword,
+          }),
+        });
+        const loginData = (await loginRes.json().catch(() => ({}))) as {
+          token?: string;
+          user?: { name: string; email: string };
+          error?: string;
+        };
+
+        if (loginRes.ok && loginData.token && loginData.user) {
+          setAuthPassword('');
+          onLogin(loginData.user, loginData.token);
+          return;
+        }
+
+        // 3. Fallback to Supabase Auth if account exists there (e.g. Store Admin or existing Supabase customer)
         if (supabase) {
           const { data: signInData, error: signInErr } = await supabase.auth.signInWithPassword({
             email: emailNormalized,
@@ -1753,24 +1758,13 @@ export function SitePages({
             };
             setAuthPassword('');
             onLogin(loggedUser, signInData.session.access_token);
-            setAuthLoading(false);
-            return;
-          }
-
-          if (signInErr && emailNormalized === 'mushahidrafiqe744@gmail.com') {
-            setAuthError(signInErr.message);
-            setAuthLoading(false);
-            return;
-          }
-
-          if (signInErr) {
-            setAuthError(signInErr.message);
-            setAuthLoading(false);
             return;
           }
         }
 
-        setAuthError('Authentication service unavailable. Please check your credentials.');
+        setAuthError(
+          loginData.error || 'Invalid email or password. Please check your credentials or create an account.'
+        );
       } catch {
         setAuthError('Unable to reach authentication server. Please try again.');
       } finally {
@@ -1781,69 +1775,101 @@ export function SitePages({
     const isAdminUser = user && user.email.toLowerCase() === 'mushahidrafiqe744@gmail.com';
 
     return (
-      <main className="flex-1 bg-[#f7f9f7]">
-        <PageBreadcrumb title={user ? 'My Account' : 'Sign In / Register'} onBackHome={onBackHome} />
+      <main className="flex-1 bg-[#f7f9f7] dark:bg-[#0b1610] transition-colors">
+        <PageBreadcrumb
+          title={user ? 'My Account' : authMode === 'register' ? 'Sign Up' : 'Login'}
+          onBackHome={onBackHome}
+        />
         <section className="relative overflow-hidden bg-gradient-to-r from-[#043c22] via-[#074d1b] to-[#043c22] text-white py-6">
           <AmbientBotanicalBackdrop variant="hero" />
-          <div className="max-w-[980px] mx-auto px-4 relative z-10">
-            <span className="inline-block bg-[#facc15] text-[#142611] text-[10px] font-extrabold px-2.5 py-0.5 rounded-full mb-1.5">
-              KARAR MATAB ACCOUNT
-            </span>
-            <h1 className="font-display font-extrabold text-2xl sm:text-3xl">
-              <MaskedTextReveal>
+          <div className="max-w-[980px] mx-auto px-4 relative z-10 flex flex-wrap items-center justify-between gap-4">
+            <div>
+              <p className="text-[11px] font-bold tracking-[0.14em] uppercase text-[#facc15] mb-1">
+                Karar Matab Member Access
+              </p>
+              <h1 className="font-display font-extrabold text-2xl sm:text-3xl">
+                <MaskedTextReveal>
+                  {user
+                    ? `Welcome, ${user.name}`
+                    : authMode === 'register'
+                    ? 'Create Your Account'
+                    : 'Login to Karar Matab'}
+                </MaskedTextReveal>
+              </h1>
+              <p className="text-xs sm:text-sm text-green-100 mt-1 max-w-xl">
                 {user
-                  ? `Welcome, ${user.name}`
+                  ? 'Manage your herbal orders, Cash on Delivery tracking, and Customer Hub.'
                   : authMode === 'register'
-                  ? 'Create Customer Account'
-                  : 'Sign In to Karar Matab'}
-              </MaskedTextReveal>
-            </h1>
-            <p className="text-xs sm:text-sm text-green-100 mt-1">
-              {user
-                ? 'Manage your herbal orders, Cash on Delivery tracking, and Customer Hub.'
-                : authMode === 'register'
-                ? 'Register your account for fast checkout, saved addresses, and order history.'
-                : 'Sign in to access your orders, saved herbal remedies, or admin portal.'}
-            </p>
+                  ? 'Sign up for faster checkout, saved delivery addresses, and live order tracking.'
+                  : 'Sign in with your email and password to view orders and saved remedies.'}
+              </p>
+            </div>
+            <img
+              src="/images/logo-leaf.png"
+              alt="Karar Matab"
+              className="hidden sm:block w-14 h-14 object-contain bg-white rounded-full p-2 shadow-md"
+            />
           </div>
         </section>
 
         <ScrollRevealSection className="py-8">
-          <div className="max-w-[920px] mx-auto px-4 grid md:grid-cols-5 gap-6 items-start">
-            <div className="md:col-span-3 bg-white rounded-2xl border border-gray-200 p-6 shadow-xs">
+          <div className="max-w-[940px] mx-auto px-4 grid md:grid-cols-12 gap-6 items-start">
+            <div className="md:col-span-7 bg-white dark:bg-[#13241b] rounded-2xl border border-gray-200 dark:border-emerald-800/80 p-6 shadow-xs">
               {user ? (
                 <div className="space-y-5">
-                  <div className="flex items-center justify-between gap-4 pb-4 border-b border-gray-100">
-                    <div className="flex items-center gap-3">
-                      <div className="w-12 h-12 rounded-full bg-[#e3f7df] text-[#074d1b] flex items-center justify-center shrink-0">
+                  <div className="flex items-center justify-between gap-4 pb-4 border-b border-gray-100 dark:border-emerald-900">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div className="w-12 h-12 rounded-full bg-[#e3f7df] dark:bg-emerald-900/60 text-[#074d1b] dark:text-[#facc15] flex items-center justify-center shrink-0">
                         <UserCheck className="w-6 h-6" />
                       </div>
-                      <div>
-                        <div className="flex items-center gap-2">
-                          <h2 className="font-display font-extrabold text-lg text-gray-900">{user.name}</h2>
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <h2 className="font-display font-extrabold text-lg text-gray-900 dark:text-white truncate">
+                            {user.name}
+                          </h2>
                           {isAdminUser && (
-                            <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[10px] font-extrabold">
-                              STORE ADMIN
+                            <span className="text-[11px] font-extrabold text-amber-700 dark:text-[#facc15]">
+                              · Store Admin
                             </span>
                           )}
                         </div>
-                        <p className="text-xs text-gray-500">{user.email}</p>
+                        <p className="text-xs text-gray-500 dark:text-emerald-300/75 truncate">{user.email}</p>
                       </div>
                     </div>
                     <button
+                      type="button"
                       onClick={onLogout}
-                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-red-200 text-red-600 hover:bg-red-50 text-xs font-bold cursor-pointer"
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-red-200 dark:border-red-800/70 text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 text-xs font-bold cursor-pointer shrink-0"
                     >
                       <LogOut className="w-3.5 h-3.5" />
                       <span>Sign Out</span>
                     </button>
                   </div>
 
+                  {authNotice && (
+                    <div className="p-3 rounded-lg bg-[#eef8eb] dark:bg-emerald-950/60 border border-[#b5dcb0] dark:border-emerald-700 text-xs text-[#054223] dark:text-emerald-100 font-medium">
+                      {authNotice}
+                    </div>
+                  )}
+
                   <div className="flex flex-wrap gap-2.5">
                     <button
                       type="button"
+                      onClick={onBackHome}
+                      className="px-4 py-2 rounded-lg bg-[#074d1b] hover:bg-[#053b14] text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <span>Continue Shopping</span>
+                    </button>
+                    <a
+                      href="#page/customer"
+                      className="px-4 py-2 rounded-lg border border-[#074d1b]/30 dark:border-emerald-700 text-[#074d1b] dark:text-emerald-200 hover:bg-[#eef8eb] dark:hover:bg-emerald-900/40 text-xs font-bold inline-flex items-center gap-1.5"
+                    >
+                      <span>Open My Hub</span>
+                    </a>
+                    <button
+                      type="button"
                       onClick={() => onNavigatePage('track')}
-                      className="px-4 py-2 rounded-lg bg-[#074d1b] text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                      className="px-4 py-2 rounded-lg border border-gray-200 dark:border-emerald-800 text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-emerald-900/30 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
                     >
                       <PackageCheck className="w-4 h-4" />
                       <span>Track Orders</span>
@@ -1860,13 +1886,14 @@ export function SitePages({
                   </div>
 
                   <div>
-                    <h3 className="font-display font-bold text-sm text-[#054223] mb-2.5">
+                    <h3 className="font-display font-bold text-sm text-[#054223] dark:text-[#facc15] mb-2.5">
                       Recent Cash on Delivery Orders ({orders.length})
                     </h3>
                     {orders.length === 0 ? (
-                      <div className="p-4 rounded-xl bg-[#f7f9f7] border border-gray-200 text-xs text-gray-600 flex items-center justify-between gap-3">
+                      <div className="p-4 rounded-xl bg-[#f7f9f7] dark:bg-[#0b1610] border border-gray-200 dark:border-emerald-900 text-xs text-gray-600 dark:text-emerald-200/80 flex items-center justify-between gap-3">
                         <span>You have not placed an order yet.</span>
                         <button
+                          type="button"
                           onClick={() => onNavigatePage('remedies')}
                           className="bg-[#074d1b] text-white font-bold px-3.5 py-1.5 rounded-md cursor-pointer"
                         >
@@ -1878,15 +1905,21 @@ export function SitePages({
                         {orders.slice(0, 4).map((ord) => (
                           <div
                             key={ord.orderId}
-                            className="p-3.5 rounded-xl bg-[#f3fbf1] border border-[#c7e8bd] flex items-center justify-between text-xs"
+                            className="p-3.5 rounded-xl bg-[#f3fbf1] dark:bg-emerald-950/40 border border-[#c7e8bd] dark:border-emerald-800 flex items-center justify-between text-xs"
                           >
                             <div>
-                              <p className="font-bold text-[#054223]">#{ord.orderId}</p>
-                              <p className="text-gray-600">{ord.city} · {ord.items.length} item(s)</p>
+                              <p className="font-bold text-[#054223] dark:text-white">#{ord.orderId}</p>
+                              <p className="text-gray-600 dark:text-emerald-200/75">
+                                {ord.city} · {ord.items.length} item(s)
+                              </p>
                             </div>
                             <div className="text-right tabular-nums">
-                              <p className="font-extrabold text-gray-900">PKR {ord.total.toLocaleString()}</p>
-                              <span className="inline-block text-[10px] font-bold text-[#074d1b]">{ord.status}</span>
+                              <p className="font-extrabold text-gray-900 dark:text-white">
+                                PKR {ord.total.toLocaleString()}
+                              </p>
+                              <span className="inline-block text-[10px] font-bold text-[#074d1b] dark:text-[#facc15]">
+                                {ord.status}
+                              </span>
                             </div>
                           </div>
                         ))}
@@ -1896,41 +1929,50 @@ export function SitePages({
                 </div>
               ) : (
                 <>
-                  <div className="flex items-center gap-2 mb-5 p-1 bg-gray-100 rounded-xl">
+                  <div className="flex items-center gap-1.5 mb-5 p-1 bg-gray-100 dark:bg-[#0b1610] rounded-xl border border-gray-200/70 dark:border-emerald-900">
                     <button
                       type="button"
                       onClick={() => {
                         setAuthMode('login');
                         setAuthError(null);
+                        setAuthNotice(null);
                       }}
-                      className={`flex-1 py-2 text-xs font-bold rounded-lg transition-colors cursor-pointer ${
-                        authMode === 'login' ? 'bg-white text-[#074d1b] shadow-xs' : 'text-gray-600'
+                      className={`flex-1 py-2.5 text-xs font-extrabold rounded-lg transition-all cursor-pointer ${
+                        authMode === 'login'
+                          ? 'bg-white dark:bg-[#193326] text-[#074d1b] dark:text-[#facc15] shadow-xs'
+                          : 'text-gray-600 dark:text-emerald-200/70 hover:text-gray-900 dark:hover:text-white'
                       }`}
                     >
-                      Sign In
+                      Login (Sign In)
                     </button>
                     <button
                       type="button"
                       onClick={() => {
                         setAuthMode('register');
                         setAuthError(null);
+                        setAuthNotice(null);
                       }}
-                      className={`flex-1 py-2 text-xs font-bold rounded-lg transition-colors cursor-pointer ${
-                        authMode === 'register' ? 'bg-white text-[#074d1b] shadow-xs' : 'text-gray-600'
+                      className={`flex-1 py-2.5 text-xs font-extrabold rounded-lg transition-all cursor-pointer ${
+                        authMode === 'register'
+                          ? 'bg-white dark:bg-[#193326] text-[#074d1b] dark:text-[#facc15] shadow-xs'
+                          : 'text-gray-600 dark:text-emerald-200/70 hover:text-gray-900 dark:hover:text-white'
                       }`}
                     >
-                      Create Account
+                      Sign Up (Create Account)
                     </button>
                   </div>
 
                   {authError && (
-                    <div className="mb-4 p-3 rounded-lg bg-red-50 border border-red-200 text-xs text-red-700 font-medium">
+                    <div
+                      role="alert"
+                      className="mb-4 p-3 rounded-lg bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-800/70 text-xs text-red-700 dark:text-red-300 font-medium"
+                    >
                       {authError}
                     </div>
                   )}
 
                   {authNotice && (
-                    <div className="mb-4 p-3 rounded-lg bg-[#eef8eb] border border-[#b5dcb0] text-xs text-[#054223] font-medium">
+                    <div className="mb-4 p-3 rounded-lg bg-[#eef8eb] dark:bg-emerald-950/60 border border-[#b5dcb0] dark:border-emerald-700 text-xs text-[#054223] dark:text-emerald-100 font-medium">
                       {authNotice}
                     </div>
                   )}
@@ -1938,66 +1980,117 @@ export function SitePages({
                   <form onSubmit={handleAuthSubmit} className="space-y-3.5">
                     {authMode === 'register' && (
                       <div>
-                        <label className="block text-xs font-semibold text-gray-700 mb-1">Full Name *</label>
+                        <label
+                          htmlFor="auth-full-name"
+                          className="block text-xs font-semibold text-gray-700 dark:text-emerald-100 mb-1"
+                        >
+                          Full Name *
+                        </label>
                         <input
+                          id="auth-full-name"
+                          type="text"
                           required
+                          autoComplete="name"
                           value={authFullName}
                           onChange={(e) => setAuthFullName(e.target.value)}
-                          placeholder="Your full name"
-                          className="w-full px-3.5 py-2 text-sm border border-gray-300 rounded-lg focus:outline-none focus:border-[#074d1b]"
+                          placeholder="e.g. Muhammad Ali"
+                          className="w-full px-3.5 py-2.5 text-sm bg-white dark:bg-[#0b1610] text-gray-900 dark:text-white border border-gray-300 dark:border-emerald-800 rounded-lg focus:outline-none focus:border-[#074d1b] dark:focus:border-[#facc15]"
                         />
                       </div>
                     )}
 
                     <div>
-                      <label className="block text-xs font-semibold text-gray-700 mb-1">Email Address *</label>
+                      <label
+                        htmlFor="auth-email"
+                        className="block text-xs font-semibold text-gray-700 dark:text-emerald-100 mb-1"
+                      >
+                        Email Address *
+                      </label>
                       <input
+                        id="auth-email"
                         type="email"
                         required
+                        autoComplete="email"
                         value={authEmail}
                         onChange={(e) => setAuthEmail(e.target.value)}
                         placeholder="you@example.com"
-                        className="w-full px-3.5 py-2 text-sm border border-gray-300 rounded-lg focus:outline-none focus:border-[#074d1b]"
+                        className="w-full px-3.5 py-2.5 text-sm bg-white dark:bg-[#0b1610] text-gray-900 dark:text-white border border-gray-300 dark:border-emerald-800 rounded-lg focus:outline-none focus:border-[#074d1b] dark:focus:border-[#facc15]"
                       />
                     </div>
 
                     {authMode === 'register' && (
                       <div>
-                        <label className="block text-xs font-semibold text-gray-700 mb-1">WhatsApp / Phone Number</label>
+                        <label
+                          htmlFor="auth-phone"
+                          className="block text-xs font-semibold text-gray-700 dark:text-emerald-100 mb-1"
+                        >
+                          WhatsApp / Phone Number
+                        </label>
                         <input
+                          id="auth-phone"
+                          type="tel"
+                          autoComplete="tel"
                           value={authPhone}
                           onChange={(e) => setAuthPhone(e.target.value)}
                           placeholder="03001234567"
-                          className="w-full px-3.5 py-2 text-sm border border-gray-300 rounded-lg focus:outline-none focus:border-[#074d1b]"
+                          className="w-full px-3.5 py-2.5 text-sm bg-white dark:bg-[#0b1610] text-gray-900 dark:text-white border border-gray-300 dark:border-emerald-800 rounded-lg focus:outline-none focus:border-[#074d1b] dark:focus:border-[#facc15]"
                         />
                       </div>
                     )}
 
                     <div>
-                      <label className="block text-xs font-semibold text-gray-700 mb-1">Password *</label>
+                      <label
+                        htmlFor="auth-password"
+                        className="block text-xs font-semibold text-gray-700 dark:text-emerald-100 mb-1"
+                      >
+                        Password *
+                      </label>
                       <div className="relative">
                         <input
+                          id="auth-password"
                           type={showPassword ? 'text' : 'password'}
                           required
+                          autoComplete={authMode === 'register' ? 'new-password' : 'current-password'}
                           value={authPassword}
                           onChange={(e) => setAuthPassword(e.target.value)}
                           placeholder="At least 6 characters"
-                          className="w-full pl-3.5 pr-10 py-2 text-sm border border-gray-300 rounded-lg focus:outline-none focus:border-[#074d1b]"
+                          className="w-full pl-3.5 pr-10 py-2.5 text-sm bg-white dark:bg-[#0b1610] text-gray-900 dark:text-white border border-gray-300 dark:border-emerald-800 rounded-lg focus:outline-none focus:border-[#074d1b] dark:focus:border-[#facc15]"
                         />
                         <button
                           type="button"
                           onClick={() => setShowPassword((v) => !v)}
                           aria-label={showPassword ? 'Hide password' : 'Show password'}
-                          className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-700 cursor-pointer"
+                          className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-700 dark:hover:text-white cursor-pointer"
                         >
                           {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                         </button>
                       </div>
                     </div>
 
+                    {authMode === 'register' && (
+                      <div>
+                        <label
+                          htmlFor="auth-confirm-password"
+                          className="block text-xs font-semibold text-gray-700 dark:text-emerald-100 mb-1"
+                        >
+                          Confirm Password *
+                        </label>
+                        <input
+                          id="auth-confirm-password"
+                          type={showPassword ? 'text' : 'password'}
+                          required
+                          autoComplete="new-password"
+                          value={authConfirmPassword}
+                          onChange={(e) => setAuthConfirmPassword(e.target.value)}
+                          placeholder="Re-enter your password"
+                          className="w-full px-3.5 py-2.5 text-sm bg-white dark:bg-[#0b1610] text-gray-900 dark:text-white border border-gray-300 dark:border-emerald-800 rounded-lg focus:outline-none focus:border-[#074d1b] dark:focus:border-[#facc15]"
+                        />
+                      </div>
+                    )}
+
                     <motion.button
-                      whileHover={{ scale: 1.015 }}
-                      whileTap={{ scale: 0.97 }}
+                      whileHover={{ scale: 1.012 }}
+                      whileTap={{ scale: 0.98 }}
                       type="submit"
                       disabled={authLoading}
                       className="btn-sheen w-full py-2.5 rounded-lg bg-[#074d1b] hover:bg-[#053b14] disabled:opacity-60 text-white font-bold text-sm flex items-center justify-center gap-2 transition-colors cursor-pointer"
@@ -2005,24 +2098,52 @@ export function SitePages({
                       <Lock className="w-4 h-4" />
                       <span>
                         {authLoading
-                          ? 'Processing...'
+                          ? 'Please wait...'
                           : authMode === 'register'
-                          ? 'Create Account with Supabase'
-                          : 'Sign In to Account'}
+                          ? 'Create Account'
+                          : 'Sign In'}
                       </span>
                     </motion.button>
+
+                    <div className="pt-2 text-center text-xs text-gray-600 dark:text-emerald-200/80">
+                      {authMode === 'login' ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setAuthMode('register');
+                            setAuthError(null);
+                            setAuthNotice(null);
+                          }}
+                          className="font-semibold text-[#074d1b] dark:text-[#facc15] hover:underline cursor-pointer"
+                        >
+                          New to Karar Matab? Create an account
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setAuthMode('login');
+                            setAuthError(null);
+                            setAuthNotice(null);
+                          }}
+                          className="font-semibold text-[#074d1b] dark:text-[#facc15] hover:underline cursor-pointer"
+                        >
+                          Already have an account? Login here
+                        </button>
+                      )}
+                    </div>
                   </form>
                 </>
               )}
             </div>
 
-            <div className="md:col-span-2 space-y-4">
-              <div className="bg-[#fef4d0] border border-amber-200 rounded-2xl p-5 space-y-2.5">
-                <h3 className="font-display font-bold text-sm text-[#054223] flex items-center gap-2">
-                  <ShieldCheck className="w-5 h-5 text-[#074d1b]" />
+            <div className="md:col-span-5 space-y-4">
+              <div className="bg-[#fef4d0] dark:bg-[#18291f] border border-amber-200 dark:border-emerald-800 rounded-2xl p-5 space-y-3">
+                <h3 className="font-display font-bold text-sm text-[#054223] dark:text-[#facc15] flex items-center gap-2">
+                  <ShieldCheck className="w-5 h-5 text-[#074d1b] dark:text-[#facc15]" />
                   <span>Member Benefits</span>
                 </h3>
-                <ul className="space-y-2 text-xs text-gray-800">
+                <ul className="space-y-2.5 text-xs text-gray-800 dark:text-emerald-100/90">
                   <li className="flex items-start gap-2">
                     <CheckCircle2 className="w-4 h-4 text-[#19b34a] shrink-0 mt-0.5" />
                     <span>Quick reorder from your previous Unani remedy purchases.</span>
@@ -2033,11 +2154,11 @@ export function SitePages({
                   </li>
                   <li className="flex items-start gap-2">
                     <CheckCircle2 className="w-4 h-4 text-[#19b34a] shrink-0 mt-0.5" />
-                    <span>Free Hakeem consultation follow-ups &amp; seasonal combo offers.</span>
+                    <span>Free Hakeem consultation follow-ups and seasonal combo offers.</span>
                   </li>
                 </ul>
               </div>
-              <div className="bg-[#043c22] text-white rounded-2xl p-5 space-y-2">
+              <div className="bg-[#043c22] text-white rounded-2xl p-5 space-y-2.5">
                 <p className="font-bold text-sm">Need help signing in?</p>
                 <p className="text-xs text-green-200">
                   Message our 24/7 WhatsApp support desk anytime for order or account assistance.

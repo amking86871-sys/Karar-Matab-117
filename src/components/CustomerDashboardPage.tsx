@@ -43,6 +43,7 @@ export function CustomerDashboardPage({
   onOpenProduct,
   onTrackOrder,
   onBackHome,
+  onOpenAuth,
   onNotify,
 }: {
   orders: PlacedOrder[];
@@ -55,6 +56,7 @@ export function CustomerDashboardPage({
   onOpenProduct: (p: Product) => void;
   onTrackOrder: (orderId: string) => void;
   onBackHome: () => void;
+  onOpenAuth?: (mode: 'login' | 'register') => void;
   onNotify: (msg: string) => void;
 }) {
   const [tab, setTab] = useState<'orders' | 'wishlist' | 'addresses' | 'profile'>('orders');
@@ -150,14 +152,34 @@ export function CustomerDashboardPage({
               </p>
             </div>
           </div>
-          <button
-            type="button"
-            onClick={onBackHome}
-            className="px-3.5 py-2 rounded-lg bg-[#dcb555] text-[#142611] text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
-          >
-            <ArrowLeft className="w-3.5 h-3.5" />
-            <span>Continue Shopping</span>
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            {!user && onOpenAuth && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => onOpenAuth('login')}
+                  className="px-3.5 py-2 rounded-lg bg-white/15 hover:bg-white/25 text-white text-xs font-bold cursor-pointer"
+                >
+                  Login
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onOpenAuth('register')}
+                  className="px-3.5 py-2 rounded-lg bg-[#1db344] hover:bg-[#189b39] text-white text-xs font-bold cursor-pointer"
+                >
+                  Sign Up
+                </button>
+              </>
+            )}
+            <button
+              type="button"
+              onClick={onBackHome}
+              className="px-3.5 py-2 rounded-lg bg-[#dcb555] text-[#142611] text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              <span>Continue Shopping</span>
+            </button>
+          </div>
         </div>
       </div>
 

@@ -40,6 +40,7 @@ import { FlightSourceRect, useRollingPrice } from './FlyingProductOverlay';
 import { LivePackageTrackerCard } from './LivePackageTrackerCard';
 import { ThermalReceiptPrinter } from './ThermalReceiptPrinter';
 import { SendAnimatedButton } from './SendAnimatedButton';
+import { supabase } from '../lib/supabase';
 import {
   validateCoupon,
   CategoryRecord,
@@ -2940,6 +2941,9 @@ export function UtilityModal({
   const [modalTrackBusy, setModalTrackBusy] = useState(false);
   const [authName, setAuthName] = useState('');
   const [authEmail, setAuthEmail] = useState('');
+  const [authPassword, setAuthPassword] = useState('');
+  const [authModalError, setAuthModalError] = useState<string | null>(null);
+  const [authModalBusy, setAuthModalBusy] = useState(false);
   const [isRegister, setIsRegister] = useState(false);
 
   const normalizedModalQ = orderQuery.trim().replace(/^#/, '').toLowerCase();
@@ -3091,17 +3095,108 @@ export function UtilityModal({
                 </div>
               ) : (
                 <form
-                  onSubmit={(e) => {
+                  onSubmit={async (e) => {
                     e.preventDefault();
-                    if (!authEmail.trim()) return;
-                    onLogin({
-                      name: authName.trim() || authEmail.split('@')[0],
-                      email: authEmail.trim(),
-                    });
-                    onClose();
+                    setAuthModalError(null);
+                    const emailNorm = authEmail.trim().toLowerCase();
+                    if (!emailNorm || !authPassword) {
+                      setAuthModalError('Please enter your email and password.');
+                      return;
+                    }
+                    if (isRegister && authPassword.length < 6) {
+                      setAuthModalError('Password must be at least 6 characters long.');
+                      return;
+                    }
+                    setAuthModalBusy(true);
+                    try {
+                      const displayName = authName.trim() || emailNorm.split('@')[0];
+                      if (supabase) {
+                        if (isRegister) {
+                          const { data: signUpData, error: signUpErr } = await supabase.auth.signUp({
+                            email: emailNorm,
+                            password: authPassword,
+                            options: { data: { full_name: displayName } },
+                          });
+                          if (signUpErr) {
+                            setAuthModalError(signUpErr.message);
+                            return;
+                          }
+                          if (signUpData.user && signUpData.session) {
+                            try {
+                              await supabase.from('profiles').upsert({
+                                id: signUpData.user.id,
+                                full_name: displayName,
+                                email: emailNorm,
+                                role: 'customer',
+                              });
+                            } catch {}
+                            setAuthPassword('');
+                            onLogin({ name: displayName, email: emailNorm });
+                            onClose();
+                            return;
+                          }
+                          setAuthPassword('');
+                          setAuthModalError(
+                            'Account created! Please check your email inbox to confirm, then sign in.'
+                          );
+                          setIsRegister(false);
+                          return;
+                        }
+
+                        const { data: signInData, error: signInErr } = await supabase.auth.signInWithPassword({
+                          email: emailNorm,
+                          password: authPassword,
+                        });
+                        if (!signInErr && signInData.user) {
+                          const meta = signInData.user.user_metadata || {};
+                          setAuthPassword('');
+                          onLogin({
+                            name: (meta.full_name as string) || emailNorm.split('@')[0],
+                            email: emailNorm,
+                          });
+                          onClose();
+                          return;
+                        }
+                        if (signInErr) {
+                          setAuthModalError(signInErr.message);
+                          return;
+                        }
+                      }
+
+                      const endpoint = isRegister ? '/api/auth/register' : '/api/auth/login';
+                      const res = await fetch(endpoint, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                          name: displayName,
+                          email: emailNorm,
+                          password: authPassword,
+                        }),
+                      });
+                      const data = (await res.json().catch(() => ({}))) as {
+                        user?: { name: string; email: string };
+                        error?: string;
+                      };
+                      if (!res.ok || !data.user) {
+                        setAuthModalError(data.error || 'Authentication failed.');
+                        return;
+                      }
+                      setAuthPassword('');
+                      onLogin(data.user);
+                      onClose();
+                    } catch {
+                      setAuthModalError('Unable to reach authentication server. Please try again.');
+                    } finally {
+                      setAuthModalBusy(false);
+                    }
                   }}
                   className="space-y-3"
                 >
+                  {authModalError && (
+                    <p role="alert" className="text-xs text-red-600 bg-red-50 border border-red-200 rounded-lg px-3 py-2">
+                      {authModalError}
+                    </p>
+                  )}
                   {isRegister && (
                     <div>
                       <label className="block text-xs font-semibold mb-1">Full Name</label>
@@ -3130,19 +3225,25 @@ export function UtilityModal({
                     <input
                       type="password"
                       required
-                      placeholder="••••••••"
+                      value={authPassword}
+                      onChange={(e) => setAuthPassword(e.target.value)}
+                      placeholder="At least 6 characters"
                       className="w-full px-3 py-2 border border-gray-300 rounded-lg"
                     />
                   </div>
                   <button
                     type="submit"
-                    className="w-full py-2.5 rounded-lg bg-[#074d1b] text-white font-bold text-sm cursor-pointer"
+                    disabled={authModalBusy}
+                    className="w-full py-2.5 rounded-lg bg-[#074d1b] text-white font-bold text-sm disabled:opacity-60 cursor-pointer"
                   >
-                    {isRegister ? 'Create Account' : 'Sign In'}
+                    {authModalBusy ? 'Please wait...' : isRegister ? 'Create Account' : 'Sign In'}
                   </button>
                   <button
                     type="button"
-                    onClick={() => setIsRegister((v) => !v)}
+                    onClick={() => {
+                      setIsRegister((v) => !v);
+                      setAuthModalError(null);
+                    }}
                     className="w-full text-xs text-[#074d1b] font-semibold hover:underline cursor-pointer"
                   >
                     {isRegister ? 'Already have an account? Login' : 'New to Karar Matab? Register here'}

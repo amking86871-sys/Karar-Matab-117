@@ -25,6 +25,8 @@ import {
   ShieldCheck,
   Mic,
   Square,
+  LogIn,
+  UserCheck,
 } from 'lucide-react';
 import {
   ALL_PRODUCTS,
@@ -51,6 +53,7 @@ import { CategoryPage } from './components/CategoryPage';
 import { OnlinePaymentDraft, OnlinePaymentPage } from './components/OnlinePaymentPage';
 import { CreditCardPaymentModal } from './components/CreditCardPaymentModal';
 import { SitePages, SitePageId } from './components/SitePages';
+import { AuthPortalPage } from './components/AuthPortalPage';
 import { AdminDashboardPage } from './components/AdminDashboardPage';
 import { CustomerDashboardPage } from './components/CustomerDashboardPage';
 import {
@@ -107,6 +110,10 @@ import {
   speakHologramGreeting,
 } from './components/SearchHologramGreeting';
 import { SearchScanGlobeOverlay } from './components/SearchScanGlobeOverlay';
+import {
+  HangingLampTrigger,
+  PullChainLampModal,
+} from './components/PullChainLampModal';
 import { supabase } from './lib/supabase';
 import {
   CategoryRecord,
@@ -141,6 +148,7 @@ const VALID_SITE_PAGES: SitePageId[] = [
   'privacy',
   'terms',
   'login',
+  'signup',
 ];
 
 export default function App() {
@@ -188,6 +196,9 @@ export default function App() {
   });
   const [activeSitePage, setActiveSitePage] = useState<SitePageId | null>(() => {
     const hash = window.location.hash;
+    const path = window.location.pathname;
+    if (hash === '#login' || path === '/login' || path.endsWith('/login')) return 'login';
+    if (hash === '#signup' || path === '/signup' || path.endsWith('/signup')) return 'signup';
     if (hash.startsWith('#page/')) {
       const id = hash.replace('#page/', '') as SitePageId;
       return VALID_SITE_PAGES.includes(id) ? id : null;
@@ -288,6 +299,7 @@ export default function App() {
   const [paymentDraft, setPaymentDraft] = useState<OnlinePaymentDraft | null>(null);
   const [isCreditCardModalOpen, setIsCreditCardModalOpen] = useState(false);
   const [creditCardModalSource, setCreditCardModalSource] = useState<string>('100% Pure & Natural');
+  const [isLampModalOpen, setIsLampModalOpen] = useState(false);
 
   const t = getTranslations(language);
 
@@ -867,6 +879,22 @@ export default function App() {
         setActiveProductPage(null);
         setActiveSearchPageQuery(null);
         setActiveCategoryPage(found ? found.name : null);
+      } else if (hash === '#login' || path === '/login' || path.endsWith('/login')) {
+        setActivePaymentPage(false);
+        setActiveCategoryPage(null);
+        setActiveAdminPage(false);
+        setActiveCustomerPage(false);
+        setActiveProductPage(null);
+        setActiveSearchPageQuery(null);
+        setActiveSitePage('login');
+      } else if (hash === '#signup' || path === '/signup' || path.endsWith('/signup')) {
+        setActivePaymentPage(false);
+        setActiveCategoryPage(null);
+        setActiveAdminPage(false);
+        setActiveCustomerPage(false);
+        setActiveProductPage(null);
+        setActiveSearchPageQuery(null);
+        setActiveSitePage('signup');
       } else if (hash.startsWith('#page/')) {
         const id = hash.replace('#page/', '') as SitePageId;
         setActivePaymentPage(false);
@@ -916,8 +944,12 @@ export default function App() {
   useEffect(() => {
     document.title = activeAdminPage
       ? 'Admin Portal | Karar Matab'
+      : activeSitePage === 'signup'
+      ? 'Sign Up | Karar Matab'
+      : activeSitePage === 'login'
+      ? 'Login | Karar Matab'
       : 'Karar Matab | Authentic Unani & Herbal Remedies Online';
-  }, [activeAdminPage]);
+  }, [activeAdminPage, activeSitePage]);
 
   // Keep deep-linked category & product views synced when live Supabase data loads or updates
   useEffect(() => {
@@ -1163,6 +1195,8 @@ export default function App() {
     ? `site-${activeSitePage}`
     : 'home';
 
+  const isStandaloneAuthPage = activeSitePage === 'login' || activeSitePage === 'signup';
+
   return (
     <MotionConfig reducedMotion="user">
     <div className="min-h-screen flex flex-col bg-white dark:bg-[#0b1610] text-gray-900 dark:text-gray-100 transition-colors">
@@ -1170,7 +1204,7 @@ export default function App() {
       <GlobalSweepLine
         triggerKey={`${activeRouteKey}|qv:${quickViewProduct?.id ?? ''}|cart:${isCartOpen ? 1 : 0}|qty:${totalCartCount}|ord:${orders.length}|util:${utilityModal ?? ''}`}
       />
-      {!activeAdminPage && (
+      {!activeAdminPage && !isStandaloneAuthPage && (
         <>
       {/* 1. TOP ANNOUNCEMENT BAR */}
       {storeConfig.sections.announcementBar && (
@@ -1202,6 +1236,36 @@ export default function App() {
               <span>{t.myHub}</span>
             </button>
             <span className="text-white/40">|</span>
+            {user ? (
+              <button
+                type="button"
+                onClick={() => openSitePage('login')}
+                className="inline-flex items-center gap-1 text-[#facc15] font-bold hover:underline cursor-pointer"
+              >
+                <UserCheck className="w-3 h-3" />
+                <span>{user.name}</span>
+              </button>
+            ) : (
+              <span className="inline-flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => openSitePage('login')}
+                  className="inline-flex items-center gap-1 font-semibold hover:text-[#facc15] transition-colors cursor-pointer"
+                >
+                  <LogIn className="w-3 h-3" />
+                  <span>{t.login}</span>
+                </button>
+                <span className="text-white/40">/</span>
+                <button
+                  type="button"
+                  onClick={() => openSitePage('signup')}
+                  className="px-2 py-0.5 rounded bg-[#dcb555] hover:bg-[#e5bf60] text-[#142611] font-extrabold text-[10.5px] transition-colors cursor-pointer"
+                >
+                  {t.signUp}
+                </button>
+              </span>
+            )}
+            <span className="text-white/40">|</span>
             <select
               aria-label="Currency"
               value={storeConfig.currency}
@@ -1226,11 +1290,12 @@ export default function App() {
             </button>
             <button
               type="button"
-              onClick={() => setDarkMode((d) => !d)}
-              aria-label={darkMode ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
-              className="p-1 rounded bg-white/10 hover:bg-white/20 text-[#facc15] cursor-pointer"
+              onClick={() => setIsLampModalOpen(true)}
+              aria-label={darkMode ? 'Lights off — open room lamp chain' : 'Lights on — open room lamp chain'}
+              className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-white/10 hover:bg-white/20 text-[#facc15] font-semibold text-[10.5px] whitespace-nowrap shrink-0 cursor-pointer transition-colors"
             >
-              {darkMode ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
+              {darkMode ? <Moon className="w-3.5 h-3.5" /> : <Sun className="w-3.5 h-3.5" />}
+              <span>{darkMode ? 'Lights off' : 'Lights on'}</span>
             </button>
           </div>
         </div>
@@ -1992,6 +2057,7 @@ export default function App() {
             openSitePage('track');
           }}
           onBackHome={() => goHome()}
+          onOpenAuth={(mode) => openSitePage(mode === 'register' ? 'signup' : 'login')}
           onNotify={showToast}
         />
       ) : activeCategoryPage ? (
@@ -2045,6 +2111,42 @@ export default function App() {
             handleAddToCart(p, qty || 1, variantNote, sourceRect)
           }
           onToggleSave={handleToggleSaveProduct}
+        />
+      ) : isStandaloneAuthPage ? (
+        <AuthPortalPage
+          initialMode={activeSitePage === 'signup' ? 'register' : 'login'}
+          user={user}
+          orders={orders}
+          onLogin={(loggedUser, token) => {
+            setAuthToken(token);
+            setUser(loggedUser);
+            showToast(`Welcome, ${loggedUser.name}!`);
+          }}
+          onLogout={async () => {
+            if (authToken) {
+              try {
+                await fetch('/api/auth/logout', {
+                  method: 'POST',
+                  headers: { Authorization: `Bearer ${authToken}` },
+                });
+              } catch {
+                // ignore logout request errors
+              }
+            }
+            if (supabase) {
+              try {
+                await supabase.auth.signOut();
+              } catch {
+                // ignore supabase signout errors
+              }
+            }
+            setAuthToken(null);
+            setUser(null);
+            showToast('You have signed out safely.');
+          }}
+          onBackHome={() => goHome()}
+          onOpenCustomerHub={() => openCustomerPage()}
+          onTrackOrders={() => openSitePage('track')}
         />
       ) : activeSitePage ? (
         <SitePages
@@ -2376,10 +2478,10 @@ export default function App() {
               whileInView={{ opacity: 1, y: 0 }}
               viewport={{ once: true, amount: 0.15 }}
               transition={{ duration: 0.48, ease: EASE_PREMIUM }}
-              className="bg-white rounded-xl border border-amber-200/80 p-3.5 shadow-xs"
+              className="bg-white dark:bg-[#13241b] rounded-xl border border-amber-200/80 dark:border-emerald-900/70 p-3.5 shadow-xs"
             >
               <div className="flex items-center justify-between gap-2 mb-3">
-                <h3 className="font-display font-extrabold text-[17px] text-gray-900">Bundle Deals</h3>
+                <h3 className="font-display font-extrabold text-[17px] text-gray-900 dark:text-white">Bundle Deals</h3>
                 <span className="bg-[#f7c547] text-[#221902] text-[10.5px] font-bold px-3 py-1 rounded-full whitespace-nowrap">
                   Save More | Save Rs. 1,000+
                 </span>
@@ -2393,7 +2495,7 @@ export default function App() {
                     onClick={() => openProduct(bundle)}
                     className="group text-left cursor-pointer"
                   >
-                    <div className="border border-gray-200 rounded-lg p-1.5 h-[74px] flex items-center justify-center bg-white group-hover:border-[#074d1b] group-hover:shadow-sm transition-all overflow-hidden">
+                    <div className="border border-gray-200 dark:border-emerald-900/70 rounded-lg p-1.5 h-[74px] flex items-center justify-center bg-white dark:bg-[#0c1811] group-hover:border-[#074d1b] dark:group-hover:border-[#facc15] group-hover:shadow-sm transition-all overflow-hidden">
                       <AnimatedImageReveal
                         src={bundle.image}
                         alt={bundle.name}
@@ -2404,9 +2506,9 @@ export default function App() {
                       {[...Array(5)].map((_, idx) => (
                         <Star key={idx} className="w-3 h-3 fill-[#f59e0b] text-[#f59e0b]" />
                       ))}
-                      <span className="text-gray-600 ml-0.5 tabular-nums">({(bundle.rating || 4.8).toFixed(1)})</span>
+                      <span className="text-gray-600 dark:text-gray-400 ml-0.5 tabular-nums">({(bundle.rating || 4.8).toFixed(1)})</span>
                     </div>
-                    <p className="font-extrabold text-[13px] text-gray-900 mt-0.5 tabular-nums">
+                    <p className="font-extrabold text-[13px] text-gray-900 dark:text-emerald-300 mt-0.5 tabular-nums">
                       PKR {bundle.price.toLocaleString()}
                     </p>
                   </motion.button>
@@ -2420,10 +2522,10 @@ export default function App() {
               whileInView={{ opacity: 1, y: 0 }}
               viewport={{ once: true, amount: 0.15 }}
               transition={{ duration: 0.48, delay: 0.08, ease: EASE_PREMIUM }}
-              className="bg-white rounded-xl border border-amber-200/80 p-3.5 shadow-xs"
+              className="bg-white dark:bg-[#13241b] rounded-xl border border-amber-200/80 dark:border-emerald-900/70 p-3.5 shadow-xs"
             >
               <div className="flex items-center justify-between gap-2 mb-3">
-                <h3 className="font-display font-extrabold text-[17px] text-gray-900">Super Deals</h3>
+                <h3 className="font-display font-extrabold text-[17px] text-gray-900 dark:text-white">Super Deals</h3>
                 <span className="bg-[#e61610] text-white text-[10.5px] font-bold px-3 py-1 rounded-full whitespace-nowrap">
                   Up to 50% Off
                 </span>
@@ -2437,7 +2539,7 @@ export default function App() {
                     onClick={() => openProduct(deal)}
                     className="group text-center cursor-pointer"
                   >
-                    <div className="relative border border-gray-200 rounded-lg p-1.5 h-[74px] flex items-center justify-center bg-white group-hover:border-[#074d1b] group-hover:shadow-sm transition-all overflow-hidden">
+                    <div className="relative border border-gray-200 dark:border-emerald-900/70 rounded-lg p-1.5 h-[74px] flex items-center justify-center bg-white dark:bg-[#0c1811] group-hover:border-[#074d1b] dark:group-hover:border-[#facc15] group-hover:shadow-sm transition-all overflow-hidden">
                       {deal.badge && (
                         <span className="absolute top-1 left-1 bg-[#e61610] text-white text-[8.5px] font-bold px-2 py-0.5 rounded-full leading-none z-10">
                           {deal.badge}
@@ -2449,13 +2551,13 @@ export default function App() {
                         className="max-h-[58px] object-contain transition-transform duration-300 group-hover:scale-108"
                       />
                     </div>
-                    <p className="mt-2 text-[12px] text-gray-800 tabular-nums">
+                    <p className="mt-2 text-[12px] text-gray-800 dark:text-gray-200 tabular-nums">
                       {deal.originalPrice ? (
-                        <span className="font-bold text-gray-900 mr-1">
+                        <span className="font-bold text-gray-900 dark:text-emerald-300 mr-1">
                           Rs. {deal.originalPrice.toLocaleString()}
                         </span>
                       ) : null}
-                      <span className="text-gray-600">PKR {deal.price.toLocaleString()}</span>
+                      <span className="text-gray-600 dark:text-gray-400">PKR {deal.price.toLocaleString()}</span>
                     </p>
                   </motion.button>
                 ))}
@@ -2478,14 +2580,14 @@ export default function App() {
           <StaggerGrid className="grid grid-cols-1 md:grid-cols-3 gap-3 mt-3.5" stagger={0.07}>
             {CUSTOM_BASKETS.map((basket) => (
               <StaggerItem key={basket.id}>
-                <div className="herbal-card-hover group bg-[#fbf5e0] rounded-xl p-3 flex flex-col items-center text-center border border-[#b5dcb0] shadow-xs h-full">
+                <div className="herbal-card-hover group bg-[#fbf5e0] dark:bg-[#13241b] rounded-xl p-3 flex flex-col items-center text-center border border-[#b5dcb0] dark:border-emerald-900/70 shadow-xs h-full">
                   <AnimatedImageReveal
                     src={basket.image}
                     alt={basket.name}
                     className="h-[64px] object-contain mb-1.5 transition-transform duration-300 group-hover:scale-108"
                   />
-                  <h3 className="text-[12px] font-bold text-gray-900 leading-snug">{basket.name}</h3>
-                  <p className="text-[13.5px] font-extrabold text-gray-900 my-0.5 tabular-nums">
+                  <h3 className="text-[12px] font-bold text-gray-900 dark:text-white leading-snug">{basket.name}</h3>
+                  <p className="text-[13.5px] font-extrabold text-gray-900 dark:text-[#facc15] my-0.5 tabular-nums">
                     Rs. {basket.price.toLocaleString()}
                   </p>
                   <motion.button
@@ -2636,14 +2738,14 @@ export default function App() {
               <span className="h-[1px] flex-1 bg-gray-300 dark:bg-emerald-900" />
             </div>
 
-            <StaggerGrid className="bg-white rounded-xl border border-gray-200 p-2 grid grid-cols-2 sm:grid-cols-4 gap-2 shadow-xs" stagger={0.05}>
+            <StaggerGrid className="bg-white dark:bg-[#13241b] rounded-xl border border-gray-200 dark:border-emerald-900/70 p-2 grid grid-cols-2 sm:grid-cols-4 gap-2 shadow-xs" stagger={0.05}>
               {bestSellingTop.slice(0, 4).map((product) => (
                 <StaggerItem key={product.id}>
                   <motion.button
                     whileHover={{ y: -4 }}
                     whileTap={{ scale: 0.97 }}
                     onClick={() => openProduct(product)}
-                    className="group w-full h-full relative border border-gray-200 rounded-lg p-2 pt-5 bg-white hover:border-[#074d1b] hover:shadow-sm text-center flex flex-col items-center justify-between transition-all cursor-pointer"
+                    className="group w-full h-full relative border border-gray-200 dark:border-emerald-900/70 rounded-lg p-2 pt-5 bg-white dark:bg-[#0c1811] hover:border-[#074d1b] dark:hover:border-[#facc15] hover:shadow-sm text-center flex flex-col items-center justify-between transition-all cursor-pointer"
                   >
                     {product.badge && (
                       <span className="absolute top-1 left-1 bg-[#e61610] text-white text-[8px] font-bold px-2 py-0.5 rounded-full leading-none z-10">
@@ -2656,8 +2758,8 @@ export default function App() {
                       className="h-[54px] object-contain mb-1.5 transition-transform duration-300 group-hover:scale-108"
                     />
                     <div>
-                      <p className="text-[11px] font-bold text-gray-900 leading-tight">{product.name}</p>
-                      <p className="text-[11.5px] font-extrabold text-gray-900 mt-0.5 tabular-nums">
+                      <p className="text-[11px] font-bold text-gray-900 dark:text-gray-100 leading-tight">{product.name}</p>
+                      <p className="text-[11.5px] font-extrabold text-gray-900 dark:text-emerald-300 mt-0.5 tabular-nums">
                         PKR {product.price.toLocaleString()}
                       </p>
                     </div>
@@ -2671,19 +2773,19 @@ export default function App() {
           <div>
             <div className="flex items-center gap-1.5 mb-2">
               <Sparkles className="w-4 h-4 text-[#19b34a] shrink-0" />
-              <h2 className="font-display font-extrabold text-[14.5px] text-gray-900">
+              <h2 className="font-display font-extrabold text-[14.5px] text-gray-900 dark:text-white">
                 <MaskedTextReveal>Buy Again / Recently Viewed</MaskedTextReveal>
               </h2>
             </div>
 
-            <StaggerGrid className="bg-white rounded-xl border border-gray-200 p-2 grid grid-cols-2 sm:grid-cols-4 gap-2 shadow-xs" stagger={0.05}>
+            <StaggerGrid className="bg-white dark:bg-[#13241b] rounded-xl border border-gray-200 dark:border-emerald-900/70 p-2 grid grid-cols-2 sm:grid-cols-4 gap-2 shadow-xs" stagger={0.05}>
               {recentlyViewedProducts.map((product) => (
                 <StaggerItem key={`recent-${product.id}`}>
                   <motion.button
                     whileHover={{ y: -4 }}
                     whileTap={{ scale: 0.97 }}
                     onClick={() => openProduct(product)}
-                    className="group w-full h-full relative border border-gray-200 rounded-lg p-2 pt-5 bg-white hover:border-[#074d1b] hover:shadow-sm text-center flex flex-col items-center justify-between transition-all cursor-pointer"
+                    className="group w-full h-full relative border border-gray-200 dark:border-emerald-900/70 rounded-lg p-2 pt-5 bg-white dark:bg-[#0c1811] hover:border-[#074d1b] dark:hover:border-[#facc15] hover:shadow-sm text-center flex flex-col items-center justify-between transition-all cursor-pointer"
                   >
                     <span className="absolute top-1 left-1 bg-[#e61610] text-white text-[8px] font-bold px-2 py-0.5 rounded-full leading-none z-10">
                       {product.badge || 'FLASH DEAL'}
@@ -2694,8 +2796,8 @@ export default function App() {
                       className="h-[54px] object-contain mb-1.5 transition-transform duration-300 group-hover:scale-108"
                     />
                     <div>
-                      <p className="text-[11px] font-bold text-gray-900 leading-tight">{product.name}</p>
-                      <p className="text-[11.5px] font-extrabold text-gray-900 mt-0.5 tabular-nums">
+                      <p className="text-[11px] font-bold text-gray-900 dark:text-gray-100 leading-tight">{product.name}</p>
+                      <p className="text-[11.5px] font-extrabold text-gray-900 dark:text-emerald-300 mt-0.5 tabular-nums">
                         PKR {product.price.toLocaleString()}
                       </p>
                     </div>
@@ -2749,7 +2851,7 @@ export default function App() {
           <StaggerGrid className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 mt-3.5" stagger={0.045}>
             {flashOfferProducts.map((product) => (
               <StaggerItem key={product.id}>
-                <div className="herbal-card-hover relative bg-white rounded-xl border border-amber-200/80 hover:border-[#074d1b]/60 p-2 pt-5 flex flex-col justify-between text-center shadow-xs h-full">
+                <div className="herbal-card-hover relative bg-white dark:bg-[#13241b] rounded-xl border border-amber-200/80 dark:border-emerald-900/70 hover:border-[#074d1b]/60 p-2 pt-5 flex flex-col justify-between text-center shadow-xs h-full">
                   {product.badge && (
                     <span className="absolute top-1.5 left-1.5 bg-[#e61610] text-white text-[8.5px] font-bold px-2 py-0.5 rounded-full leading-none z-10">
                       {product.badge}
@@ -2762,11 +2864,11 @@ export default function App() {
                       alt={product.name}
                       className="h-[66px] object-contain mx-auto mb-1.5 transition-transform duration-300 group-hover:scale-108"
                     />
-                    <h3 className="text-[11.5px] font-bold text-gray-900 leading-tight group-hover:text-[#074d1b] transition-colors">
+                    <h3 className="text-[11.5px] font-bold text-gray-900 dark:text-gray-100 leading-tight group-hover:text-[#074d1b] dark:group-hover:text-[#facc15] transition-colors">
                       {product.name}
                     </h3>
                     {product.subtitle && (
-                      <p className="text-[11px] font-semibold text-gray-800 leading-tight">
+                      <p className="text-[11px] font-semibold text-gray-800 dark:text-emerald-300/80 leading-tight">
                         {product.subtitle}
                       </p>
                     )}
@@ -2775,11 +2877,11 @@ export default function App() {
                   <div className="mt-1.5">
                     <p className="text-[11px] tabular-nums">
                       {product.originalPrice && (
-                        <span className="font-bold text-gray-900 line-through mr-1">
+                        <span className="font-bold text-gray-900 dark:text-gray-400 line-through mr-1">
                           Rs. {product.originalPrice.toLocaleString()}
                         </span>
                       )}
-                      <span className="text-gray-800 font-semibold">
+                      <span className="text-gray-800 dark:text-emerald-300 font-semibold">
                         PKR {product.price.toLocaleString()}
                       </span>
                     </p>
@@ -2876,8 +2978,8 @@ export default function App() {
               const isNotified = notifiedIds.includes(item.id);
               return (
                 <StaggerItem key={item.id}>
-                  <div className="herbal-card-hover group bg-[#efc66b]/95 border border-[#deb14b] rounded-xl p-2.5 flex items-center gap-3 shadow-xs h-full">
-                    <div className="bg-white rounded-lg p-1.5 w-[92px] h-[72px] flex items-center justify-center shrink-0 overflow-hidden">
+                  <div className="herbal-card-hover group bg-[#efc66b]/95 dark:bg-[#13241b] border border-[#deb14b] dark:border-emerald-900/70 rounded-xl p-2.5 flex items-center gap-3 shadow-xs h-full">
+                    <div className="bg-white dark:bg-[#0c1811] rounded-lg p-1.5 w-[92px] h-[72px] flex items-center justify-center shrink-0 overflow-hidden">
                       <AnimatedImageReveal
                         src={item.image}
                         alt={item.name}
@@ -2885,7 +2987,7 @@ export default function App() {
                       />
                     </div>
                     <div className="flex-1 min-w-0">
-                      <h3 className="text-[12.5px] font-bold text-gray-900 leading-snug mb-2">
+                      <h3 className="text-[12.5px] font-bold text-gray-900 dark:text-gray-100 leading-snug mb-2">
                         {item.name}
                       </h3>
                       <SendAnimatedButton
@@ -2923,7 +3025,7 @@ export default function App() {
       </AnimatePresence>
 
       {/* 12. FOOTER */}
-      {!activeAdminPage && (
+      {!activeAdminPage && !isStandaloneAuthPage && (
       <motion.footer
         initial={{ opacity: 0, y: 16 }}
         whileInView={{ opacity: 1, y: 0 }}
@@ -3014,6 +3116,11 @@ export default function App() {
           <div>
             <h4 className="font-bold text-[12.5px] text-white mb-2">Customer Support</h4>
             <ul className="space-y-1 text-[11.5px] text-green-100/85">
+              <li>
+                <button onClick={() => openSitePage('login')} className="hover:text-[#facc15] cursor-pointer">
+                  Login / Sign Up
+                </button>
+              </li>
               <li>
                 <button onClick={() => openSitePage('faq')} className="hover:text-[#facc15] cursor-pointer">
                   FAQs
@@ -3230,6 +3337,20 @@ export default function App() {
       <SearchScanGlobeOverlay
         isOpen={isSearchScanOpen}
         queryLabel={searchScanLabel}
+      />
+
+      {!activeAdminPage && !isStandaloneAuthPage && (
+        <HangingLampTrigger
+          darkMode={darkMode}
+          onOpen={() => setIsLampModalOpen(true)}
+        />
+      )}
+
+      <PullChainLampModal
+        isOpen={isLampModalOpen}
+        darkMode={darkMode}
+        onToggleDarkMode={() => setDarkMode((d) => !d)}
+        onClose={() => setIsLampModalOpen(false)}
       />
     </div>
     </MotionConfig>
