@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { motion, AnimatePresence, useReducedMotion } from 'motion/react';
 import { EASE_PREMIUM } from './MotionPrimitives';
 
@@ -18,6 +18,7 @@ interface GlobePoint {
  * - 3D rotating sphere covered with sweeping luminous cyan filaments
  * - Karar Matab website logo hovering inside the holographic sphere core
  * - Bright horizontal laser scanner ring sweeping through the globe
+ * - Searched item name + animated "Search ....." bar below the globe
  */
 export function SearchScanGlobeOverlay({
   isOpen,
@@ -25,6 +26,18 @@ export function SearchScanGlobeOverlay({
 }: SearchScanGlobeOverlayProps) {
   const prefersReduced = useReducedMotion();
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const [dotCount, setDotCount] = useState(1);
+
+  useEffect(() => {
+    if (!isOpen) {
+      setDotCount(1);
+      return;
+    }
+    const id = window.setInterval(() => {
+      setDotCount((d) => (d >= 5 ? 1 : d + 1));
+    }, 260);
+    return () => window.clearInterval(id);
+  }, [isOpen]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -105,14 +118,20 @@ export function SearchScanGlobeOverlay({
       ctx.fillStyle = atmoGrad;
       ctx.fillRect(0, 0, w, h);
 
-      // Subtle floor projection shadow below globe
+      // Smooth floor cyan light reflection below globe
       const groundY = cy + radius * 1.48;
-      const groundGlow = ctx.createRadialGradient(cx, groundY, 8, cx, groundY, radius * 1.35);
-      groundGlow.addColorStop(0, 'rgba(56, 189, 248, 0.16)');
-      groundGlow.addColorStop(0.55, 'rgba(15, 23, 42, 0.28)');
+      ctx.save();
+      ctx.translate(cx, groundY);
+      ctx.scale(1, 0.28);
+      const groundGlow = ctx.createRadialGradient(0, 0, 12, 0, 0, radius * 1.45);
+      groundGlow.addColorStop(0, 'rgba(56, 189, 248, 0.24)');
+      groundGlow.addColorStop(0.55, 'rgba(14, 165, 233, 0.08)');
       groundGlow.addColorStop(1, 'rgba(0, 0, 0, 0)');
       ctx.fillStyle = groundGlow;
-      ctx.fillRect(cx - radius * 1.5, groundY - 40, radius * 3, 90);
+      ctx.beginPath();
+      ctx.arc(0, 0, radius * 1.45, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
 
       // Horizontal laser scan position sweeping smoothly top-to-bottom across the sphere
       const scanProgress = prefersReduced
@@ -339,11 +358,11 @@ export function SearchScanGlobeOverlay({
             className="pointer-events-none absolute left-1/2 -translate-x-1/2 -translate-y-1/2 z-10 flex flex-col items-center justify-center"
           >
             <div className="relative w-20 h-20 sm:w-24 sm:h-24 rounded-full p-[2.5px] bg-gradient-to-b from-sky-300 via-cyan-400 to-emerald-500 shadow-[0_0_34px_rgba(56,189,248,0.65)]">
-              <div className="relative w-full h-full rounded-full bg-white/95 flex items-center justify-center p-3 overflow-hidden">
+              <div className="relative w-full h-full rounded-full bg-white flex items-center justify-center p-3 overflow-hidden">
                 <img
                   src="/images/logo-leaf.png"
                   alt="Karar Matab Logo"
-                  className="w-full h-full object-contain drop-shadow-[0_3px_10px_rgba(7,77,27,0.35)]"
+                  className="w-full h-full object-contain mix-blend-multiply drop-shadow-[0_3px_10px_rgba(7,77,27,0.35)]"
                 />
                 {!prefersReduced && (
                   <motion.div
@@ -360,16 +379,25 @@ export function SearchScanGlobeOverlay({
             </span>
           </motion.div>
 
+          {/* Searched Product / Query Name + Animated "Search ....." Inside Glowing Cyan Bar Below Globe */}
           <motion.div
             initial={{ opacity: 0, y: 10 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0 }}
             transition={{ duration: 0.3 }}
-            className="relative z-10 px-4 py-1.5 rounded-full bg-sky-500/10 border border-sky-400/35 text-sky-100 text-xs font-semibold tracking-wide shadow-[0_0_24px_rgba(56,189,248,0.28)]"
+            className="relative z-10 w-full max-w-[460px] px-4"
           >
-            {queryLabel.trim()
-              ? `Scanning Karar Matab for “${queryLabel.trim()}”…`
-              : 'Scanning Karar Matab Remedies…'}
+            <div className="relative flex items-center justify-center gap-2.5 px-6 py-2.5 rounded-full bg-gradient-to-r from-[#020c18]/80 via-[#072642]/90 to-[#020c18]/80 border border-sky-400/40 shadow-[0_0_32px_rgba(56,189,248,0.28)] backdrop-blur-xs">
+              <span className="text-sm sm:text-base font-display font-extrabold text-white tracking-wide truncate max-w-[260px] drop-shadow-[0_0_10px_rgba(125,211,252,0.75)]">
+                {queryLabel.trim() || 'Karar Matab'}
+              </span>
+              <span aria-hidden="true" className="text-sky-400/70 font-bold">
+                ·
+              </span>
+              <span className="text-xs sm:text-sm font-bold tracking-wider uppercase text-sky-300 whitespace-nowrap tabular-nums min-w-[92px] text-left">
+                Search{'.'.repeat(dotCount)}
+              </span>
+            </div>
           </motion.div>
         </motion.div>
       )}

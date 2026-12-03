@@ -1,6 +1,6 @@
 import React, { useEffect, useRef } from 'react';
 import { motion, AnimatePresence, useReducedMotion } from 'motion/react';
-import { Volume2, X } from 'lucide-react';
+import { Volume2 } from 'lucide-react';
 import { EASE_PREMIUM } from './MotionPrimitives';
 
 interface SearchHologramGreetingProps {
@@ -10,36 +10,168 @@ interface SearchHologramGreetingProps {
 
 export const HOLOGRAM_GREETING_TEXT = 'Hello sir, I can help you';
 
+const FEMALE_VOICE_HINT_RE =
+  /\b(female|woman|girl|aria|jenny|ava|emma|michelle|ana|zira|hazel|susan|libby|sonia|natasha|clara|neerja|swara|heera|kalpana|samantha|victoria|karen|tessa|moira|fiona|serena|kate|allison|veena|nicky|kathy|shelley|sandy|flo|grandma)\b|google uk english female|(^|[-_])(sfg|iob|tpf|gba|gbc|ena|enc|aua|auc)([-_]|$)/i;
+
+const GOOGLE_US_FEMALE_RE = /^google us english$/i;
+
+const MALE_VOICE_EXCLUDE_RE =
+  /\b(male|man|boy|david|mark|george|daniel|james|alex|fred|paul|richard|ryan|guy|christopher|eric|steffan|roger|thomas|oliver|rishi|aaron|arthur|bruce|lee|prabhat|hemant|ravi|brian|andrew|amit|william|liam|noah|benjamin|lucas|mason|ethan|jacob|michael|matthew|joshua|edward|albert|junior|ralph|reed|eddy|rocko|grandpa)\b|google uk english male|(^|[-_])(iom|iol|tpd|gbb|gbd|end|ene|aub|aud)([-_]|$)/i;
+
+let cachedVoices: SpeechSynthesisVoice[] = [];
+let activeSpeechToken = 0;
+
+function refreshCachedVoices(): SpeechSynthesisVoice[] {
+  if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
+    return [];
+  }
+  try {
+    const list = window.speechSynthesis.getVoices();
+    if (list && list.length > 0) {
+      cachedVoices = list;
+    }
+    return cachedVoices.length > 0 ? cachedVoices : list || [];
+  } catch {
+    return cachedVoices;
+  }
+}
+
+// Pre-warm speechSynthesis voice list immediately so browsers (Chrome/Edge) finish loading voices before Search is clicked
+if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+  refreshCachedVoices();
+  try {
+    window.speechSynthesis.addEventListener?.('voiceschanged', refreshCachedVoices);
+  } catch {
+    // ignore
+  }
+}
+
+function pickBestFemaleEnglishVoice(voices: SpeechSynthesisVoice[]): {
+  voice: SpeechSynthesisVoice | null;
+  isVerifiedFemale: boolean;
+  isMaleFallback: boolean;
+} {
+  if (!voices || voices.length === 0) {
+    return { voice: null, isVerifiedFemale: false, isMaleFallback: false };
+  }
+
+  let bestVoice: SpeechSynthesisVoice | null = null;
+  let bestScore = -Infinity;
+  let bestIsFemale = false;
+  let bestIsMale = false;
+
+  for (const voice of voices) {
+    const name = `${voice.name || ''} ${voice.voiceURI || ''}`;
+    const lang = voice.lang || '';
+    const isEnglish = /^en([-_]|$)/i.test(lang);
+    const isMale = MALE_VOICE_EXCLUDE_RE.test(name);
+    const isExplicitFemale = !isMale && FEMALE_VOICE_HINT_RE.test(name);
+    const isGoogleUsFemale = !isMale && GOOGLE_US_FEMALE_RE.test((voice.name || '').trim());
+
+    let score = 0;
+    if (isEnglish) score += 500;
+    if (isExplicitFemale) score += 300;
+    else if (isGoogleUsFemale) score += 240;
+
+    if (isMale) score -= 250;
+
+    if (/^en[-_](US|GB|AU|CA|IN)/i.test(lang)) score += 20;
+    if (/natural|neural|online|enhanced|premium/i.test(name)) score += 25;
+    if (/google/i.test(voice.name || '')) score += 12;
+
+    if (score > bestScore) {
+      bestScore = score;
+      bestVoice = voice;
+      bestIsFemale = isExplicitFemale || isGoogleUsFemale;
+      bestIsMale = isMale;
+    }
+  }
+
+  return { voice: bestVoice, isVerifiedFemale: bestIsFemale, isMaleFallback: bestIsMale };
+}
+
 export function speakHologramGreeting(): { cancel: () => void } {
   if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
     return { cancel: () => {} };
   }
+
+  const token = ++activeSpeechToken;
+  let cancelled = false;
+  let waitTimer: number | null = null;
+  let onVoicesChanged: (() => void) | null = null;
+
+  const cleanupListeners = () => {
+    if (waitTimer !== null) {
+      window.clearTimeout(waitTimer);
+      waitTimer = null;
+    }
+    if (onVoicesChanged) {
+      try {
+        window.speechSynthesis.removeEventListener?.('voiceschanged', onVoicesChanged);
+      } catch {
+        // ignore
+      }
+      onVoicesChanged = null;
+    }
+  };
+
+  const speakNow = (voices: SpeechSynthesisVoice[]) => {
+    if (cancelled || token !== activeSpeechToken) return;
+    cleanupListeners();
+    try {
+      const synth = window.speechSynthesis;
+      if (synth.speaking || synth.pending) {
+        synth.cancel();
+      }
+
+      const utterance = new SpeechSynthesisUtterance(HOLOGRAM_GREETING_TEXT);
+      utterance.lang = 'en-US';
+      utterance.rate = 0.96;
+      utterance.volume = 1;
+
+      const { voice, isVerifiedFemale, isMaleFallback } = pickBestFemaleEnglishVoice(voices);
+      if (voice) {
+        utterance.voice = voice;
+        if (voice.lang) utterance.lang = voice.lang;
+        // Clear bright feminine pitch; lift pitch higher if OS lacks an explicitly tagged female voice
+        utterance.pitch = isVerifiedFemale ? 1.16 : isMaleFallback ? 1.62 : 1.48;
+      } else {
+        utterance.pitch = 1.5;
+      }
+
+      synth.speak(utterance);
+      if (synth.paused) {
+        synth.resume();
+      }
+    } catch {
+      // ignore
+    }
+  };
+
   try {
     const synth = window.speechSynthesis;
-    synth.cancel();
+    const voices = refreshCachedVoices();
 
-    const utterance = new SpeechSynthesisUtterance(HOLOGRAM_GREETING_TEXT);
-    utterance.lang = 'en-US';
-    utterance.rate = 0.96;
-    utterance.pitch = 1.06;
-    utterance.volume = 1;
-
-    const voices = synth.getVoices();
-    if (voices && voices.length > 0) {
-      const preferred =
-        voices.find((v) =>
-          /samantha|google us english|aria|jenny|zira|victoria|karen|female/i.test(v.name)
-        ) ||
-        voices.find((v) => /^en(-|_)?(US|GB)/i.test(v.lang)) ||
-        voices[0];
-      if (preferred) {
-        utterance.voice = preferred;
-      }
+    if (voices.length > 0) {
+      speakNow(voices);
+    } else {
+      // Wait briefly for Chromium/Edge to populate voices so it doesn't fall back to OS default male voice
+      onVoicesChanged = () => {
+        const loaded = refreshCachedVoices();
+        if (loaded.length > 0) {
+          speakNow(loaded);
+        }
+      };
+      synth.addEventListener?.('voiceschanged', onVoicesChanged);
+      waitTimer = window.setTimeout(() => {
+        speakNow(refreshCachedVoices());
+      }, 180);
     }
 
-    synth.speak(utterance);
     return {
       cancel: () => {
+        cancelled = true;
+        cleanupListeners();
         try {
           synth.cancel();
         } catch {
@@ -48,6 +180,7 @@ export function speakHologramGreeting(): { cancel: () => void } {
       },
     };
   } catch {
+    cleanupListeners();
     return { cancel: () => {} };
   }
 }
@@ -56,6 +189,10 @@ export function SearchHologramGreeting({
   isOpen,
   onComplete,
 }: SearchHologramGreetingProps) {
+  useEffect(() => {
+    refreshCachedVoices();
+  }, []);
+
   const prefersReduced = useReducedMotion();
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const completedRef = useRef(false);
@@ -254,16 +391,6 @@ export function SearchHologramGreeting({
               className="pointer-events-none absolute -inset-x-10 -bottom-12 h-40 bg-[radial-gradient(ellipse_at_center,rgba(56,189,248,0.35),transparent_70%)]"
             />
 
-            <button
-              type="button"
-              onClick={handleSkip}
-              aria-label="Continue to search"
-              className="absolute top-3 right-3 z-20 inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-white/10 hover:bg-white/20 text-[10.5px] font-bold text-sky-100 transition-colors cursor-pointer"
-            >
-              <span>Skip</span>
-              <X className="w-3 h-3" />
-            </button>
-
             {/* Blue Hologram Cone Projection Stage with Karar Matab Website Logo */}
             <div className="relative rounded-2xl overflow-hidden bg-[#01040a] border border-sky-500/25 shadow-inner h-[215px] flex items-center justify-center">
               <canvas
@@ -299,11 +426,11 @@ export function SearchHologramGreeting({
                 className="relative z-10 flex flex-col items-center justify-center -mt-4 pointer-events-none"
               >
                 <div className="relative w-24 h-24 rounded-full p-[2.5px] bg-gradient-to-b from-sky-300 via-cyan-400 to-sky-700 shadow-[0_0_32px_rgba(56,189,248,0.75)]">
-                  <div className="relative w-full h-full rounded-full bg-white/95 flex items-center justify-center p-3 overflow-hidden">
+                  <div className="relative w-full h-full rounded-full bg-white flex items-center justify-center p-3 overflow-hidden">
                     <img
                       src="/images/logo-leaf.png"
                       alt="Karar Matab Logo"
-                      className="w-full h-full object-contain drop-shadow-[0_3px_10px_rgba(7,77,27,0.35)]"
+                      className="w-full h-full object-contain mix-blend-multiply drop-shadow-[0_3px_10px_rgba(7,77,27,0.35)]"
                     />
                     {!prefersReduced && (
                       <motion.div
