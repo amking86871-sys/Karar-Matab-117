@@ -36,6 +36,7 @@ import {
   StaggerItem,
 } from './MotionPrimitives';
 import type { FlightSourceRect } from './FlyingProductOverlay';
+import { SendAnimatedButton } from './SendAnimatedButton';
 
 /* -------------------------------------------------------------------------- */
 /*                          LIVE FLASH SALE COUNTDOWN                         */
@@ -381,14 +382,18 @@ export function AiRecommendedSection({
               placeholder="e.g. knee pain, low stamina, acidity..."
               className="flex-1 px-3.5 py-2 text-xs rounded-lg border border-[#a8d69c] dark:border-emerald-800 bg-white dark:bg-[#13241b] text-gray-900 dark:text-white focus:outline-none focus:border-[#074d1b]"
             />
-            <button
+            <SendAnimatedButton
               type="submit"
+              variant="emerald"
+              size="sm"
+              label="Match"
+              sentLabel="Sent!"
+              isSending={loading}
+              hasError={Boolean(aiError)}
               disabled={loading || !concernInput.trim()}
-              className="btn-sheen px-4 py-2 rounded-lg bg-[#054223] hover:bg-[#074d1b] disabled:opacity-50 text-white text-xs font-bold inline-flex items-center gap-1.5 shrink-0 cursor-pointer"
-            >
-              {loading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Wand2 className="w-3.5 h-3.5" />}
-              <span>Match</span>
-            </button>
+              autoResetMs={1800}
+              className="btn-sheen shrink-0"
+            />
           </form>
         </div>
 
@@ -575,6 +580,7 @@ export function CustomerReviewsSection({
         onNotify?.(`Review error: ${errText}`);
         return;
       }
+      await new Promise((resolve) => window.setTimeout(resolve, 820));
       setAuthorName('');
       setComment('');
       setRating(5);
@@ -694,13 +700,17 @@ export function CustomerReviewsSection({
             )}
 
             <div className="flex justify-end">
-              <button
+              <SendAnimatedButton
                 type="submit"
+                variant="emerald"
+                size="sm"
+                label="Submit Verified Review"
+                sentLabel="Sent!"
+                isSending={submitting}
+                hasError={Boolean(formError)}
                 disabled={submitting}
-                className="btn-sheen px-5 py-2 rounded-lg bg-[#074d1b] hover:bg-[#053b14] disabled:opacity-50 text-white text-xs font-bold cursor-pointer"
-              >
-                {submitting ? 'Submitting...' : 'Submit Verified Review'}
-              </button>
+                className="btn-sheen"
+              />
             </div>
           </form>
         )}
@@ -839,3 +849,4 @@ export function SocialShowcaseSection({
     </ScrollRevealSection>
   );
 }
+

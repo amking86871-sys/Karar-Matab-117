@@ -22,6 +22,7 @@ import {
 import { formatStorePrice } from '../data/products';
 import { AmbientBotanicalBackdrop, EASE_PREMIUM, MaskedTextReveal } from './MotionPrimitives';
 import { ThermalReceiptPrinter } from './ThermalReceiptPrinter';
+import { SendAnimatedButton } from './SendAnimatedButton';
 import { supabase } from '../lib/supabase';
 import { trackSupabaseOrder } from '../lib/supabaseService';
 
@@ -172,8 +173,11 @@ export function OnlinePaymentPage({
   const methodDisplayName =
     methodOptions.find((m) => m.id === selectedMethod)?.label ?? 'Online Payment';
 
-  const handleProceedPayment = (e?: React.FormEvent) => {
+  const [isSendingOrder, setIsSendingOrder] = useState(false);
+
+  const handleProceedPayment = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
+    if (isSendingOrder) return;
 
     if (activeItems.length === 0) {
       setError('Your herbal bag is empty. Please add a remedy before completing payment.');
@@ -264,11 +268,14 @@ export function OnlinePaymentPage({
       .filter(Boolean)
       .join('\n');
 
+    setIsSendingOrder(true);
+    await new Promise((resolve) => window.setTimeout(resolve, 880));
     const waUrl = buildWhatsAppOrderUrl(waMessage);
     if (sendWhatsAppToo) {
       launchWhatsAppLink(waUrl);
     }
 
+    setIsSendingOrder(false);
     setConfirmed({
       order,
       methodLabel: fullMethodLabel,
@@ -683,17 +690,19 @@ export function OnlinePaymentPage({
                     )}
                   </div>
 
-                  <motion.button
-                    whileHover={{ scale: 1.015 }}
-                    whileTap={{ scale: 0.98 }}
+                  <SendAnimatedButton
                     type="submit"
-                    className="btn-sheen w-full mt-2 py-3 px-4 rounded-xl bg-[#1db344] hover:bg-[#189b39] text-white font-bold text-sm flex items-center justify-center gap-2 shadow-md cursor-pointer"
-                  >
-                    <MessageCircle className="w-4 h-4" />
-                    <span>
-                      Add Number &amp; Send Order Now (Rs. {total.toLocaleString()})
-                    </span>
-                  </motion.button>
+                    fullWidth
+                    variant="whatsapp"
+                    size="md"
+                    label={`Add Number & Send Order Now (Rs. ${total.toLocaleString()})`}
+                    sentLabel="Sent!"
+                    isSending={isSendingOrder}
+                    hasError={Boolean(error)}
+                    disabled={isSendingOrder}
+                    wrapperClassName="mt-2"
+                    className="btn-sheen"
+                  />
                 </div>
               </motion.form>
             </div>

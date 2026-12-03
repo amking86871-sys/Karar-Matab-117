@@ -39,6 +39,7 @@ import { EASE_PREMIUM } from './MotionPrimitives';
 import { FlightSourceRect, useRollingPrice } from './FlyingProductOverlay';
 import { LivePackageTrackerCard } from './LivePackageTrackerCard';
 import { ThermalReceiptPrinter } from './ThermalReceiptPrinter';
+import { SendAnimatedButton } from './SendAnimatedButton';
 import {
   validateCoupon,
   CategoryRecord,
@@ -156,6 +157,7 @@ export function OnlineOrderModal({
   const [recipientPhone, setRecipientPhone] = useState('+92 300 1234567');
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
+  const [isSending, setIsSending] = useState(false);
   const [sentResult, setSentResult] = useState<{
     waUrl: string;
     orderId?: string;
@@ -166,6 +168,7 @@ export function OnlineOrderModal({
   React.useEffect(() => {
     if (!context) return;
     setError('');
+    setIsSending(false);
     setSentResult(null);
     setMessage(context.defaultMessage);
     setRecipientPhone('+92 300 1234567');
@@ -184,12 +187,14 @@ export function OnlineOrderModal({
 
   const handleSendNow = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSending) return;
     const digits = customerPhone.replace(/[^0-9]/g, '');
     if (digits.length < 7) {
       setError('Please enter a valid mobile / WhatsApp number (e.g. 03XX-XXXXXXX).');
       return;
     }
     setError('');
+    setIsSending(true);
 
     const cleanPhone = customerPhone.trim();
     const cleanName = customerName.trim() || 'Online Customer';
@@ -251,7 +256,9 @@ export function OnlineOrderModal({
       // ignore clipboard errors
     }
 
+    await new Promise((resolve) => window.setTimeout(resolve, 920));
     launchWhatsAppLink(waUrl);
+    setIsSending(false);
     setSentResult({
       waUrl,
       orderId: placedOrderId,
@@ -439,15 +446,18 @@ export function OnlineOrderModal({
                   />
                 </div>
 
-                <motion.button
-                  whileHover={{ scale: 1.015 }}
-                  whileTap={{ scale: 0.98 }}
+                <SendAnimatedButton
                   type="submit"
-                  className="btn-sheen w-full py-3 rounded-xl bg-[#1db344] hover:bg-[#189b39] text-white font-bold text-sm flex items-center justify-center gap-2 shadow-sm cursor-pointer"
-                >
-                  <MessageCircle className="w-4 h-4" />
-                  <span>Add Number &amp; Send Right Now</span>
-                </motion.button>
+                  fullWidth
+                  variant="whatsapp"
+                  size="md"
+                  label="Add Number & Send Right Now"
+                  sentLabel="Sent!"
+                  isSending={isSending}
+                  hasError={Boolean(error)}
+                  disabled={isSending}
+                  className="btn-sheen"
+                />
 
                 {onOpenPaymentPage && context.items && context.items.length > 0 && (
                   <button
@@ -1557,15 +1567,21 @@ export function CartDrawer({
                     >
                       ← Back
                     </button>
-                    <motion.button
-                      whileHover={{ scale: 1.01 }}
-                      whileTap={{ scale: 0.98 }}
+                    <SendAnimatedButton
                       type="button"
-                      onClick={() => handleCheckoutSubmit(paymentMethod !== 'cod')}
-                      className="btn-sheen py-3.5 rounded-xl bg-[#074d1b] hover:bg-[#053b14] text-white font-bold text-sm transition-colors cursor-pointer"
-                    >
-                      Confirm Order (Rs. {total.toLocaleString()})
-                    </motion.button>
+                      fullWidth
+                      variant="emerald"
+                      size="md"
+                      label={`Confirm Order (Rs. ${total.toLocaleString()})`}
+                      sentLabel="Sent!"
+                      hasError={Boolean(error)}
+                      onClick={() => {
+                        window.setTimeout(() => {
+                          handleCheckoutSubmit(paymentMethod !== 'cod');
+                        }, 880);
+                      }}
+                      className="btn-sheen"
+                    />
                   </div>
                 </div>
               )}
@@ -2757,6 +2773,7 @@ export function BookRemedyModal({
         setSubmitError(res.error || 'Could not submit consultation request. Please try again.');
         return;
       }
+      await new Promise((resolve) => window.setTimeout(resolve, 860));
       setSubmitted(true);
     } finally {
       setSubmitting(false);
@@ -2867,15 +2884,18 @@ export function BookRemedyModal({
                 className="w-full px-3 py-2 text-sm border border-gray-300 rounded-lg focus:outline-none focus:border-[#074d1b]"
               />
             </div>
-            <motion.button
-              whileHover={{ scale: 1.015 }}
-              whileTap={{ scale: 0.97 }}
+            <SendAnimatedButton
               type="submit"
+              fullWidth
+              variant="emerald"
+              size="md"
+              label="Book Remedy Consultation"
+              sentLabel="Sent!"
+              isSending={submitting}
+              hasError={Boolean(submitError)}
               disabled={submitting}
-              className="btn-sheen w-full py-2.5 rounded-lg bg-[#074d1b] hover:bg-[#053b14] disabled:opacity-60 text-white font-bold text-sm transition-colors cursor-pointer"
-            >
-              {submitting ? 'Submitting...' : 'Book Remedy Consultation'}
-            </motion.button>
+              className="btn-sheen"
+            />
           </form>
         )}
       </motion.div>

@@ -47,6 +47,7 @@ import {
 } from '../data/products';
 import { PlacedOrder } from './StoreModals';
 import { ThermalReceiptPrinter } from './ThermalReceiptPrinter';
+import { SendAnimatedButton } from './SendAnimatedButton';
 import { supabase } from '../lib/supabase';
 import {
   CategoryRecord,
@@ -1892,19 +1893,17 @@ export function AdminDashboardPage({
                       </div>
                       <div className="flex flex-wrap items-center gap-2">
                         {ord.awaitingConfirmation && (
-                          <button
+                          <SendAnimatedButton
                             type="button"
+                            size="xs"
+                            variant="emerald"
+                            label="Confirm Order & Email"
+                            sentLabel="Sent!"
+                            isSending={confirmingOrderId === ord.orderId}
                             disabled={confirmingOrderId === ord.orderId}
                             onClick={() => handleUpdateOrderStatus(ord.orderId, 'Confirmed')}
-                            className="px-3 py-1 rounded-lg bg-[#074d1b] hover:bg-[#053b14] disabled:opacity-50 text-[#facc15] text-[11px] font-extrabold inline-flex items-center gap-1 cursor-pointer shadow-2xs"
-                          >
-                            <CheckCircle2 className="w-3.5 h-3.5" />
-                            <span>
-                              {confirmingOrderId === ord.orderId
-                                ? 'Confirming...'
-                                : 'Confirm Order & Email'}
-                            </span>
-                          </button>
+                            className="text-[#facc15]!"
+                          />
                         )}
                         {ord.email && (
                           <a

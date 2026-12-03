@@ -49,6 +49,7 @@ import {
   buildWhatsAppOrderUrl,
   launchWhatsAppLink,
 } from './StoreModals';
+import { SendAnimatedButton } from './SendAnimatedButton';
 import {
   AmbientBotanicalBackdrop,
   AnimatedImageReveal,
@@ -869,6 +870,7 @@ export function SitePages({
                           notes: consultNotes.trim(),
                         }),
                       }).catch(() => {});
+                      await new Promise((resolve) => window.setTimeout(resolve, 860));
                       setConsultDone(true);
                     } finally {
                       setConsultSubmitting(false);
@@ -927,15 +929,18 @@ export function SitePages({
                       className="w-full px-3 py-2 text-sm border border-gray-300 rounded-lg focus:outline-none focus:border-[#074d1b]"
                     />
                   </div>
-                  <motion.button
-                    whileHover={{ scale: 1.015 }}
-                    whileTap={{ scale: 0.97 }}
+                  <SendAnimatedButton
                     type="submit"
+                    fullWidth
+                    variant="emerald"
+                    size="md"
+                    label="Submit Free Consultation Request"
+                    sentLabel="Sent!"
+                    isSending={consultSubmitting}
+                    hasError={Boolean(consultError)}
                     disabled={consultSubmitting}
-                    className="btn-sheen w-full py-2.5 rounded-lg bg-[#074d1b] hover:bg-[#053b14] disabled:opacity-60 text-white font-bold text-sm cursor-pointer"
-                  >
-                    {consultSubmitting ? 'Submitting...' : 'Submit Free Consultation Request'}
-                  </motion.button>
+                    className="btn-sheen"
+                  />
                 </form>
               )}
             </div>
@@ -1570,6 +1575,7 @@ export function SitePages({
                         setContactError(res.error || 'Could not send message. Please try again.');
                         return;
                       }
+                      await new Promise((resolve) => window.setTimeout(resolve, 860));
                       setContactSent(true);
                     } finally {
                       setContactSubmitting(false);
@@ -1616,15 +1622,18 @@ export function SitePages({
                       className="w-full px-3 py-2 text-sm border border-gray-300 rounded-lg focus:outline-none focus:border-[#074d1b]"
                     />
                   </div>
-                  <motion.button
-                    whileHover={{ scale: 1.015 }}
-                    whileTap={{ scale: 0.97 }}
+                  <SendAnimatedButton
                     type="submit"
+                    fullWidth
+                    variant="emerald"
+                    size="md"
+                    label="Send Message"
+                    sentLabel="Sent!"
+                    isSending={contactSubmitting}
+                    hasError={Boolean(contactError)}
                     disabled={contactSubmitting}
-                    className="btn-sheen w-full py-2.5 rounded-lg bg-[#074d1b] hover:bg-[#053b14] disabled:opacity-60 text-white font-bold text-sm cursor-pointer"
-                  >
-                    {contactSubmitting ? 'Sending...' : 'Send Message'}
-                  </motion.button>
+                    className="btn-sheen"
+                  />
                 </form>
               )}
             </div>

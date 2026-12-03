@@ -16,6 +16,7 @@ import {
   ShoppingBag,
   SlidersHorizontal,
   Sparkles,
+  Square,
   Star,
   Truck,
   Video,
@@ -42,6 +43,8 @@ import {
   StaggerItem,
 } from './MotionPrimitives';
 import type { FlightSourceRect } from './FlyingProductOverlay';
+import { VoiceWaveVisualizer } from './VoiceWaveVisualizer';
+import { useVoiceSearch } from '../hooks/useVoiceSearch';
 
 export function rankSearchProducts(query: string, catalog: Product[] = ALL_PRODUCTS): Product[] {
   const q = query.trim().toLowerCase();
@@ -875,12 +878,29 @@ export function SearchResultsPage({
   const [sortBy, setSortBy] = useState<'relevance' | 'price-asc' | 'price-desc' | 'rating' | 'newest' | 'popularity'>('relevance');
 
   // Voice & AI Search state
-  const [listening, setListening] = useState(false);
-  const [voiceNote, setVoiceNote] = useState<string | null>(null);
   const [aiLoading, setAiLoading] = useState(false);
   const [aiSummary, setAiSummary] = useState<string | null>(null);
   const [aiProductIds, setAiProductIds] = useState<string[] | null>(null);
   const [aiError, setAiError] = useState<string | null>(null);
+
+  const {
+    isRecording: listening,
+    interimTranscript: voiceTranscript,
+    voiceNote,
+    analyser: voiceAnalyser,
+    toggleRecording: handleVoiceSearch,
+    stopRecording: stopVoiceSearch,
+  } = useVoiceSearch({
+    lang: lang === 'ur' ? 'ur' : 'en',
+    onTranscript: (spoken, isFinal) => {
+      if (spoken.trim()) {
+        setLocalInput(spoken.trim());
+        if (isFinal) {
+          onSearchSubmit(spoken.trim());
+        }
+      }
+    },
+  });
 
   useEffect(() => {
     setLocalInput(query);
@@ -900,50 +920,6 @@ export function SearchResultsPage({
     catalog.forEach((p) => (p.colors || []).forEach((c) => set.add(c)));
     return ['All', ...Array.from(set)];
   }, [catalog]);
-
-  const handleVoiceSearch = () => {
-    const win = window as unknown as {
-      SpeechRecognition?: new () => {
-        lang: string;
-        interimResults: boolean;
-        onresult: (e: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void;
-        onerror: () => void;
-        onend: () => void;
-        start: () => void;
-      };
-      webkitSpeechRecognition?: new () => {
-        lang: string;
-        interimResults: boolean;
-        onresult: (e: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void;
-        onerror: () => void;
-        onend: () => void;
-        start: () => void;
-      };
-    };
-    const SpeechCtor = win.SpeechRecognition || win.webkitSpeechRecognition;
-    if (!SpeechCtor) {
-      setVoiceNote('Voice search is not supported in this browser. Type your remedy name instead.');
-      return;
-    }
-    setVoiceNote(null);
-    const recog = new SpeechCtor();
-    recog.lang = lang === 'ur' ? 'ur-PK' : 'en-US';
-    recog.interimResults = false;
-    setListening(true);
-    recog.onresult = (event) => {
-      const spoken = event.results?.[0]?.[0]?.transcript || '';
-      if (spoken.trim()) {
-        setLocalInput(spoken.trim());
-        onSearchSubmit(spoken.trim());
-      }
-    };
-    recog.onerror = () => {
-      setListening(false);
-      setVoiceNote('Could not capture voice input. Please try typing your query.');
-    };
-    recog.onend = () => setListening(false);
-    recog.start();
-  };
 
   const handleAiSearch = async () => {
     const q = localInput.trim() || query.trim();
@@ -1076,13 +1052,15 @@ export function SearchResultsPage({
                 <button
                   type="button"
                   onClick={handleVoiceSearch}
-                  title="Voice Search"
-                  aria-label="Voice search"
-                  className={`absolute right-2 top-1/2 -translate-y-1/2 p-1 rounded cursor-pointer ${
-                    listening ? 'text-red-500 animate-pulse' : 'text-gray-400 hover:text-[#074d1b] dark:hover:text-[#facc15]'
+                  title={listening ? 'Stop voice recording' : 'Voice Search'}
+                  aria-label={listening ? 'Stop voice recording' : 'Voice search'}
+                  className={`absolute right-2 top-1/2 -translate-y-1/2 w-6 h-6 rounded-full flex items-center justify-center cursor-pointer transition-all ${
+                    listening
+                      ? 'bg-sky-500 text-white shadow-[0_0_12px_rgba(56,189,248,0.75)]'
+                      : 'text-gray-400 hover:text-[#074d1b] dark:hover:text-[#facc15]'
                   }`}
                 >
-                  <Mic className="w-3.5 h-3.5" />
+                  {listening ? <Square className="w-2.5 h-2.5 fill-current" /> : <Mic className="w-3.5 h-3.5" />}
                 </button>
               </div>
               <button
@@ -1103,7 +1081,36 @@ export function SearchResultsPage({
             </form>
           </div>
 
-          {voiceNote && (
+          {listening && (
+            <div className="bg-[#030b16] border border-sky-500/35 rounded-2xl p-3 space-y-2 shadow-[0_12px_34px_rgba(2,132,199,0.22)]">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <span className="inline-flex items-center justify-center w-6 h-6 rounded-full bg-sky-500/20 text-sky-300 shrink-0">
+                    <Mic className="w-3.5 h-3.5" />
+                  </span>
+                  <p className="text-xs font-bold text-sky-100 truncate">
+                    {voiceTranscript ? `“${voiceTranscript}”` : 'Listening… speak remedy or symptom'}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={stopVoiceSearch}
+                  className="px-3 py-1 rounded-full bg-sky-500/20 hover:bg-sky-500/35 border border-sky-400/40 text-[11px] font-bold text-sky-200 cursor-pointer shrink-0 transition-colors"
+                >
+                  Stop
+                </button>
+              </div>
+              <VoiceWaveVisualizer
+                isRecording={listening}
+                analyser={voiceAnalyser}
+                height={108}
+                barCount={104}
+                className="border border-sky-500/20"
+              />
+            </div>
+          )}
+
+          {voiceNote && !listening && (
             <p className="text-xs text-amber-800 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-800 rounded-lg px-3 py-2">
               {voiceNote}
             </p>

@@ -20,6 +20,11 @@ import {
   User,
   Bell,
   Heart,
+  BadgeCheck,
+  Banknote,
+  ShieldCheck,
+  Mic,
+  Square,
 } from 'lucide-react';
 import {
   ALL_PRODUCTS,
@@ -44,6 +49,7 @@ import { StoreLanguage, getTranslations } from './i18n/translations';
 import { CategoryIcon, ScallopedDiscountBadge } from './components/CategoryIcons';
 import { CategoryPage } from './components/CategoryPage';
 import { OnlinePaymentDraft, OnlinePaymentPage } from './components/OnlinePaymentPage';
+import { CreditCardPaymentModal } from './components/CreditCardPaymentModal';
 import { SitePages, SitePageId } from './components/SitePages';
 import { AdminDashboardPage } from './components/AdminDashboardPage';
 import { CustomerDashboardPage } from './components/CustomerDashboardPage';
@@ -93,6 +99,14 @@ import {
   RollingBadgeCount,
   ToastNoticeState,
 } from './components/FlyingProductOverlay';
+import { VoiceWaveVisualizer } from './components/VoiceWaveVisualizer';
+import { useVoiceSearch } from './hooks/useVoiceSearch';
+import { SendAnimatedButton } from './components/SendAnimatedButton';
+import {
+  SearchHologramGreeting,
+  speakHologramGreeting,
+} from './components/SearchHologramGreeting';
+import { SearchScanGlobeOverlay } from './components/SearchScanGlobeOverlay';
 import { supabase } from './lib/supabase';
 import {
   CategoryRecord,
@@ -155,6 +169,10 @@ export default function App() {
   const [searchQuery, setSearchQuery] = useState('');
   const [isSearchFocused, setIsSearchFocused] = useState(false);
   const [isSearchExpanded, setIsSearchExpanded] = useState(false);
+  const [isSearchHologramOpen, setIsSearchHologramOpen] = useState(false);
+  const [isSearchScanOpen, setIsSearchScanOpen] = useState(false);
+  const [searchScanLabel, setSearchScanLabel] = useState('');
+  const searchScanTimerRef = useRef<number | null>(null);
   const searchWrapperRef = useRef<HTMLDivElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const [megaMenuOpen, setMegaMenuOpen] = useState(false);
@@ -268,6 +286,8 @@ export default function App() {
     () => window.location.hash === '#payment'
   );
   const [paymentDraft, setPaymentDraft] = useState<OnlinePaymentDraft | null>(null);
+  const [isCreditCardModalOpen, setIsCreditCardModalOpen] = useState(false);
+  const [creditCardModalSource, setCreditCardModalSource] = useState<string>('100% Pure & Natural');
 
   const t = getTranslations(language);
 
@@ -288,17 +308,37 @@ export default function App() {
     }
   }, [language]);
 
+  const {
+    isRecording: isHeaderVoiceRecording,
+    interimTranscript: headerVoiceTranscript,
+    voiceNote: headerVoiceNote,
+    analyser: headerVoiceAnalyser,
+    toggleRecording: toggleHeaderVoiceRecording,
+    stopRecording: stopHeaderVoiceRecording,
+  } = useVoiceSearch({
+    lang: language,
+    onTranscript: (transcript, isFinal) => {
+      setSearchQuery(transcript);
+      setIsSearchFocused(true);
+      if (isFinal && transcript.trim()) {
+        setIsSearchFocused(false);
+        openSearchPage(transcript.trim());
+      }
+    },
+  });
+
   useEffect(() => {
     if (!isSearchExpanded) return;
     const handleOutsideClick = (e: MouseEvent) => {
       if (searchWrapperRef.current && !searchWrapperRef.current.contains(e.target as Node)) {
+        stopHeaderVoiceRecording();
         setIsSearchFocused(false);
         setIsSearchExpanded(false);
       }
     };
     document.addEventListener('mousedown', handleOutsideClick);
     return () => document.removeEventListener('mousedown', handleOutsideClick);
-  }, [isSearchExpanded]);
+  }, [isSearchExpanded, stopHeaderVoiceRecording]);
 
   const refreshCatalog = useCallback(async () => {
     try {
@@ -978,6 +1018,28 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
+  useEffect(() => {
+    return () => {
+      if (searchScanTimerRef.current) {
+        window.clearTimeout(searchScanTimerRef.current);
+      }
+    };
+  }, []);
+
+  const runAfterSearchScan = useCallback((label: string, onDone: () => void) => {
+    if (searchScanTimerRef.current) {
+      window.clearTimeout(searchScanTimerRef.current);
+    }
+    setIsSearchFocused(false);
+    setSearchScanLabel(label);
+    setIsSearchScanOpen(true);
+    searchScanTimerRef.current = window.setTimeout(() => {
+      setIsSearchScanOpen(false);
+      searchScanTimerRef.current = null;
+      onDone();
+    }, 3000);
+  }, []);
+
   const openSearchPage = (queryText: string) => {
     const q = queryText.trim();
     setIsSearchFocused(false);
@@ -985,16 +1047,18 @@ export default function App() {
       goHome();
       return;
     }
-    const matches = rankSearchProducts(q, catalog);
-    const exactMatch = matches.find((p) => p.name.toLowerCase() === q.toLowerCase());
-    if (exactMatch || matches.length === 1) {
-      openProductPage(exactMatch || matches[0]);
-      return;
-    }
-    clearRouteFlags();
-    setActiveSearchPageQuery(q);
-    window.history.pushState(null, '', `#search/${encodeURIComponent(q)}`);
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    runAfterSearchScan(q, () => {
+      const matches = rankSearchProducts(q, catalog);
+      const exactMatch = matches.find((p) => p.name.toLowerCase() === q.toLowerCase());
+      if (exactMatch || matches.length === 1) {
+        openProductPage(exactMatch || matches[0]);
+        return;
+      }
+      clearRouteFlags();
+      setActiveSearchPageQuery(q);
+      window.history.pushState(null, '', `#search/${encodeURIComponent(q)}`);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    });
   };
 
   const goHome = (scrollTargetId?: string) => {
@@ -1206,9 +1270,8 @@ export default function App() {
               onSubmit={(e) => {
                 e.preventDefault();
                 if (!isSearchExpanded) {
-                  setIsSearchExpanded(true);
-                  setIsSearchFocused(true);
-                  window.setTimeout(() => searchInputRef.current?.focus(), 140);
+                  speakHologramGreeting();
+                  setIsSearchHologramOpen(true);
                   return;
                 }
                 if (searchQuery.trim()) {
@@ -1241,9 +1304,8 @@ export default function App() {
                 aria-label={isSearchExpanded ? 'Submit search' : 'Open search'}
                 onClick={() => {
                   if (!isSearchExpanded) {
-                    setIsSearchExpanded(true);
-                    setIsSearchFocused(true);
-                    window.setTimeout(() => searchInputRef.current?.focus(), 140);
+                    speakHologramGreeting();
+                    setIsSearchHologramOpen(true);
                   } else if (searchQuery.trim()) {
                     setIsSearchFocused(false);
                     openSearchPage(searchQuery);
@@ -1320,19 +1382,49 @@ export default function App() {
                       }}
                       onKeyDown={(e) => {
                         if (e.key === 'Escape') {
+                          stopHeaderVoiceRecording();
                           setIsSearchFocused(false);
                           setIsSearchExpanded(false);
                         }
                       }}
-                      placeholder={t.searchPlaceholder}
+                      placeholder={
+                        isHeaderVoiceRecording
+                          ? 'Listening... speak remedy name'
+                          : t.searchPlaceholder
+                      }
                       aria-label="Search for products"
                       className="flex-1 min-w-0 bg-transparent text-[13.5px] text-gray-800 dark:text-white placeholder:text-gray-400 dark:placeholder:text-emerald-300/50 focus:outline-none"
                     />
                     <motion.button
                       type="button"
+                      whileHover={{ scale: 1.1 }}
+                      whileTap={{ scale: 0.92 }}
+                      onClick={() => {
+                        setIsSearchFocused(true);
+                        toggleHeaderVoiceRecording();
+                      }}
+                      title={isHeaderVoiceRecording ? 'Stop voice recording' : 'Voice Search'}
+                      aria-label={isHeaderVoiceRecording ? 'Stop voice recording' : 'Voice Search'}
+                      className={`w-7 h-7 rounded-full flex items-center justify-center cursor-pointer shrink-0 transition-all ${
+                        isHeaderVoiceRecording
+                          ? 'bg-sky-500 text-white shadow-[0_0_14px_rgba(56,189,248,0.75)] ring-2 ring-sky-300/60'
+                          : 'bg-[#eef8eb] dark:bg-emerald-900/60 text-[#074d1b] dark:text-emerald-200 hover:bg-[#074d1b] hover:text-white'
+                      }`}
+                    >
+                      {isHeaderVoiceRecording ? (
+                        <Square className="w-3 h-3 fill-current" />
+                      ) : (
+                        <Mic className="w-3.5 h-3.5" />
+                      )}
+                    </motion.button>
+                    <motion.button
+                      type="button"
                       whileHover={{ scale: 1.12 }}
                       whileTap={{ scale: 0.9 }}
                       onClick={() => {
+                        if (isHeaderVoiceRecording) {
+                          stopHeaderVoiceRecording();
+                        }
                         if (searchQuery.trim()) {
                           setSearchQuery('');
                           searchInputRef.current?.focus();
@@ -1351,16 +1443,59 @@ export default function App() {
               </AnimatePresence>
             </motion.form>
 
-            {/* Instant Search Dropdown */}
+            {/* Instant Search Dropdown & Live Symmetrical Voice Wave Recorder */}
             <AnimatePresence>
-            {isSearchExpanded && isSearchFocused && (
+            {isSearchExpanded && (isSearchFocused || isHeaderVoiceRecording) && (
               <motion.div
                 initial={{ opacity: 0, y: -6, scale: 0.99 }}
                 animate={{ opacity: 1, y: 0, scale: 1 }}
                 exit={{ opacity: 0, y: -4, scale: 0.99 }}
                 transition={{ duration: 0.18, ease: EASE_PREMIUM }}
-                className="absolute left-0 right-0 top-full mt-2 bg-white dark:bg-[#13241b] rounded-2xl border border-gray-200 dark:border-emerald-800 shadow-xl z-50 overflow-hidden max-h-[380px] overflow-y-auto"
+                className="absolute left-0 right-0 top-full mt-2 bg-white dark:bg-[#13241b] rounded-2xl border border-gray-200 dark:border-emerald-800 shadow-xl z-50 overflow-hidden max-h-[420px] overflow-y-auto"
               >
+                {isHeaderVoiceRecording && (
+                  <div className="bg-[#030b16] border-b border-sky-500/30 p-3 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span className="inline-flex items-center justify-center w-6 h-6 rounded-full bg-sky-500/20 text-sky-300 shrink-0">
+                          <Mic className="w-3.5 h-3.5" />
+                        </span>
+                        <div className="min-w-0">
+                          <p className="text-[11.5px] font-bold text-sky-100 truncate">
+                            {headerVoiceTranscript
+                              ? `“${headerVoiceTranscript}”`
+                              : 'Listening… speak product or symptom'}
+                          </p>
+                          {headerVoiceNote && (
+                            <p className="text-[10px] text-sky-300/75 truncate">{headerVoiceNote}</p>
+                          )}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={stopHeaderVoiceRecording}
+                        className="px-2.5 py-1 rounded-full bg-sky-500/20 hover:bg-sky-500/35 border border-sky-400/40 text-[10.5px] font-bold text-sky-200 cursor-pointer shrink-0 transition-colors"
+                      >
+                        Stop
+                      </button>
+                    </div>
+                    <VoiceWaveVisualizer
+                      isRecording={isHeaderVoiceRecording}
+                      analyser={headerVoiceAnalyser}
+                      height={104}
+                      barCount={88}
+                      className="border border-sky-500/20"
+                    />
+                  </div>
+                )}
+
+                {!isHeaderVoiceRecording && headerVoiceNote && (
+                  <div className="px-3 py-2 bg-sky-50 dark:bg-sky-950/40 border-b border-sky-100 dark:border-sky-900 text-[11px] text-sky-800 dark:text-sky-200">
+                    {headerVoiceNote}
+                  </div>
+                )}
+
                 {searchQuery.trim() === '' ? (
                   <div className="p-3">
                     <p className="text-[11px] font-bold text-gray-500 dark:text-emerald-300/80 uppercase tracking-wide mb-2">
@@ -1420,7 +1555,7 @@ export default function App() {
                             onClick={() => {
                               setSearchQuery(product.name);
                               setIsSearchFocused(false);
-                              openProductPage(product);
+                              runAfterSearchScan(product.name, () => openProductPage(product));
                             }}
                             className="flex items-center gap-2.5 flex-1 min-w-0 text-left cursor-pointer"
                           >
@@ -2369,77 +2504,101 @@ export default function App() {
       </ScrollRevealSection>
       )}
 
-      {/* 8. TRUST / FEATURES BAR */}
+      {/* 8. TRUST / FEATURES BAR (CLICKABLE -> CREDIT CARD PAYMENT MODAL) */}
       {storeConfig.sections.trustBar && (
-      <ScrollRevealSection className="bg-[#043c22] text-white py-2.5">
-        <StaggerGrid className="max-w-[920px] mx-auto px-4 grid grid-cols-2 sm:grid-cols-4 gap-3" stagger={0.05}>
+      <ScrollRevealSection className="bg-[#023118] text-white py-4 border-y border-emerald-950/40">
+        <StaggerGrid className="max-w-[960px] mx-auto px-4 grid grid-cols-2 md:grid-cols-4 gap-3.5 sm:gap-4" stagger={0.06}>
+          {/* Badge 1: 100% Pure & Natural */}
           <StaggerItem>
             <motion.button
               type="button"
-              whileHover={{ y: -3 }}
-              whileTap={{ scale: 0.97 }}
-              onClick={() => openCategoryPage('Pure Raw Herbs')}
-              className="w-full group flex items-center justify-center gap-2.5 px-3 py-2 rounded-lg border border-transparent transition-all duration-200 hover:bg-[#199e3d] hover:border-green-300/50 hover:shadow-md cursor-pointer text-left"
+              whileHover={{ y: -3, scale: 1.02 }}
+              whileTap={{ scale: 0.96 }}
+              onClick={() => {
+                setCreditCardModalSource('100% Pure & Natural Guarantee');
+                setIsCreditCardModalOpen(true);
+              }}
+              className="w-full group flex items-center justify-start sm:justify-center gap-3 px-3 py-2.5 rounded-2xl bg-white/5 hover:bg-emerald-900/40 border border-emerald-400/20 hover:border-lime-400/60 transition-all duration-200 shadow-xs cursor-pointer text-left"
             >
-              <Leaf className="w-7 h-7 text-[#a3e635] group-hover:text-white group-hover:rotate-6 transition-all shrink-0 stroke-[1.75]" />
+              <div className="relative w-11 h-11 rounded-full bg-[#04331a] border-[1.75px] border-lime-400 flex items-center justify-center shrink-0 shadow-[0_0_14px_rgba(163,230,53,0.75)] group-hover:shadow-[0_0_20px_rgba(163,230,53,0.95)] transition-shadow">
+                <ShieldCheck className="w-5 h-5 text-lime-400 group-hover:scale-110 transition-transform stroke-[2.2]" />
+              </div>
               <div className="leading-tight">
-                <p className="font-extrabold text-[15px] text-white">100%</p>
-                <p className="text-[11px] text-green-100/90 group-hover:text-white transition-colors">
-                  Pure Herbal Products
+                <p className="font-extrabold text-[15px] sm:text-[16px] text-white tracking-tight">100%</p>
+                <p className="text-[11px] sm:text-[11.5px] text-emerald-100/90 font-medium whitespace-nowrap">
+                  Pure &amp; Natural
                 </p>
               </div>
             </motion.button>
           </StaggerItem>
 
+          {/* Badge 2: 500+ Happy Customers */}
           <StaggerItem>
             <motion.button
               type="button"
-              whileHover={{ y: -3 }}
-              whileTap={{ scale: 0.97 }}
-              onClick={() => openSitePage('about')}
-              className="w-full group flex items-center justify-center gap-2.5 px-3 py-2 rounded-lg border border-transparent transition-all duration-200 hover:bg-[#199e3d] hover:border-green-300/50 hover:shadow-md cursor-pointer text-left"
+              whileHover={{ y: -3, scale: 1.02 }}
+              whileTap={{ scale: 0.96 }}
+              onClick={() => {
+                setCreditCardModalSource('500+ Happy Customers Verification');
+                setIsCreditCardModalOpen(true);
+              }}
+              className="w-full group flex items-center justify-start sm:justify-center gap-3 px-3 py-2.5 rounded-2xl bg-white/5 hover:bg-emerald-900/40 border border-emerald-400/20 hover:border-lime-400/60 transition-all duration-200 shadow-xs cursor-pointer text-left"
             >
-              <Truck className="w-7 h-7 text-[#facc15] group-hover:text-white group-hover:translate-x-0.5 transition-all shrink-0 stroke-[1.75]" />
+              <div className="relative w-11 h-11 rounded-full bg-[#04331a] border-[1.75px] border-lime-400 flex items-center justify-center shrink-0 shadow-[0_0_14px_rgba(163,230,53,0.75)] group-hover:shadow-[0_0_20px_rgba(163,230,53,0.95)] transition-shadow">
+                <BadgeCheck className="w-5 h-5 text-lime-400 group-hover:scale-110 transition-transform stroke-[2.2]" />
+              </div>
               <div className="leading-tight">
-                <p className="font-extrabold text-[15px] text-white tabular-nums">250+</p>
-                <p className="text-[11px] text-green-100/90 group-hover:text-white transition-colors">
+                <p className="font-extrabold text-[15px] sm:text-[16px] text-white tracking-tight tabular-nums">500+</p>
+                <p className="text-[11px] sm:text-[11.5px] text-emerald-100/90 font-medium whitespace-nowrap">
                   Happy Customers
                 </p>
               </div>
             </motion.button>
           </StaggerItem>
 
+          {/* Badge 3: Cash On Delivery */}
           <StaggerItem>
             <motion.button
               type="button"
-              whileHover={{ y: -3 }}
-              whileTap={{ scale: 0.97 }}
-              onClick={() => setIsCartOpen(true)}
-              className="w-full group flex items-center justify-center gap-2.5 px-3 py-2 rounded-lg border border-transparent transition-all duration-200 hover:bg-[#199e3d] hover:border-green-300/50 hover:shadow-md cursor-pointer text-left"
+              whileHover={{ y: -3, scale: 1.02 }}
+              whileTap={{ scale: 0.96 }}
+              onClick={() => {
+                setCreditCardModalSource('Cash On Delivery (Card Alternate)');
+                setIsCreditCardModalOpen(true);
+              }}
+              className="w-full group flex items-center justify-start sm:justify-center gap-3 px-3 py-2.5 rounded-2xl bg-white/5 hover:bg-emerald-900/40 border border-emerald-400/20 hover:border-lime-400/60 transition-all duration-200 shadow-xs cursor-pointer text-left"
             >
-              <Wallet className="w-7 h-7 text-[#facc15] group-hover:text-white transition-colors shrink-0 stroke-[1.75]" />
+              <div className="relative w-11 h-11 rounded-full bg-[#04331a] border-[1.75px] border-lime-400 flex items-center justify-center shrink-0 shadow-[0_0_14px_rgba(163,230,53,0.75)] group-hover:shadow-[0_0_20px_rgba(163,230,53,0.95)] transition-shadow">
+                <Banknote className="w-5 h-5 text-lime-400 group-hover:scale-110 transition-transform stroke-[2]" />
+              </div>
               <div className="leading-tight">
-                <p className="font-extrabold text-[15px] text-white">Cash</p>
-                <p className="text-[11px] text-green-100/90 group-hover:text-white transition-colors">
-                  on Delivery
+                <p className="font-extrabold text-[15px] sm:text-[16px] text-white tracking-tight">Cash</p>
+                <p className="text-[11px] sm:text-[11.5px] text-emerald-100/90 font-medium whitespace-nowrap">
+                  On Delivery
                 </p>
               </div>
             </motion.button>
           </StaggerItem>
 
+          {/* Badge 4: 24/7 Patient Support */}
           <StaggerItem>
             <motion.button
               type="button"
-              whileHover={{ y: -3 }}
-              whileTap={{ scale: 0.97 }}
-              onClick={() => openSitePage('contact')}
-              className="w-full group flex items-center justify-center gap-2.5 px-3 py-2 rounded-lg border border-transparent transition-all duration-200 hover:bg-[#199e3d] hover:border-green-300/50 hover:shadow-md cursor-pointer text-left"
+              whileHover={{ y: -3, scale: 1.02 }}
+              whileTap={{ scale: 0.96 }}
+              onClick={() => {
+                setCreditCardModalSource('24/7 Patient Support Fast Pay');
+                setIsCreditCardModalOpen(true);
+              }}
+              className="w-full group flex items-center justify-start sm:justify-center gap-3 px-3 py-2.5 rounded-2xl bg-white/5 hover:bg-emerald-900/40 border border-emerald-400/20 hover:border-lime-400/60 transition-all duration-200 shadow-xs cursor-pointer text-left"
             >
-              <Headphones className="w-7 h-7 text-[#facc15] group-hover:text-white transition-colors shrink-0 stroke-[1.75]" />
+              <div className="relative w-11 h-11 rounded-full bg-[#04331a] border-[1.75px] border-lime-400 flex items-center justify-center shrink-0 shadow-[0_0_14px_rgba(163,230,53,0.75)] group-hover:shadow-[0_0_20px_rgba(163,230,53,0.95)] transition-shadow">
+                <Headphones className="w-5 h-5 text-lime-400 group-hover:scale-110 transition-transform stroke-[2]" />
+              </div>
               <div className="leading-tight">
-                <p className="font-extrabold text-[15px] text-white">24/7</p>
-                <p className="text-[11px] text-green-100/90 group-hover:text-white transition-colors">
-                  Dedicated Support
+                <p className="font-extrabold text-[15px] sm:text-[16px] text-white tracking-tight">24/7</p>
+                <p className="text-[11px] sm:text-[11.5px] text-emerald-100/90 font-medium whitespace-nowrap">
+                  Patient Support
                 </p>
               </div>
             </motion.button>
@@ -2729,19 +2888,17 @@ export default function App() {
                       <h3 className="text-[12.5px] font-bold text-gray-900 leading-snug mb-2">
                         {item.name}
                       </h3>
-                      <motion.button
-                        whileHover={{ scale: 1.02 }}
-                        whileTap={{ scale: 0.96 }}
+                      <SendAnimatedButton
+                        type="button"
+                        fullWidth
+                        size="xs"
+                        variant={isNotified ? 'whatsapp' : 'emerald'}
+                        label="Notify Me"
+                        sentLabel="Sent!"
+                        isSent={isNotified}
                         onClick={() => handleNotifyMe(item.id, item.name)}
-                        className={`btn-sheen w-full text-[11.5px] font-bold py-1.5 px-4 rounded-md inline-flex items-center justify-center gap-1 cursor-pointer ${
-                          isNotified
-                            ? 'bg-[#19b34a] text-white'
-                            : 'bg-[#074d1b] hover:bg-[#053b14] text-white'
-                        }`}
-                      >
-                        {isNotified && <Check className="w-3.5 h-3.5" />}
-                        <span>{isNotified ? 'Notified' : 'Notify Me'}</span>
-                      </motion.button>
+                        className="btn-sheen"
+                      />
                     </div>
                   </div>
                 </StaggerItem>
@@ -2878,7 +3035,7 @@ export default function App() {
           {/* Newsletter */}
           <div>
             <h4 className="font-bold text-[12.5px] text-white mb-2">Newsletter</h4>
-            <form onSubmit={handleNewsletterSubmit} className="flex items-stretch">
+            <form onSubmit={handleNewsletterSubmit} className="flex items-center gap-1.5">
               <input
                 type="email"
                 required
@@ -2886,14 +3043,17 @@ export default function App() {
                 onChange={(e) => setNewsletterEmail(e.target.value)}
                 placeholder="Enter your email address"
                 aria-label="Enter your email address"
-                className="w-full min-w-0 bg-white text-gray-900 text-[11px] px-2.5 py-2 rounded-l-md focus:outline-none"
+                className="w-full min-w-0 bg-white text-gray-900 text-[11px] px-2.5 py-2 rounded-md focus:outline-none"
               />
-              <button
+              <SendAnimatedButton
                 type="submit"
-                className="bg-[#facc15] hover:bg-[#eab308] text-[#142611] font-bold text-[11.5px] px-3 py-2 rounded-r-md shrink-0 cursor-pointer"
-              >
-                {newsletterDone ? 'Joined' : 'Subscribe'}
-              </button>
+                size="xs"
+                variant="gold"
+                label="Subscribe"
+                sentLabel="Sent!"
+                isSent={newsletterDone}
+                wrapperClassName="shrink-0"
+              />
             </form>
           </div>
         </div>
@@ -3041,6 +3201,35 @@ export default function App() {
           setAuthToken(null);
           setUser(null);
         }}
+      />
+
+      <CreditCardPaymentModal
+        isOpen={isCreditCardModalOpen}
+        onClose={() => setIsCreditCardModalOpen(false)}
+        sourceBadge={creditCardModalSource}
+        cartItems={cart}
+        currency={storeConfig.currency}
+        onPlaceOrder={handlePlaceOrder}
+        onNotify={showToast}
+        onTrackOrder={(orderId) => {
+          setIsCreditCardModalOpen(false);
+          openSitePage('track');
+        }}
+      />
+
+      <SearchHologramGreeting
+        isOpen={isSearchHologramOpen}
+        onComplete={() => {
+          setIsSearchHologramOpen(false);
+          setIsSearchExpanded(true);
+          setIsSearchFocused(true);
+          window.setTimeout(() => searchInputRef.current?.focus(), 160);
+        }}
+      />
+
+      <SearchScanGlobeOverlay
+        isOpen={isSearchScanOpen}
+        queryLabel={searchScanLabel}
       />
     </div>
     </MotionConfig>
