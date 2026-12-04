@@ -243,8 +243,8 @@ export function AdminDashboardPage({
   user: { name: string; email: string } | null;
   authToken: string | null;
   blogs?: BlogArticle[];
-  onAddBlog?: (b: Omit<BlogArticle, 'id'>) => void;
-  onDeleteBlog?: (id: string) => void;
+  onAddBlog?: (b: Omit<BlogArticle, 'id'>) => Promise<void> | void;
+  onDeleteBlog?: (id: string) => Promise<void> | void;
   onLogin: (user: { name: string; email: string }, token: string) => void;
   onLogout: () => void;
   onRefreshCatalog: () => Promise<void>;
@@ -270,8 +270,9 @@ export function AdminDashboardPage({
   const [newBlogSummary, setNewBlogSummary] = useState('');
   const [newBlogContent, setNewBlogContent] = useState('');
   const [newBlogRelatedId, setNewBlogRelatedId] = useState(catalog[0]?.id || 'best-1');
+  const [savingBlog, setSavingBlog] = useState(false);
 
-  const handleSaveNewBlog = (e: React.FormEvent) => {
+  const handleSaveNewBlog = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newBlogTitle.trim() || !newBlogSummary.trim()) {
       onNotify('Please enter blog title and summary.');
@@ -284,18 +285,23 @@ export function AdminDashboardPage({
     if (paragraphs.length === 0) {
       paragraphs.push(newBlogSummary.trim());
     }
-    onAddBlog?.({
-      title: newBlogTitle.trim(),
-      category: newBlogCategory.trim(),
-      readTime: newBlogReadTime.trim() || '4 min read',
-      summary: newBlogSummary.trim(),
-      content: paragraphs,
-      relatedProductId: newBlogRelatedId,
-    });
-    setNewBlogTitle('');
-    setNewBlogSummary('');
-    setNewBlogContent('');
-    setIsAddingBlog(false);
+    setSavingBlog(true);
+    try {
+      await onAddBlog?.({
+        title: newBlogTitle.trim(),
+        category: newBlogCategory.trim(),
+        readTime: newBlogReadTime.trim() || '4 min read',
+        summary: newBlogSummary.trim(),
+        content: paragraphs,
+        relatedProductId: newBlogRelatedId,
+      });
+      setNewBlogTitle('');
+      setNewBlogSummary('');
+      setNewBlogContent('');
+      setIsAddingBlog(false);
+    } finally {
+      setSavingBlog(false);
+    }
   };
   const [authLoading, setAuthLoading] = useState(false);
   const [authPhase, setAuthPhase] = useState<'idle' | 'loading' | 'success'>('idle');
@@ -2685,9 +2691,10 @@ export function AdminDashboardPage({
                     </button>
                     <button
                       type="submit"
-                      className="px-5 py-2 rounded-xl bg-[#074d1b] text-white font-bold"
+                      disabled={savingBlog}
+                      className="px-5 py-2 rounded-xl bg-[#074d1b] text-white font-bold disabled:opacity-60 cursor-pointer"
                     >
-                      Publish Article
+                      {savingBlog ? 'Publishing...' : 'Publish Article'}
                     </button>
                   </div>
                 </form>

@@ -131,6 +131,10 @@ import {
   subscribeToCategories,
   subscribeToSettings,
   subscribeToReviews,
+  fetchSupabaseBlogs,
+  saveSupabaseBlog,
+  deleteSupabaseBlog,
+  subscribeToBlogs,
   submitContactMessage,
   inferCategoryIconType,
 } from './lib/supabaseService';
@@ -287,18 +291,38 @@ export default function App() {
     } catch {}
   }, [blogs]);
 
-  const handleAddBlog = (newBlog: Omit<BlogArticle, 'id'>) => {
+  const handleAddBlog = async (newBlog: Omit<BlogArticle, 'id'>) => {
     const item: BlogArticle = {
       ...newBlog,
       id: 'blog-' + Date.now(),
     };
     setBlogs((prev) => [item, ...prev]);
-    showToast(`Blog Published: "${item.title}"`);
+
+    const res = await saveSupabaseBlog(item);
+    if (res.ok && res.data) {
+      setBlogs((prev) => prev.map((b) => (b.id === item.id ? res.data! : b)));
+      showToast(`Blog Published to Supabase: "${item.title}"`);
+    } else {
+      showToast(
+        res.error
+          ? `Saved locally · Supabase sync failed: ${res.error}`
+          : `Blog Published locally: "${item.title}"`
+      );
+    }
   };
 
-  const handleDeleteBlog = (id: string) => {
+  const handleDeleteBlog = async (id: string) => {
     setBlogs((prev) => prev.filter((b) => b.id !== id));
-    showToast('Blog Article Deleted.');
+    const res = await deleteSupabaseBlog(id);
+    if (res.ok) {
+      showToast('Blog Article Deleted from Supabase.');
+    } else {
+      showToast(
+        res.error
+          ? `Deleted locally · Supabase sync note: ${res.error}`
+          : 'Blog Article Deleted.'
+      );
+    }
   };
 
   // Newsletter, Toast & Animorio Flying Product State
@@ -444,14 +468,26 @@ export default function App() {
     }
   }, []);
 
+  const refreshBlogs = useCallback(async () => {
+    try {
+      const supaBlogs = await fetchSupabaseBlogs();
+      if (supaBlogs && supaBlogs.length > 0) {
+        setBlogs(supaBlogs);
+      }
+    } catch {
+      // Keep local / seed blogs
+    }
+  }, []);
+
   useEffect(() => {
     refreshCatalog();
     refreshSettings();
     refreshReviews();
     refreshCategories();
-  }, [refreshCatalog, refreshSettings, refreshReviews, refreshCategories]);
+    refreshBlogs();
+  }, [refreshCatalog, refreshSettings, refreshReviews, refreshCategories, refreshBlogs]);
 
-  // Real-time Supabase subscriptions for orders, products, categories, settings, and reviews
+  // Real-time Supabase subscriptions for orders, products, categories, settings, reviews, and blogs
   useEffect(() => {
     const unsubOrders = subscribeToOrders((newOrder) => {
       setOrders((prev) => {
@@ -478,14 +514,19 @@ export default function App() {
       refreshReviews();
     });
 
+    const unsubBlogs = subscribeToBlogs(() => {
+      refreshBlogs();
+    });
+
     return () => {
       unsubOrders();
       unsubProducts();
       unsubCats();
       unsubSettings();
       unsubReviews();
+      unsubBlogs();
     };
-  }, [refreshCatalog, refreshCategories, refreshSettings, refreshReviews]);
+  }, [refreshCatalog, refreshCategories, refreshSettings, refreshReviews, refreshBlogs]);
 
   // Listen to Supabase Auth state changes
   useEffect(() => {

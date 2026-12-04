@@ -1419,3 +1419,130 @@ export function subscribeToReviews(onReviewChange: () => void) {
     return () => {};
   }
 }
+
+/* -------------------------------------------------------------------------- */
+/*                                BLOGS SERVICE                               */
+/* -------------------------------------------------------------------------- */
+export interface BlogItem {
+  id: string;
+  title: string;
+  readTime: string;
+  category: string;
+  summary: string;
+  content: string[];
+  relatedProductId: string;
+}
+
+function mapBlogRow(r: Record<string, unknown>): BlogItem {
+  let contentArr: string[] = [];
+  if (Array.isArray(r.content)) {
+    contentArr = r.content.map((p) => String(p));
+  } else if (typeof r.content === 'string') {
+    try {
+      const parsed = JSON.parse(r.content);
+      contentArr = Array.isArray(parsed) ? parsed.map((p) => String(p)) : [r.content];
+    } catch {
+      contentArr = [r.content];
+    }
+  }
+  return {
+    id: String(r.id || ''),
+    title: String(r.title || ''),
+    readTime: String(r.read_time || '4 min read'),
+    category: String(r.category || "Men's Vitality"),
+    summary: String(r.summary || ''),
+    content: contentArr,
+    relatedProductId: String(r.related_product_id || ''),
+  };
+}
+
+export async function fetchSupabaseBlogs(): Promise<BlogItem[] | null> {
+  if (!supabase) return null;
+  try {
+    const { data, error } = await supabase
+      .from('blogs')
+      .select('*')
+      .eq('is_published', true)
+      .order('created_at', { ascending: false });
+
+    if (error || !data || data.length === 0) return null;
+    return data.map((row) => mapBlogRow(row as Record<string, unknown>));
+  } catch {
+    return null;
+  }
+}
+
+export async function saveSupabaseBlog(blog: BlogItem): Promise<ActionResult<BlogItem>> {
+  if (!supabase) return { ok: false, error: 'Supabase client is not configured.' };
+  try {
+    const { data, error } = await supabase
+      .from('blogs')
+      .upsert(
+        {
+          id: blog.id,
+          title: blog.title,
+          read_time: blog.readTime || '4 min read',
+          category: blog.category || "Men's Vitality",
+          summary: blog.summary,
+          content: blog.content,
+          related_product_id: blog.relatedProductId || '',
+          is_published: true,
+          updated_at: new Date().toISOString(),
+        },
+        { onConflict: 'id' }
+      )
+      .select('*')
+      .single();
+
+    if (error) {
+      console.error('Supabase blog save error:', error.message);
+      return { ok: false, error: error.message };
+    }
+    return {
+      ok: true,
+      data: data ? mapBlogRow(data as Record<string, unknown>) : blog,
+    };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'Blog save failed.';
+    console.error('Supabase blog save exception:', msg);
+    return { ok: false, error: msg };
+  }
+}
+
+export async function deleteSupabaseBlog(id: string): Promise<ActionResult> {
+  if (!supabase) return { ok: false, error: 'Supabase client is not configured.' };
+  try {
+    const { error } = await supabase.from('blogs').delete().eq('id', id);
+    if (error) {
+      console.error('Supabase blog delete error:', error.message);
+      return { ok: false, error: error.message };
+    }
+    return { ok: true };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'Blog delete failed.';
+    console.error('Supabase blog delete exception:', msg);
+    return { ok: false, error: msg };
+  }
+}
+
+export function subscribeToBlogs(onBlogChange: () => void) {
+  if (!supabase) return () => {};
+  try {
+    const channel = supabase
+      .channel('public:blogs')
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'blogs' },
+        () => {
+          onBlogChange();
+        }
+      )
+      .subscribe();
+
+    return () => {
+      supabase?.removeChannel(channel);
+    };
+  } catch {
+    return () => {};
+  }
+}
