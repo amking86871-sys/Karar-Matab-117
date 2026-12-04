@@ -78,6 +78,116 @@ import {
   uploadProductImage,
 } from '../lib/supabaseService';
 
+const FEMALE_VOICE_HINT_RE =
+  /\b(female|woman|girl|aria|jenny|ava|emma|michelle|ana|zira|hazel|susan|libby|sonia|natasha|clara|neerja|swara|heera|kalpana|samantha|victoria|karen|tessa|moira|fiona|serena|kate|allison|veena|nicky|kathy|shelley|sandy|flo|grandma)\b|google uk english female|(^|[-_])(sfg|iob|tpf|gba|gbc|ena|enc|aua|auc)([-_]|$)/i;
+
+const GOOGLE_US_FEMALE_RE = /^google us english$/i;
+
+const MALE_VOICE_EXCLUDE_RE =
+  /\b(male|man|boy|david|mark|george|daniel|james|alex|fred|paul|richard|ryan|guy|christopher|eric|steffan|roger|thomas|oliver|rishi|aaron|arthur|bruce|lee|prabhat|hemant|ravi|brian|andrew|amit|william|liam|noah|benjamin|lucas|mason|ethan|jacob|michael|matthew|joshua|edward|albert|junior|ralph|reed|eddy|rocko|grandpa)\b|google uk english male|(^|[-_])(iom|iol|tpd|gbb|gbd|end|ene|aub|aud)([-_]|$)/i;
+
+let cachedVoices: SpeechSynthesisVoice[] = [];
+
+function refreshCachedVoices(): SpeechSynthesisVoice[] {
+  if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
+    return [];
+  }
+  try {
+    const list = window.speechSynthesis.getVoices();
+    if (list && list.length > 0) {
+      cachedVoices = list;
+    }
+    return cachedVoices.length > 0 ? cachedVoices : list || [];
+  } catch {
+    return cachedVoices;
+  }
+}
+
+if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+  refreshCachedVoices();
+  try {
+    window.speechSynthesis.addEventListener?.('voiceschanged', refreshCachedVoices);
+  } catch {
+    // ignore
+  }
+}
+
+function pickBestFemaleEnglishVoice(voices: SpeechSynthesisVoice[]): {
+  voice: SpeechSynthesisVoice | null;
+  isVerifiedFemale: boolean;
+  isMaleFallback: boolean;
+} {
+  if (!voices || voices.length === 0) {
+    return { voice: null, isVerifiedFemale: false, isMaleFallback: false };
+  }
+
+  let bestVoice: SpeechSynthesisVoice | null = null;
+  let bestScore = -Infinity;
+  let bestIsFemale = false;
+  let bestIsMale = false;
+
+  for (const voice of voices) {
+    const name = `${voice.name || ''} ${voice.voiceURI || ''}`;
+    const lang = voice.lang || '';
+    const isEnglish = /^en([-_]|$)/i.test(lang);
+    const isMale = MALE_VOICE_EXCLUDE_RE.test(name);
+    const isExplicitFemale = !isMale && FEMALE_VOICE_HINT_RE.test(name);
+    const isGoogleUsFemale = !isMale && GOOGLE_US_FEMALE_RE.test((voice.name || '').trim());
+
+    let score = 0;
+    if (isEnglish) score += 500;
+    if (isExplicitFemale) score += 300;
+    else if (isGoogleUsFemale) score += 240;
+
+    if (isMale) score -= 250;
+
+    if (/^en[-_](US|GB|AU|CA|IN)/i.test(lang)) score += 20;
+    if (/natural|neural|online|enhanced|premium/i.test(name)) score += 25;
+    if (/google/i.test(voice.name || '')) score += 12;
+
+    if (score > bestScore) {
+      bestScore = score;
+      bestVoice = voice;
+      bestIsFemale = isExplicitFemale || isGoogleUsFemale;
+      bestIsMale = isMale;
+    }
+  }
+
+  return { voice: bestVoice, isVerifiedFemale: bestIsFemale, isMaleFallback: bestIsMale };
+}
+
+function speakAdminLoginGreeting(adminName: string) {
+  if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+  try {
+    const synth = window.speechSynthesis;
+    if (synth.speaking || synth.pending) {
+      synth.cancel();
+    }
+    const textToSpeak = `Welcome back administrator ${adminName}. Admin dashboard is now active.`;
+    const utterance = new SpeechSynthesisUtterance(textToSpeak);
+    utterance.lang = 'en-US';
+    utterance.rate = 0.95;
+    utterance.volume = 1;
+
+    const voices = refreshCachedVoices();
+    const { voice, isVerifiedFemale, isMaleFallback } = pickBestFemaleEnglishVoice(voices);
+    if (voice) {
+      utterance.voice = voice;
+      if (voice.lang) utterance.lang = voice.lang;
+      utterance.pitch = isVerifiedFemale ? 1.18 : isMaleFallback ? 1.65 : 1.5;
+    } else {
+      utterance.pitch = 1.52;
+    }
+
+    synth.speak(utterance);
+    if (synth.paused) {
+      synth.resume();
+    }
+  } catch {
+    // ignore
+  }
+}
+
 interface AdminAnalytics {
   totalOrders: number;
   totalRevenue: number;
@@ -814,6 +924,13 @@ export function AdminDashboardPage({
   const isAuthorizedAdmin = Boolean(
     authToken && user && user.email.toLowerCase() === 'mushahidrafiqe744@gmail.com'
   );
+
+  useEffect(() => {
+    if (isAuthorizedAdmin) {
+      const adminName = user?.name || 'Mushahid';
+      window.setTimeout(() => speakAdminLoginGreeting(adminName), 400);
+    }
+  }, [isAuthorizedAdmin, user?.name]);
 
   /* -------------------------- ADMIN LOGIN FORM -------------------------- */
   if (!isAuthorizedAdmin) {

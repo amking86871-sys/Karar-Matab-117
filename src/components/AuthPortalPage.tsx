@@ -14,10 +14,113 @@ import {
   ShoppingBag,
   User,
   UserCheck,
+  Volume2,
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { getProfile } from '../lib/supabaseService';
 import type { PlacedOrder } from './StoreModals';
+
+const MALE_VOICE_EXCLUDE_RE =
+  /\b(male|man|boy|david|mark|george|daniel|james|alex|fred|paul|richard|ryan|guy|christopher|eric|steffan|roger|thomas|oliver|rishi|aaron|arthur|bruce|lee|prabhat|hemant|ravi|brian|andrew|amit|william|liam|noah|benjamin|lucas|mason|ethan|jacob|michael|matthew|joshua|edward|albert|junior|ralph|reed|eddy|rocko|grandpa)\b|google uk english male|(^|[-_])(iom|iol|tpd|gbb|gbd|end|ene|aub|aud)([-_]|$)/i;
+
+const FEMALE_VOICE_HINT_RE =
+  /\b(female|woman|girl|aria|jenny|ava|emma|michelle|ana|zira|hazel|susan|libby|sonia|natasha|clara|neerja|swara|heera|kalpana|samantha|victoria|karen|tessa|moira|fiona|serena|kate|allison|veena|nicky|kathy|shelley|sandy|flo|grandma)\b|google uk english female|(^|[-_])(sfg|iob|tpf|gba|gbc|ena|enc|aua|auc)([-_]|$)/i;
+
+const GOOGLE_US_FEMALE_RE = /^google us english$/i;
+
+let cachedVoices: SpeechSynthesisVoice[] = [];
+
+function refreshCachedVoices(): SpeechSynthesisVoice[] {
+  if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
+    return [];
+  }
+  try {
+    const list = window.speechSynthesis.getVoices();
+    if (list && list.length > 0) {
+      cachedVoices = list;
+    }
+    return cachedVoices.length > 0 ? cachedVoices : list || [];
+  } catch {
+    return cachedVoices;
+  }
+}
+
+if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+  refreshCachedVoices();
+  try {
+    window.speechSynthesis.addEventListener?.('voiceschanged', refreshCachedVoices);
+  } catch {}
+}
+
+function pickBestFemaleEnglishVoice(voices: SpeechSynthesisVoice[]): {
+  voice: SpeechSynthesisVoice | null;
+  isVerifiedFemale: boolean;
+  isMaleFallback: boolean;
+} {
+  if (!voices || voices.length === 0) {
+    return { voice: null, isVerifiedFemale: false, isMaleFallback: false };
+  }
+  let bestVoice: SpeechSynthesisVoice | null = null;
+  let bestScore = -Infinity;
+  let bestIsFemale = false;
+  let bestIsMale = false;
+
+  for (const voice of voices) {
+    const name = `${voice.name || ''} ${voice.voiceURI || ''}`;
+    const lang = voice.lang || '';
+    const isEnglish = /^en([-_]|$)/i.test(lang);
+    const isMale = MALE_VOICE_EXCLUDE_RE.test(name);
+    const isExplicitFemale = !isMale && FEMALE_VOICE_HINT_RE.test(name);
+    const isGoogleUsFemale = !isMale && GOOGLE_US_FEMALE_RE.test((voice.name || '').trim());
+
+    let score = 0;
+    if (isEnglish) score += 500;
+    if (isExplicitFemale) score += 300;
+    else if (isGoogleUsFemale) score += 240;
+    if (isMale) score -= 250;
+
+    if (/^en[-_](US|GB|AU|CA|IN)/i.test(lang)) score += 20;
+    if (/natural|neural|online|enhanced|premium/i.test(name)) score += 25;
+    if (/google/i.test(voice.name || '')) score += 12;
+
+    if (score > bestScore) {
+      bestScore = score;
+      bestVoice = voice;
+      bestIsFemale = isExplicitFemale || isGoogleUsFemale;
+      bestIsMale = isMale;
+    }
+  }
+  return { voice: bestVoice, isVerifiedFemale: bestIsFemale, isMaleFallback: bestIsMale };
+}
+
+function speakAuthMessage(text: string) {
+  if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+  try {
+    const synth = window.speechSynthesis;
+    if (synth.speaking || synth.pending) {
+      synth.cancel();
+    }
+    const utterance = new SpeechSynthesisUtterance(text);
+    utterance.lang = 'en-US';
+    utterance.rate = 0.96;
+    utterance.volume = 1;
+
+    const voices = refreshCachedVoices();
+    const { voice, isVerifiedFemale, isMaleFallback } = pickBestFemaleEnglishVoice(voices);
+    if (voice) {
+      utterance.voice = voice;
+      if (voice.lang) utterance.lang = voice.lang;
+      utterance.pitch = isVerifiedFemale ? 1.16 : isMaleFallback ? 1.62 : 1.48;
+    } else {
+      utterance.pitch = 1.5;
+    }
+
+    synth.speak(utterance);
+    if (synth.paused) {
+      synth.resume();
+    }
+  } catch {}
+}
 
 interface AuthPortalPageProps {
   initialMode?: 'login' | 'register';
@@ -52,23 +155,49 @@ export function AuthPortalPage({
   const [authNotice, setAuthNotice] = useState<string | null>(null);
   const [authPhase, setAuthPhase] = useState<'idle' | 'loading' | 'success'>('idle');
   const [resetBusy, setResetBusy] = useState(false);
+  const [activeSpokenText, setActiveSpokenText] = useState<string>('');
 
   useEffect(() => {
     setAuthMode(initialMode);
     setAuthError(null);
     setAuthNotice(null);
+    const greeting =
+      initialMode === 'register'
+        ? 'Create your Karar Matab account. Please fill in your details.'
+        : 'Welcome to Karar Matab login. Please enter your email and password.';
+    setActiveSpokenText(greeting);
+    const timer = window.setTimeout(() => speakAuthMessage(greeting), 350);
+    return () => window.clearTimeout(timer);
   }, [initialMode]);
+
+  useEffect(() => {
+    if (user) {
+      const msg = `Welcome back member ${user.name}. Your portal is active.`;
+      setActiveSpokenText(msg);
+      const timer = window.setTimeout(() => speakAuthMessage(msg), 300);
+      return () => window.clearTimeout(timer);
+    }
+  }, [user]);
 
   const switchMode = (nextMode: 'login' | 'register') => {
     setAuthMode(nextMode);
     setAuthError(null);
     setAuthNotice(null);
+    const greeting =
+      nextMode === 'register'
+        ? 'Switching to sign up. Create your new account.'
+        : 'Switching to login. Please enter your credentials.';
+    setActiveSpokenText(greeting);
+    speakAuthMessage(greeting);
   };
 
   const finishSuccessLogin = (loggedUser: { name: string; email: string }, token: string) => {
     setAuthPhase('success');
     setPassword('');
     setConfirmPassword('');
+    const successMsg = `Welcome back, ${loggedUser.name}! Login successful.`;
+    setActiveSpokenText(successMsg);
+    speakAuthMessage(successMsg);
     if (prefersReduced) {
       onLogin(loggedUser, token);
       setAuthPhase('idle');
@@ -480,6 +609,19 @@ export function AuthPortalPage({
                       : 'Sign in to access your account'}
                   </p>
                 </div>
+
+                {activeSpokenText && (
+                  <motion.div
+                    initial={{ opacity: 0, y: -6, scale: 0.96 }}
+                    animate={{ opacity: 1, y: 0, scale: 1 }}
+                    className="mb-4 flex items-center gap-2 px-3 py-2 rounded-xl bg-emerald-500/15 dark:bg-emerald-950/70 border border-emerald-400/40 text-emerald-900 dark:text-emerald-100 shadow-xs"
+                  >
+                    <Volume2 className="w-4 h-4 text-emerald-600 dark:text-amber-400 shrink-0 animate-pulse" />
+                    <span className="text-xs font-bold leading-snug">
+                      &ldquo;{activeSpokenText}&rdquo;
+                    </span>
+                  </motion.div>
+                )}
 
                 {/* Segmented Login / Sign Up Switcher */}
                 <div className="grid grid-cols-2 gap-1.5 p-1 mb-5 rounded-xl bg-gray-100 dark:bg-[#13241b] border border-gray-200/80 dark:border-emerald-900">
