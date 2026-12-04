@@ -1346,7 +1346,7 @@ export default function App() {
             <img
               src="/images/logo-leaf.png"
               alt="Karar Matab Logo"
-              className="w-11 h-11 object-contain mix-blend-multiply dark:mix-blend-normal dark:rounded-full dark:bg-white/90 dark:p-0.5"
+              className="w-11 h-11 rounded-full object-contain mix-blend-multiply dark:mix-blend-normal dark:bg-white/95 dark:p-1"
             />
             <div className="flex flex-col leading-[0.95] font-display font-extrabold text-[20px] text-[#0c4a22] dark:text-[#facc15] tracking-tight">
               <span>Karar</span>

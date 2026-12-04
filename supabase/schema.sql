@@ -237,6 +237,30 @@ CREATE TABLE IF NOT EXISTS public.site_settings (
 );
 
 -- ==============================================================================
+-- 13. BLOGS TABLE (Unani Wellness Journal)
+-- ==============================================================================
+CREATE TABLE IF NOT EXISTS public.blogs (
+  id TEXT PRIMARY KEY,
+  title TEXT NOT NULL,
+  read_time TEXT DEFAULT '4 min read',
+  category TEXT NOT NULL DEFAULT 'Men''s Vitality',
+  summary TEXT NOT NULL,
+  content JSONB NOT NULL DEFAULT '[]'::jsonb,
+  related_product_id TEXT DEFAULT '',
+  is_published BOOLEAN DEFAULT true,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- Performance Indexes
+CREATE INDEX IF NOT EXISTS idx_products_category ON public.products (category);
+CREATE INDEX IF NOT EXISTS idx_products_section ON public.products (section);
+CREATE INDEX IF NOT EXISTS idx_orders_user_id ON public.orders (user_id);
+CREATE INDEX IF NOT EXISTS idx_orders_order_code ON public.orders (order_code);
+CREATE INDEX IF NOT EXISTS idx_reviews_product_id ON public.reviews (product_id);
+CREATE INDEX IF NOT EXISTS idx_blogs_created_at ON public.blogs (created_at DESC);
+
+-- ==============================================================================
 -- HELPER ADMIN ROLE FUNCTION
 -- Checks if current user is admin either via role='admin' or email
 -- ==============================================================================
@@ -334,7 +358,7 @@ BEGIN
       AND tablename IN (
         'profiles', 'categories', 'products', 'orders', 'order_items',
         'payments', 'cart_items', 'wishlists', 'reviews', 'coupons',
-        'contact_messages', 'site_settings'
+        'contact_messages', 'site_settings', 'blogs'
       )
   LOOP
     EXECUTE format('DROP POLICY IF EXISTS %I ON public.%I', pol.policyname, pol.tablename);
@@ -534,6 +558,17 @@ DROP POLICY IF EXISTS "site_settings_admin" ON public.site_settings;
 CREATE POLICY "site_settings_admin" ON public.site_settings
   FOR ALL USING (public.is_admin());
 
+-- 13. BLOGS RLS
+ALTER TABLE public.blogs ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "blogs_read_public" ON public.blogs;
+CREATE POLICY "blogs_read_public" ON public.blogs
+  FOR SELECT USING (is_published = true OR public.is_admin());
+
+DROP POLICY IF EXISTS "blogs_admin_all" ON public.blogs;
+CREATE POLICY "blogs_admin_all" ON public.blogs
+  FOR ALL USING (public.is_admin());
+
 -- ==============================================================================
 -- INITIAL SEED DATA
 -- ==============================================================================
@@ -716,7 +751,7 @@ DO $$
 DECLARE
   t TEXT;
 BEGIN
-  FOREACH t IN ARRAY ARRAY['products', 'categories', 'orders', 'site_settings', 'reviews']
+  FOREACH t IN ARRAY ARRAY['products', 'categories', 'orders', 'site_settings', 'reviews', 'blogs']
   LOOP
     IF NOT EXISTS (
       SELECT 1
