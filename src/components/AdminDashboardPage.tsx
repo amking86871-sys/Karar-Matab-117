@@ -33,6 +33,7 @@ import {
   Upload,
   Users,
   X,
+  BookOpen,
 } from 'lucide-react';
 import {
   DEFAULT_HOMEPAGE_SECTIONS,
@@ -46,6 +47,7 @@ import {
   formatStorePrice,
 } from '../data/products';
 import { PlacedOrder } from './StoreModals';
+import { BlogArticle, INITIAL_BLOG_ARTICLES } from './SitePages';
 import { ThermalReceiptPrinter } from './ThermalReceiptPrinter';
 import { SendAnimatedButton } from './SendAnimatedButton';
 import { supabase } from '../lib/supabase';
@@ -224,6 +226,9 @@ export function AdminDashboardPage({
   storeConfig,
   user,
   authToken,
+  blogs = INITIAL_BLOG_ARTICLES,
+  onAddBlog,
+  onDeleteBlog,
   onLogin,
   onLogout,
   onRefreshCatalog,
@@ -237,6 +242,9 @@ export function AdminDashboardPage({
   storeConfig: StoreConfig;
   user: { name: string; email: string } | null;
   authToken: string | null;
+  blogs?: BlogArticle[];
+  onAddBlog?: (b: Omit<BlogArticle, 'id'>) => void;
+  onDeleteBlog?: (id: string) => void;
   onLogin: (user: { name: string; email: string }, token: string) => void;
   onLogout: () => void;
   onRefreshCatalog: () => Promise<void>;
@@ -253,11 +261,47 @@ export function AdminDashboardPage({
   const [showPassword, setShowPassword] = useState(false);
   const prefersReduced = useReducedMotion();
   const [authError, setAuthError] = useState<string | null>(null);
+
+  // Blog form state
+  const [isAddingBlog, setIsAddingBlog] = useState(false);
+  const [newBlogTitle, setNewBlogTitle] = useState('');
+  const [newBlogCategory, setNewBlogCategory] = useState("Men's Vitality");
+  const [newBlogReadTime, setNewBlogReadTime] = useState('4 min read');
+  const [newBlogSummary, setNewBlogSummary] = useState('');
+  const [newBlogContent, setNewBlogContent] = useState('');
+  const [newBlogRelatedId, setNewBlogRelatedId] = useState(catalog[0]?.id || 'best-1');
+
+  const handleSaveNewBlog = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newBlogTitle.trim() || !newBlogSummary.trim()) {
+      onNotify('Please enter blog title and summary.');
+      return;
+    }
+    const paragraphs = newBlogContent
+      .split('\n')
+      .map((p) => p.trim())
+      .filter(Boolean);
+    if (paragraphs.length === 0) {
+      paragraphs.push(newBlogSummary.trim());
+    }
+    onAddBlog?.({
+      title: newBlogTitle.trim(),
+      category: newBlogCategory.trim(),
+      readTime: newBlogReadTime.trim() || '4 min read',
+      summary: newBlogSummary.trim(),
+      content: paragraphs,
+      relatedProductId: newBlogRelatedId,
+    });
+    setNewBlogTitle('');
+    setNewBlogSummary('');
+    setNewBlogContent('');
+    setIsAddingBlog(false);
+  };
   const [authLoading, setAuthLoading] = useState(false);
   const [authPhase, setAuthPhase] = useState<'idle' | 'loading' | 'success'>('idle');
   const [rememberMe, setRememberMe] = useState(true);
 
-  // 10 Admin Tabs
+  // 11 Admin Tabs
   const [activeTab, setActiveTab] = useState<
     | 'overview'
     | 'products'
@@ -268,6 +312,7 @@ export function AdminDashboardPage({
     | 'coupons'
     | 'reviews'
     | 'messages'
+    | 'blogs'
     | 'homepage'
   >('overview');
 
@@ -1320,6 +1365,7 @@ export function AdminDashboardPage({
             { id: 'coupons' as const, label: `Coupons (${couponsList.length})`, icon: <Tag className="w-3.5 h-3.5" /> },
             { id: 'reviews' as const, label: `Reviews (${reviewsList.length})`, icon: <Star className="w-3.5 h-3.5" /> },
             { id: 'messages' as const, label: `Messages (${messagesList.length})`, icon: <MessageSquare className="w-3.5 h-3.5" /> },
+            { id: 'blogs' as const, label: `Blogs (${blogs?.length || 4})`, icon: <BookOpen className="w-3.5 h-3.5" /> },
             { id: 'homepage' as const, label: 'Store Settings', icon: <LayoutGrid className="w-3.5 h-3.5" /> },
           ].map((tab) => (
             <button
@@ -2513,6 +2559,176 @@ export function AdminDashboardPage({
                   ))}
                 </div>
               )}
+            </div>
+          </div>
+        )}
+
+        {/* TAB 11: BLOGS / WELLNESS JOURNAL MANAGEMENT */}
+        {activeTab === 'blogs' && (
+          <div className="space-y-6">
+            <div className="bg-white dark:bg-[#13241b] rounded-2xl border border-gray-200 dark:border-emerald-900 p-5 flex items-center justify-between">
+              <div>
+                <h3 className="font-display font-bold text-base text-[#054223] dark:text-[#facc15]">
+                  Unani Wellness Journal Articles ({blogs?.length || 0})
+                </h3>
+                <p className="text-xs text-gray-500 dark:text-emerald-300/80 mt-0.5">
+                  Publish or manage Hikmat wellness articles, herbal guides, and product links.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsAddingBlog(true)}
+                className="px-4 py-2.5 rounded-xl bg-[#074d1b] hover:bg-[#053b14] text-white text-xs font-bold inline-flex items-center gap-2 cursor-pointer shadow-md"
+              >
+                <Plus className="w-4 h-4 text-amber-400" />
+                <span>Add New Blog Article</span>
+              </button>
+            </div>
+
+            {/* Add Blog Modal / Drawer */}
+            {isAddingBlog && (
+              <div className="bg-white dark:bg-[#13241b] rounded-2xl border border-emerald-400/50 p-6 shadow-xl space-y-4">
+                <div className="flex items-center justify-between pb-3 border-b border-gray-200 dark:border-emerald-900">
+                  <h4 className="font-display font-extrabold text-sm text-[#054223] dark:text-white">
+                    Publish New Wellness Journal Article
+                  </h4>
+                  <button
+                    type="button"
+                    onClick={() => setIsAddingBlog(false)}
+                    className="text-gray-400 hover:text-gray-600 dark:hover:text-white"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+                <form onSubmit={handleSaveNewBlog} className="space-y-4 text-xs">
+                  <div className="grid sm:grid-cols-3 gap-4">
+                    <div className="sm:col-span-2">
+                      <label className="block font-bold mb-1">Article Title *</label>
+                      <input
+                        type="text"
+                        required
+                        value={newBlogTitle}
+                        onChange={(e) => setNewBlogTitle(e.target.value)}
+                        placeholder="e.g. Healing Joint Stiffness with Natural Herbs"
+                        className="w-full px-3 py-2 border rounded-xl dark:bg-[#0c1811] dark:border-emerald-800"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-bold mb-1">Category</label>
+                      <input
+                        type="text"
+                        value={newBlogCategory}
+                        onChange={(e) => setNewBlogCategory(e.target.value)}
+                        placeholder="e.g. Men's Vitality"
+                        className="w-full px-3 py-2 border rounded-xl dark:bg-[#0c1811] dark:border-emerald-800"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid sm:grid-cols-2 gap-4">
+                    <div>
+                      <label className="block font-bold mb-1">Read Time</label>
+                      <input
+                        type="text"
+                        value={newBlogReadTime}
+                        onChange={(e) => setNewBlogReadTime(e.target.value)}
+                        placeholder="e.g. 4 min read"
+                        className="w-full px-3 py-2 border rounded-xl dark:bg-[#0c1811] dark:border-emerald-800"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-bold mb-1">Related Product</label>
+                      <select
+                        value={newBlogRelatedId}
+                        onChange={(e) => setNewBlogRelatedId(e.target.value)}
+                        className="w-full px-3 py-2 border rounded-xl dark:bg-[#0c1811] dark:border-emerald-800"
+                      >
+                        {catalog.map((p) => (
+                          <option key={p.id} value={p.id}>
+                            {p.name} ({p.id})
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block font-bold mb-1">Short Summary *</label>
+                    <textarea
+                      required
+                      rows={2}
+                      value={newBlogSummary}
+                      onChange={(e) => setNewBlogSummary(e.target.value)}
+                      placeholder="Brief overview of the wellness article..."
+                      className="w-full px-3 py-2 border rounded-xl dark:bg-[#0c1811] dark:border-emerald-800"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block font-bold mb-1">Article Content Paragraphs (one paragraph per line)</label>
+                    <textarea
+                      rows={4}
+                      value={newBlogContent}
+                      onChange={(e) => setNewBlogContent(e.target.value)}
+                      placeholder="Paragraph 1 introduction...&#10;Paragraph 2 detailed wisdom...&#10;Paragraph 3 conclusion..."
+                      className="w-full px-3 py-2 border rounded-xl dark:bg-[#0c1811] dark:border-emerald-800"
+                    />
+                  </div>
+
+                  <div className="flex justify-end gap-2 pt-2">
+                    <button
+                      type="button"
+                      onClick={() => setIsAddingBlog(false)}
+                      className="px-4 py-2 rounded-xl border border-gray-300 dark:border-emerald-800 font-bold text-gray-700 dark:text-gray-300"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="submit"
+                      className="px-5 py-2 rounded-xl bg-[#074d1b] text-white font-bold"
+                    >
+                      Publish Article
+                    </button>
+                  </div>
+                </form>
+              </div>
+            )}
+
+            {/* Articles List */}
+            <div className="grid sm:grid-cols-2 gap-4">
+              {(blogs || INITIAL_BLOG_ARTICLES).map((post) => (
+                <div
+                  key={post.id}
+                  className="bg-white dark:bg-[#13241b] rounded-2xl border border-gray-200 dark:border-emerald-900 p-5 flex flex-col justify-between shadow-xs"
+                >
+                  <div>
+                    <div className="flex items-center justify-between text-xs text-gray-500 mb-2">
+                      <span className="font-bold text-[#074d1b] dark:text-amber-400">{post.category}</span>
+                      <span className="bg-emerald-50 dark:bg-emerald-950 px-2 py-0.5 rounded text-[11px] font-medium">
+                        {post.readTime}
+                      </span>
+                    </div>
+                    <h4 className="font-display font-extrabold text-sm text-gray-900 dark:text-white leading-snug">
+                      {post.title}
+                    </h4>
+                    <p className="text-xs text-gray-600 dark:text-emerald-200/80 mt-1.5 line-clamp-2">
+                      {post.summary}
+                    </p>
+                  </div>
+
+                  <div className="mt-4 pt-3 border-t border-gray-100 dark:border-emerald-900 flex items-center justify-between">
+                    <span className="text-[11px] text-gray-400">Related ID: {post.relatedProductId}</span>
+                    <button
+                      type="button"
+                      onClick={() => onDeleteBlog?.(post.id)}
+                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-red-50 dark:bg-red-950/40 text-red-600 dark:text-red-400 hover:bg-red-100 font-bold text-xs cursor-pointer transition-colors"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span>Delete</span>
+                    </button>
+                  </div>
+                </div>
+              ))}
             </div>
           </div>
         )}

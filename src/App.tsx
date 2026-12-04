@@ -52,7 +52,7 @@ import { CategoryIcon, ScallopedDiscountBadge } from './components/CategoryIcons
 import { CategoryPage } from './components/CategoryPage';
 import { OnlinePaymentDraft, OnlinePaymentPage } from './components/OnlinePaymentPage';
 import { CreditCardPaymentModal } from './components/CreditCardPaymentModal';
-import { SitePages, SitePageId } from './components/SitePages';
+import { SitePages, SitePageId, BlogArticle, INITIAL_BLOG_ARTICLES } from './components/SitePages';
 import { AuthPortalPage } from './components/AuthPortalPage';
 import { AdminDashboardPage } from './components/AdminDashboardPage';
 import { CustomerDashboardPage } from './components/CustomerDashboardPage';
@@ -272,6 +272,34 @@ export default function App() {
   const [notifiedIds, setNotifiedIds] = useState<string[]>([]);
   const [user, setUser] = useState<{ name: string; email: string } | null>(null);
   const [authToken, setAuthToken] = useState<string | null>(null);
+
+  const [blogs, setBlogs] = useState<BlogArticle[]>(() => {
+    try {
+      const saved = localStorage.getItem('karar_matab_blogs_v1');
+      if (saved) return JSON.parse(saved);
+    } catch {}
+    return INITIAL_BLOG_ARTICLES;
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('karar_matab_blogs_v1', JSON.stringify(blogs));
+    } catch {}
+  }, [blogs]);
+
+  const handleAddBlog = (newBlog: Omit<BlogArticle, 'id'>) => {
+    const item: BlogArticle = {
+      ...newBlog,
+      id: 'blog-' + Date.now(),
+    };
+    setBlogs((prev) => [item, ...prev]);
+    showToast(`Blog Published: "${item.title}"`);
+  };
+
+  const handleDeleteBlog = (id: string) => {
+    setBlogs((prev) => prev.filter((b) => b.id !== id));
+    showToast('Blog Article Deleted.');
+  };
 
   // Newsletter, Toast & Animorio Flying Product State
   const [newsletterEmail, setNewsletterEmail] = useState('');
@@ -2039,6 +2067,9 @@ export default function App() {
           onRefreshCategories={refreshCategories}
           onRefreshReviews={refreshReviews}
           onUpdateConfig={(nextCfg) => setStoreConfig(nextCfg)}
+          blogs={blogs}
+          onAddBlog={handleAddBlog}
+          onDeleteBlog={handleDeleteBlog}
           onBackHome={() => goHome()}
           onNotify={showToast}
         />
@@ -2157,6 +2188,7 @@ export default function App() {
           orders={orders}
           user={user}
           initialTrackOrderId={preselectedTrackOrderId}
+          blogs={blogs}
           onLogin={(loggedUser, token) => {
             setAuthToken(token);
             setUser(loggedUser);

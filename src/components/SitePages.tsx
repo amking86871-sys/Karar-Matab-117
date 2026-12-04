@@ -77,7 +77,7 @@ export type SitePageId =
   | 'login'
   | 'signup';
 
-interface BlogArticle {
+export interface BlogArticle {
   id: string;
   title: string;
   readTime: string;
@@ -87,7 +87,7 @@ interface BlogArticle {
   relatedProductId: string;
 }
 
-const BLOG_ARTICLES: BlogArticle[] = [
+export const INITIAL_BLOG_ARTICLES: BlogArticle[] = [
   {
     id: 'shilajit-vitality',
     title: 'How Pure Himalayan Shilajit Restores Daily Vitality & Stamina',
@@ -182,6 +182,7 @@ export function SitePages({
   orders,
   user,
   initialTrackOrderId,
+  blogs = INITIAL_BLOG_ARTICLES,
   onLogin,
   onLogout,
   onBackHome,
@@ -199,6 +200,7 @@ export function SitePages({
   orders: PlacedOrder[];
   user: { name: string; email: string } | null;
   initialTrackOrderId?: string | null;
+  blogs?: BlogArticle[];
   onLogin: (user: { name: string; email: string }, token: string) => void;
   onLogout: () => void;
   onBackHome: () => void;
@@ -232,7 +234,9 @@ export function SitePages({
   const [consultSubmitting, setConsultSubmitting] = useState(false);
 
   // Blog expanded article
-  const [expandedBlogId, setExpandedBlogId] = useState<string | null>(BLOG_ARTICLES[0].id);
+  const [expandedBlogId, setExpandedBlogId] = useState<string | null>(
+    (blogs && blogs[0]?.id) || INITIAL_BLOG_ARTICLES[0].id
+  );
 
   // Track order lookup
   const [trackInput, setTrackInput] = useState(initialTrackOrderId || '');
@@ -1015,7 +1019,7 @@ export function SitePages({
 
         <ScrollRevealSection className="py-7">
           <StaggerGrid className="max-w-[980px] mx-auto px-4 grid md:grid-cols-2 gap-5" stagger={0.07}>
-            {BLOG_ARTICLES.map((post) => {
+            {(blogs || INITIAL_BLOG_ARTICLES).map((post) => {
               const related = catalog.find((p) => p.id === post.relatedProductId) || ALL_PRODUCTS.find((p) => p.id === post.relatedProductId);
               const isExpanded = expandedBlogId === post.id;
               return (
