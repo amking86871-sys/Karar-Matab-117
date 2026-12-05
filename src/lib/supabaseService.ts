@@ -1103,12 +1103,16 @@ export async function fetchSupabaseSettings(): Promise<StoreConfig | null> {
   try {
     const { data, error } = await supabase
       .from('site_settings')
-      .select('value')
+      .select('value, updated_at')
       .eq('key', 'store_config')
       .maybeSingle();
 
     if (error || !data?.value) return null;
-    return data.value as StoreConfig;
+    const val = data.value as StoreConfig;
+    return {
+      ...val,
+      updatedAt: val.updatedAt || (data.updated_at ? String(data.updated_at) : undefined),
+    };
   } catch {
     return null;
   }
@@ -1116,11 +1120,13 @@ export async function fetchSupabaseSettings(): Promise<StoreConfig | null> {
 
 export async function saveSupabaseSettings(settings: StoreConfig): Promise<ActionResult> {
   if (!supabase) return { ok: false, error: 'Supabase client is not configured.' };
+  const stampedAt = settings.updatedAt || new Date().toISOString();
+  const payload: StoreConfig = { ...settings, updatedAt: stampedAt };
   try {
     const { error } = await supabase
       .from('site_settings')
       .upsert(
-        { key: 'store_config', value: settings, updated_at: new Date().toISOString() },
+        { key: 'store_config', value: payload, updated_at: stampedAt },
         { onConflict: 'key' }
       );
 

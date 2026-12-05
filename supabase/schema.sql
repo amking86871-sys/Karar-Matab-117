@@ -8,7 +8,7 @@
 -- 1. Open your Supabase Project Dashboard: https://supabase.com/dashboard/project/jirkcdetzrrmcjtlrefz
 -- 2. Click "SQL Editor" in the left navigation.
 -- 3. Click "+ New query", paste this ENTIRE file, and click "Run".
--- 4. All 12 tables, Row Level Security (RLS) policies, triggers, and seed data
+-- 4. All 13 tables, Row Level Security (RLS) policies, triggers, and seed data
 --    will be created automatically.
 -- ==============================================================================
 
@@ -556,7 +556,7 @@ CREATE POLICY "site_settings_read" ON public.site_settings
 
 DROP POLICY IF EXISTS "site_settings_admin" ON public.site_settings;
 CREATE POLICY "site_settings_admin" ON public.site_settings
-  FOR ALL USING (public.is_admin());
+  FOR ALL USING (public.is_admin()) WITH CHECK (public.is_admin());
 
 -- 13. BLOGS RLS
 ALTER TABLE public.blogs ENABLE ROW LEVEL SECURITY;
@@ -567,7 +567,7 @@ CREATE POLICY "blogs_read_public" ON public.blogs
 
 DROP POLICY IF EXISTS "blogs_admin_all" ON public.blogs;
 CREATE POLICY "blogs_admin_all" ON public.blogs
-  FOR ALL USING (public.is_admin());
+  FOR ALL USING (public.is_admin()) WITH CHECK (public.is_admin());
 
 -- ==============================================================================
 -- INITIAL SEED DATA
@@ -601,6 +601,7 @@ INSERT INTO public.site_settings (key, value)
 VALUES (
   'store_config',
   '{
+    "storeName": "Karar Matab",
     "brandName": "Karar Matab",
     "currency": "PKR",
     "freeDeliveryThreshold": 2000,
@@ -629,7 +630,8 @@ VALUES (
       "customerReviews": true,
       "upcomingFormulations": true,
       "socialShowcase": true
-    }
+    },
+    "customSections": []
   }'::jsonb
 )
 ON CONFLICT (key) DO NOTHING;

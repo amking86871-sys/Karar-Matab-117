@@ -129,6 +129,17 @@ db.exec(`
     password_hash TEXT NOT NULL,
     created_at TEXT NOT NULL
   );
+
+  CREATE TABLE IF NOT EXISTS blogs (
+    id TEXT PRIMARY KEY,
+    title TEXT NOT NULL,
+    read_time TEXT DEFAULT '4 min read',
+    category TEXT NOT NULL DEFAULT 'Men''s Vitality',
+    summary TEXT NOT NULL,
+    content_json TEXT NOT NULL DEFAULT '[]',
+    related_product_id TEXT DEFAULT '',
+    created_at TEXT NOT NULL
+  );
 `);
 
 function safeJsonParse<T>(raw: unknown, fallback: T): T {
@@ -337,6 +348,8 @@ function getStoreConfig(): StoreConfig {
       ...DEFAULT_HOMEPAGE_SECTIONS,
       ...(parsed.sections || {}),
     },
+    customSections: Array.isArray(parsed.customSections) ? parsed.customSections : [],
+    updatedAt: parsed.updatedAt,
   };
 }
 
@@ -1211,11 +1224,81 @@ async function startServer() {
         ...current.sections,
         ...(incoming.sections || {}),
       },
+      customSections: Array.isArray(incoming.customSections)
+        ? incoming.customSections
+        : current.customSections || [],
+      updatedAt: incoming.updatedAt || new Date().toISOString(),
     };
     db.prepare(
       'INSERT INTO store_settings (key, value_json) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json'
     ).run('store_config', JSON.stringify(merged));
     return res.json({ settings: merged });
+  });
+
+  app.get('/api/blogs', (_req: Request, res: Response) => {
+    const rows = db.prepare('SELECT * FROM blogs ORDER BY created_at DESC').all() as Record<
+      string,
+      unknown
+    >[];
+    return res.json({
+      blogs: rows.map((r) => ({
+        id: String(r.id),
+        title: String(r.title),
+        readTime: String(r.read_time || '4 min read'),
+        category: String(r.category || "Men's Vitality"),
+        summary: String(r.summary || ''),
+        content: safeJsonParse<string[]>(r.content_json, []),
+        relatedProductId: String(r.related_product_id || ''),
+      })),
+    });
+  });
+
+  app.post('/api/blogs', requireAdmin, (req: Request, res: Response) => {
+    const body = req.body as {
+      id?: string;
+      title?: string;
+      readTime?: string;
+      category?: string;
+      summary?: string;
+      content?: string[];
+      relatedProductId?: string;
+    };
+    const title = typeof body.title === 'string' ? body.title.trim() : '';
+    const summary = typeof body.summary === 'string' ? body.summary.trim() : '';
+    if (!title || !summary) {
+      return res.status(400).json({ error: 'Blog title and summary are required.' });
+    }
+    const id = typeof body.id === 'string' && body.id.trim() ? body.id.trim() : `blog-${Date.now()}`;
+    const readTime = typeof body.readTime === 'string' && body.readTime.trim() ? body.readTime.trim() : '4 min read';
+    const category = typeof body.category === 'string' && body.category.trim() ? body.category.trim() : "Men's Vitality";
+    const content = Array.isArray(body.content)
+      ? body.content.map((p) => String(p)).filter(Boolean)
+      : [summary];
+    const relatedProductId = typeof body.relatedProductId === 'string' ? body.relatedProductId.trim() : '';
+    const createdAt = new Date().toISOString();
+
+    db.prepare(`
+      INSERT INTO blogs (id, title, read_time, category, summary, content_json, related_product_id, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET
+        title = excluded.title,
+        read_time = excluded.read_time,
+        category = excluded.category,
+        summary = excluded.summary,
+        content_json = excluded.content_json,
+        related_product_id = excluded.related_product_id
+    `).run(id, title, readTime, category, summary, JSON.stringify(content), relatedProductId, createdAt);
+
+    return res.status(201).json({
+      blog: { id, title, readTime, category, summary, content, relatedProductId },
+    });
+  });
+
+  app.delete('/api/blogs/:id', requireAdmin, (req: Request, res: Response) => {
+    const id = String(req.params.id || '').trim();
+    if (!id) return res.status(400).json({ error: 'Blog ID required.' });
+    db.prepare('DELETE FROM blogs WHERE id = ?').run(id);
+    return res.json({ ok: true });
   });
 
   app.get('/api/admin/analytics', requireAdmin, (_req: Request, res: Response) => {

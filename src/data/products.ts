@@ -110,6 +110,21 @@ export interface HomepageSectionsConfig {
   socialShowcase: boolean;
 }
 
+export interface CustomHomepageSection {
+  id: string;
+  title: string;
+  badgeText?: string;
+  subtitle?: string;
+  layoutType: 'products' | 'banner';
+  categoryFilter?: string;
+  productIds?: string[];
+  bgStyle: 'white' | 'mint' | 'amber' | 'emerald';
+  placement: 'top' | 'middle' | 'bottom';
+  ctaLabel?: string;
+  ctaPage?: 'deals' | 'remedies' | 'baskets' | 'consult' | 'blog';
+  isVisible: boolean;
+}
+
 export interface StoreConfig {
   storeName: string;
   announcementText: string;
@@ -122,6 +137,8 @@ export interface StoreConfig {
   whatsappNumber?: string;
   supportEmail?: string;
   sections: HomepageSectionsConfig;
+  customSections?: CustomHomepageSection[];
+  updatedAt?: string;
 }
 
 export const DEFAULT_HOMEPAGE_SECTIONS: HomepageSectionsConfig = {
@@ -155,6 +172,7 @@ export const DEFAULT_STORE_CONFIG: StoreConfig = {
   expressShippingFee: 350,
   flashSaleEndsAt: new Date(Date.now() + 1000 * 60 * 60 * 36).toISOString(),
   sections: DEFAULT_HOMEPAGE_SECTIONS,
+  customSections: [],
 };
 
 export const CURRENCY_RATES: Record<'PKR' | 'USD' | 'AED', { symbol: string; multiplier: number }> = {

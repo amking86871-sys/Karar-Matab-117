@@ -36,7 +36,9 @@ import {
   BookOpen,
 } from 'lucide-react';
 import {
+  CustomHomepageSection,
   DEFAULT_HOMEPAGE_SECTIONS,
+  DEFAULT_STORE_CONFIG,
   HEALTH_CATEGORIES,
   HomepageSectionsConfig,
   Product,
@@ -307,7 +309,7 @@ export function AdminDashboardPage({
   const [authPhase, setAuthPhase] = useState<'idle' | 'loading' | 'success'>('idle');
   const [rememberMe, setRememberMe] = useState(true);
 
-  // 11 Admin Tabs
+  // 12 Admin Tabs
   const [activeTab, setActiveTab] = useState<
     | 'overview'
     | 'products'
@@ -319,6 +321,7 @@ export function AdminDashboardPage({
     | 'reviews'
     | 'messages'
     | 'blogs'
+    | 'sections'
     | 'homepage'
   >('overview');
 
@@ -402,12 +405,24 @@ export function AdminDashboardPage({
     Record<string, { sent: boolean; message: string; mailtoHref?: string }>
   >({});
 
-  // Settings form draft
-  const [configDraft, setConfigDraft] = useState<StoreConfig>(storeConfig);
+  // Settings & Custom Sections state
+  const normalizeStoreConfig = (cfg: StoreConfig): StoreConfig => ({
+    ...DEFAULT_STORE_CONFIG,
+    ...cfg,
+    sections: {
+      ...DEFAULT_HOMEPAGE_SECTIONS,
+      ...(cfg.sections || {}),
+    },
+    customSections: Array.isArray(cfg.customSections) ? cfg.customSections : [],
+  });
+
+  const [configDraft, setConfigDraft] = useState<StoreConfig>(() => normalizeStoreConfig(storeConfig));
   const [savingConfig, setSavingConfig] = useState(false);
+  const [savingSections, setSavingSections] = useState(false);
+  const [editingCustomSection, setEditingCustomSection] = useState<Partial<CustomHomepageSection> | null>(null);
 
   useEffect(() => {
-    setConfigDraft(storeConfig);
+    setConfigDraft(normalizeStoreConfig(storeConfig));
   }, [storeConfig]);
 
   useEffect(() => {
@@ -451,8 +466,9 @@ export function AdminDashboardPage({
       setMessagesList(msgs);
       if (supaCats.length > 0) setCategoriesList(supaCats);
       if (supaCfg) {
-        onUpdateConfig(supaCfg);
-        setConfigDraft(supaCfg);
+        const normalized = normalizeStoreConfig(supaCfg);
+        onUpdateConfig(normalized);
+        setConfigDraft(normalized);
       }
 
       await Promise.all([onRefreshCatalog(), onRefreshCategories(), onRefreshReviews()]);
@@ -790,23 +806,192 @@ export function AdminDashboardPage({
     }
   };
 
+  const syncSettingsToServer = async (cfg: StoreConfig): Promise<boolean> => {
+    try {
+      const res = await fetch('/api/settings', {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}),
+        },
+        body: JSON.stringify({ settings: cfg }),
+      });
+      return res.ok;
+    } catch {
+      return false;
+    }
+  };
+
   const handleSaveConfig = async () => {
     if (!authToken) return;
     setSavingConfig(true);
     setAdminErrorBanner(null);
+    const stamped: StoreConfig = {
+      ...configDraft,
+      updatedAt: new Date().toISOString(),
+    };
     try {
-      const res = await saveSupabaseSettings(configDraft);
-      if (!res.ok) {
-        const msg = `Failed to save settings: ${res.error}`;
+      setConfigDraft(stamped);
+      onUpdateConfig(stamped);
+      const [supaRes, apiOk] = await Promise.all([
+        saveSupabaseSettings(stamped),
+        syncSettingsToServer(stamped),
+      ]);
+      if (!supaRes.ok && !apiOk) {
+        const msg = `Failed to save settings: ${supaRes.error || 'Database unreachable'}`;
         setAdminErrorBanner(msg);
         onNotify(msg);
         return;
       }
-      onUpdateConfig(configDraft);
-      onNotify('Store & Homepage settings saved to Supabase & applied live!');
+      if (!supaRes.ok && supaRes.error) {
+        setAdminErrorBanner(`Saved to server API, but Supabase sync failed (${supaRes.error}). Ensure you ran supabase/schema.sql in Supabase SQL Editor.`);
+      }
+      onNotify('Store & Homepage settings saved live for all visitors!');
     } finally {
       setSavingConfig(false);
     }
+  };
+
+  const persistSectionConfig = async (nextConfig: StoreConfig, successMsg: string) => {
+    const stamped: StoreConfig = {
+      ...nextConfig,
+      updatedAt: new Date().toISOString(),
+    };
+    setConfigDraft(stamped);
+    onUpdateConfig(stamped);
+    setSavingSections(true);
+    setAdminErrorBanner(null);
+    try {
+      const [supaRes, apiOk] = await Promise.all([
+        saveSupabaseSettings(stamped),
+        syncSettingsToServer(stamped),
+      ]);
+      if (!supaRes.ok && !apiOk) {
+        const msg = `${successMsg} (Saved locally only · Supabase error: ${supaRes.error})`;
+        setAdminErrorBanner(msg);
+        onNotify(msg);
+      } else if (!supaRes.ok) {
+        setAdminErrorBanner(`Saved to server API, but Supabase sync failed (${supaRes.error}). Visitors on shared links use Supabase — check supabase/schema.sql policies.`);
+        onNotify(`${successMsg} (Server synced · Supabase note: ${supaRes.error})`);
+      } else {
+        onNotify(successMsg);
+      }
+    } finally {
+      setSavingSections(false);
+    }
+  };
+
+  const handleSaveCustomSection = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingCustomSection) return;
+    const title = (editingCustomSection.title || '').trim();
+    if (!title) {
+      onNotify('Please enter a section title.');
+      return;
+    }
+
+    const existingList = configDraft.customSections || [];
+    const isEdit = Boolean(
+      editingCustomSection.id && existingList.some((s) => s.id === editingCustomSection.id)
+    );
+
+    const nextSection: CustomHomepageSection = {
+      id: editingCustomSection.id || `sec-${Date.now()}`,
+      title,
+      badgeText: editingCustomSection.badgeText?.trim() || undefined,
+      subtitle: editingCustomSection.subtitle?.trim() || undefined,
+      layoutType: editingCustomSection.layoutType || 'products',
+      categoryFilter: editingCustomSection.categoryFilter || 'All',
+      productIds:
+        editingCustomSection.productIds && editingCustomSection.productIds.length > 0
+          ? editingCustomSection.productIds
+          : undefined,
+      bgStyle: editingCustomSection.bgStyle || 'mint',
+      placement: editingCustomSection.placement || 'top',
+      ctaLabel: editingCustomSection.ctaLabel?.trim() || undefined,
+      ctaPage: editingCustomSection.ctaPage || 'deals',
+      isVisible: editingCustomSection.isVisible ?? true,
+    };
+
+    const nextCustomSections = isEdit
+      ? existingList.map((s) => (s.id === nextSection.id ? nextSection : s))
+      : [nextSection, ...existingList];
+
+    const nextConfig: StoreConfig = {
+      ...configDraft,
+      customSections: nextCustomSections,
+    };
+
+    setEditingCustomSection(null);
+    await persistSectionConfig(
+      nextConfig,
+      isEdit
+        ? `Section "${nextSection.title}" updated & live on website!`
+        : `New section "${nextSection.title}" added & live on website!`
+    );
+  };
+
+  const handleRemoveCustomSection = async (secId: string, title: string) => {
+    const nextCustomSections = (configDraft.customSections || []).filter((s) => s.id !== secId);
+    const nextConfig: StoreConfig = {
+      ...configDraft,
+      customSections: nextCustomSections,
+    };
+    await persistSectionConfig(nextConfig, `Section "${title}" permanently removed from storefront.`);
+  };
+
+  const handleToggleCustomSection = async (secId: string) => {
+    const nextCustomSections = (configDraft.customSections || []).map((s) =>
+      s.id === secId ? { ...s, isVisible: !s.isVisible } : s
+    );
+    const toggled = nextCustomSections.find((s) => s.id === secId);
+    const nextConfig: StoreConfig = {
+      ...configDraft,
+      customSections: nextCustomSections,
+    };
+    await persistSectionConfig(
+      nextConfig,
+      toggled?.isVisible
+        ? `Section "${toggled.title}" restored on homepage.`
+        : `Section "${toggled?.title || ''}" hidden from homepage.`
+    );
+  };
+
+  const handleToggleBuiltInSection = async (
+    key: keyof HomepageSectionsConfig,
+    label: string,
+    visible: boolean
+  ) => {
+    const nextConfig: StoreConfig = {
+      ...configDraft,
+      sections: {
+        ...configDraft.sections,
+        [key]: visible,
+      },
+    };
+    await persistSectionConfig(
+      nextConfig,
+      visible
+        ? `"${label}" restored on homepage.`
+        : `"${label}" removed from homepage.`
+    );
+  };
+
+  const handleSetAllBuiltInSections = async (visible: boolean) => {
+    const nextSections = { ...configDraft.sections };
+    (Object.keys(DEFAULT_HOMEPAGE_SECTIONS) as (keyof HomepageSectionsConfig)[]).forEach((k) => {
+      nextSections[k] = visible;
+    });
+    const nextConfig: StoreConfig = {
+      ...configDraft,
+      sections: nextSections,
+    };
+    await persistSectionConfig(
+      nextConfig,
+      visible
+        ? 'All 18 built-in homepage sections restored!'
+        : 'All 18 built-in homepage sections removed/hidden!'
+    );
   };
 
   const handleAddCategory = async (e: React.FormEvent) => {
@@ -1372,7 +1557,8 @@ export function AdminDashboardPage({
             { id: 'reviews' as const, label: `Reviews (${reviewsList.length})`, icon: <Star className="w-3.5 h-3.5" /> },
             { id: 'messages' as const, label: `Messages (${messagesList.length})`, icon: <MessageSquare className="w-3.5 h-3.5" /> },
             { id: 'blogs' as const, label: `Blogs (${blogs?.length || 4})`, icon: <BookOpen className="w-3.5 h-3.5" /> },
-            { id: 'homepage' as const, label: 'Store Settings', icon: <LayoutGrid className="w-3.5 h-3.5" /> },
+            { id: 'sections' as const, label: `Sections (${SECTION_LABELS.length + (configDraft.customSections?.length || 0)})`, icon: <LayoutGrid className="w-3.5 h-3.5" /> },
+            { id: 'homepage' as const, label: 'Store Settings', icon: <Settings className="w-3.5 h-3.5" /> },
           ].map((tab) => (
             <button
               key={tab.id}
@@ -2740,6 +2926,471 @@ export function AdminDashboardPage({
           </div>
         )}
 
+        {/* TAB 10B: ADD & REMOVE STOREFRONT SECTIONS */}
+        {activeTab === 'sections' && (
+          <div className="space-y-6">
+            {/* Header + Add Button */}
+            <div className="bg-white dark:bg-[#13241b] rounded-2xl border border-gray-200 dark:border-emerald-900 p-5 flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h3 className="font-display font-bold text-base text-[#054223] dark:text-[#facc15]">
+                  Website Sections Manager (Add / Remove)
+                </h3>
+                <p className="text-xs text-gray-500 dark:text-emerald-300/80 mt-0.5">
+                  Add new custom product showcases or promotional banners anywhere on the homepage, or remove/restore any built-in section in one click.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() =>
+                  setEditingCustomSection({
+                    title: '',
+                    badgeText: 'SPECIAL COLLECTION',
+                    subtitle: '',
+                    layoutType: 'products',
+                    categoryFilter: 'All',
+                    productIds: [],
+                    bgStyle: 'mint',
+                    placement: 'top',
+                    ctaLabel: 'Shop Collection',
+                    ctaPage: 'deals',
+                    isVisible: true,
+                  })
+                }
+                className="px-4 py-2.5 rounded-xl bg-[#074d1b] hover:bg-[#053b14] text-white text-xs font-bold inline-flex items-center gap-2 cursor-pointer shadow-md"
+              >
+                <Plus className="w-4 h-4 text-[#facc15]" />
+                <span>Add New Section</span>
+              </button>
+            </div>
+
+            {/* Custom Section Builder Form */}
+            {editingCustomSection && (
+              <div className="bg-white dark:bg-[#13241b] rounded-2xl border border-emerald-400/60 p-6 shadow-xl space-y-4">
+                <div className="flex items-center justify-between pb-3 border-b border-gray-200 dark:border-emerald-900">
+                  <h4 className="font-display font-extrabold text-sm text-[#054223] dark:text-white">
+                    {editingCustomSection.id
+                      ? `Edit Section: "${editingCustomSection.title}"`
+                      : 'Create New Homepage Section'}
+                  </h4>
+                  <button
+                    type="button"
+                    onClick={() => setEditingCustomSection(null)}
+                    className="p-1 rounded-full hover:bg-gray-100 dark:hover:bg-emerald-900 text-gray-400 cursor-pointer"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+
+                <form onSubmit={handleSaveCustomSection} className="space-y-4 text-xs">
+                  <div className="grid sm:grid-cols-3 gap-4">
+                    <div className="sm:col-span-2">
+                      <label className="block font-bold mb-1">Section Title *</label>
+                      <input
+                        type="text"
+                        required
+                        value={editingCustomSection.title || ''}
+                        onChange={(e) =>
+                          setEditingCustomSection({ ...editingCustomSection, title: e.target.value })
+                        }
+                        placeholder="e.g. Winter Immunity Specials or Eid Hikmat Offers"
+                        className="w-full px-3 py-2 border rounded-xl dark:bg-[#0c1811] dark:border-emerald-800"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-bold mb-1">Badge Text (Optional)</label>
+                      <input
+                        type="text"
+                        value={editingCustomSection.badgeText || ''}
+                        onChange={(e) =>
+                          setEditingCustomSection({
+                            ...editingCustomSection,
+                            badgeText: e.target.value,
+                          })
+                        }
+                        placeholder="e.g. NEW / HOT / SEASONAL"
+                        className="w-full px-3 py-2 border rounded-xl dark:bg-[#0c1811] dark:border-emerald-800"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid sm:grid-cols-3 gap-4">
+                    <div>
+                      <label className="block font-bold mb-1">Section Type</label>
+                      <select
+                        value={editingCustomSection.layoutType || 'products'}
+                        onChange={(e) =>
+                          setEditingCustomSection({
+                            ...editingCustomSection,
+                            layoutType: e.target.value as CustomHomepageSection['layoutType'],
+                          })
+                        }
+                        className="w-full px-3 py-2 border rounded-xl dark:bg-[#0c1811] dark:border-emerald-800"
+                      >
+                        <option value="products">Product Showcase Grid</option>
+                        <option value="banner">Promotional Announcement Banner</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block font-bold mb-1">Homepage Placement</label>
+                      <select
+                        value={editingCustomSection.placement || 'top'}
+                        onChange={(e) =>
+                          setEditingCustomSection({
+                            ...editingCustomSection,
+                            placement: e.target.value as CustomHomepageSection['placement'],
+                          })
+                        }
+                        className="w-full px-3 py-2 border rounded-xl dark:bg-[#0c1811] dark:border-emerald-800"
+                      >
+                        <option value="top">Top (Below Categories &amp; Timer)</option>
+                        <option value="middle">Middle (After Featured Products)</option>
+                        <option value="bottom">Bottom (Above Customer Reviews)</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block font-bold mb-1">Background Theme</label>
+                      <select
+                        value={editingCustomSection.bgStyle || 'mint'}
+                        onChange={(e) =>
+                          setEditingCustomSection({
+                            ...editingCustomSection,
+                            bgStyle: e.target.value as CustomHomepageSection['bgStyle'],
+                          })
+                        }
+                        className="w-full px-3 py-2 border rounded-xl dark:bg-[#0c1811] dark:border-emerald-800"
+                      >
+                        <option value="white">Clean White</option>
+                        <option value="mint">Botanical Mint</option>
+                        <option value="amber">Warm Amber Gold</option>
+                        <option value="emerald">Deep Unani Emerald</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  {(editingCustomSection.layoutType || 'products') === 'products' ? (
+                    <div className="space-y-3 p-3.5 rounded-xl bg-[#f5f7f5] dark:bg-[#0c1811] border border-gray-200 dark:border-emerald-900">
+                      <div>
+                        <label className="block font-bold mb-1">
+                          Auto-Fill from Category (or pick specific products below)
+                        </label>
+                        <select
+                          value={editingCustomSection.categoryFilter || 'All'}
+                          onChange={(e) =>
+                            setEditingCustomSection({
+                              ...editingCustomSection,
+                              categoryFilter: e.target.value,
+                            })
+                          }
+                          className="w-full sm:w-72 px-3 py-2 border rounded-lg bg-white dark:bg-[#13241b] dark:border-emerald-800"
+                        >
+                          <option value="All">All Products (Top 8)</option>
+                          {categoriesList.map((c) => (
+                            <option key={c.id} value={c.name}>
+                              {c.name}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      <div>
+                        <label className="block font-bold mb-1.5">
+                          Hand-Pick Specific Products (Optional — {editingCustomSection.productIds?.length || 0} selected)
+                        </label>
+                        <div className="max-h-40 overflow-y-auto grid sm:grid-cols-2 md:grid-cols-3 gap-2 p-2 bg-white dark:bg-[#13241b] rounded-lg border border-gray-200 dark:border-emerald-900">
+                          {catalog.map((prod) => {
+                            const checked = (editingCustomSection.productIds || []).includes(prod.id);
+                            return (
+                              <label
+                                key={`pick-${prod.id}`}
+                                className={`flex items-center gap-2 p-1.5 rounded-lg border cursor-pointer text-[11px] ${
+                                  checked
+                                    ? 'border-[#074d1b] bg-emerald-50 dark:bg-emerald-950/60 font-bold'
+                                    : 'border-gray-100 dark:border-emerald-900/50'
+                                }`}
+                              >
+                                <input
+                                  type="checkbox"
+                                  checked={checked}
+                                  onChange={(e) => {
+                                    const current = editingCustomSection.productIds || [];
+                                    const next = e.target.checked
+                                      ? [...current, prod.id]
+                                      : current.filter((id) => id !== prod.id);
+                                    setEditingCustomSection({
+                                      ...editingCustomSection,
+                                      productIds: next,
+                                    });
+                                  }}
+                                  className="rounded text-[#074d1b]"
+                                />
+                                <span className="truncate">{prod.name}</span>
+                              </label>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="space-y-3 p-3.5 rounded-xl bg-[#f5f7f5] dark:bg-[#0c1811] border border-gray-200 dark:border-emerald-900">
+                      <div>
+                        <label className="block font-bold mb-1">Banner Subtitle / Message</label>
+                        <textarea
+                          rows={2}
+                          value={editingCustomSection.subtitle || ''}
+                          onChange={(e) =>
+                            setEditingCustomSection({
+                              ...editingCustomSection,
+                              subtitle: e.target.value,
+                            })
+                          }
+                          placeholder="Write your promotional offer or herbal guidance message..."
+                          className="w-full px-3 py-2 border rounded-lg bg-white dark:bg-[#13241b] dark:border-emerald-800"
+                        />
+                      </div>
+                      <div className="grid sm:grid-cols-2 gap-3">
+                        <div>
+                          <label className="block font-bold mb-1">Button Text (Optional)</label>
+                          <input
+                            type="text"
+                            value={editingCustomSection.ctaLabel || ''}
+                            onChange={(e) =>
+                              setEditingCustomSection({
+                                ...editingCustomSection,
+                                ctaLabel: e.target.value,
+                              })
+                            }
+                            placeholder="e.g. Grab Offer Now"
+                            className="w-full px-3 py-2 border rounded-lg bg-white dark:bg-[#13241b] dark:border-emerald-800"
+                          />
+                        </div>
+                        <div>
+                          <label className="block font-bold mb-1">Button Opens Page</label>
+                          <select
+                            value={editingCustomSection.ctaPage || 'deals'}
+                            onChange={(e) =>
+                              setEditingCustomSection({
+                                ...editingCustomSection,
+                                ctaPage: e.target.value as CustomHomepageSection['ctaPage'],
+                              })
+                            }
+                            className="w-full px-3 py-2 border rounded-lg bg-white dark:bg-[#13241b] dark:border-emerald-800"
+                          >
+                            <option value="deals">Combo Deals</option>
+                            <option value="remedies">Herbal Remedies</option>
+                            <option value="baskets">Custom Baskets</option>
+                            <option value="consult">Hakeem Consult</option>
+                            <option value="blog">Wellness Blog</option>
+                          </select>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="flex justify-end gap-2 pt-2">
+                    <button
+                      type="button"
+                      onClick={() => setEditingCustomSection(null)}
+                      className="px-4 py-2 rounded-xl border border-gray-300 dark:border-emerald-800 font-bold text-gray-700 dark:text-gray-300 cursor-pointer"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={savingSections}
+                      className="px-5 py-2 rounded-xl bg-[#074d1b] hover:bg-[#053b14] text-white font-bold disabled:opacity-60 cursor-pointer"
+                    >
+                      {savingSections
+                        ? 'Saving...'
+                        : editingCustomSection.id
+                        ? 'Update Section'
+                        : 'Publish Section Live'}
+                    </button>
+                  </div>
+                </form>
+              </div>
+            )}
+
+            {/* Custom Added Sections List */}
+            <div className="bg-white dark:bg-[#13241b] rounded-2xl border border-gray-200 dark:border-emerald-900 p-5 space-y-4">
+              <div className="flex items-center justify-between">
+                <h3 className="font-display font-bold text-sm text-[#054223] dark:text-[#facc15]">
+                  Custom Added Sections ({configDraft.customSections?.length || 0})
+                </h3>
+                <span className="text-[11px] text-gray-500 dark:text-emerald-300/70">
+                  Created by Admin · Appears live on storefront
+                </span>
+              </div>
+
+              {(configDraft.customSections || []).length === 0 ? (
+                <div className="rounded-xl border border-dashed border-emerald-300/70 dark:border-emerald-800 p-6 text-center text-xs text-gray-500 dark:text-emerald-200/70">
+                  No custom sections added yet. Click <strong>&ldquo;Add New Section&rdquo;</strong> above to create a product showcase or promotional banner.
+                </div>
+              ) : (
+                <div className="grid sm:grid-cols-2 gap-3.5">
+                  {(configDraft.customSections || []).map((sec) => (
+                    <div
+                      key={sec.id}
+                      className={`p-4 rounded-xl border transition-colors flex flex-col justify-between gap-3 text-xs ${
+                        sec.isVisible
+                          ? 'border-emerald-200 dark:border-emerald-800 bg-[#f9fcf8] dark:bg-[#0f1f16]'
+                          : 'border-gray-200 dark:border-emerald-950 bg-gray-50/70 dark:bg-[#0b1510] opacity-75'
+                      }`}
+                    >
+                      <div className="space-y-1.5">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="px-2 py-0.5 rounded bg-[#074d1b] text-[#facc15] text-[10px] font-extrabold uppercase">
+                            {sec.layoutType === 'products' ? 'Products Grid' : 'Promo Banner'}
+                          </span>
+                          <span className="px-2 py-0.5 rounded bg-emerald-100 dark:bg-emerald-950 text-emerald-800 dark:text-emerald-200 text-[10px] font-bold uppercase">
+                            Position: {sec.placement}
+                          </span>
+                          <span
+                            className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                              sec.isVisible
+                                ? 'bg-green-100 text-green-800'
+                                : 'bg-red-100 text-red-700'
+                            }`}
+                          >
+                            {sec.isVisible ? 'Visible' : 'Hidden'}
+                          </span>
+                        </div>
+                        <h4 className="font-display font-extrabold text-sm text-gray-900 dark:text-white">
+                          {sec.title}
+                        </h4>
+                        {sec.subtitle && (
+                          <p className="text-[11px] text-gray-600 dark:text-gray-300 line-clamp-2">
+                            {sec.subtitle}
+                          </p>
+                        )}
+                        {sec.layoutType === 'products' && (
+                          <p className="text-[11px] text-gray-500">
+                            Source:{' '}
+                            {sec.productIds && sec.productIds.length > 0
+                              ? `${sec.productIds.length} selected product(s)`
+                              : `Category "${sec.categoryFilter || 'All'}"`}
+                          </p>
+                        )}
+                      </div>
+
+                      <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-gray-200/70 dark:border-emerald-900">
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            disabled={savingSections}
+                            onClick={() => handleToggleCustomSection(sec.id)}
+                            className="px-2.5 py-1 rounded-lg border border-gray-300 dark:border-emerald-800 font-bold hover:bg-gray-100 dark:hover:bg-emerald-950 cursor-pointer"
+                          >
+                            {sec.isVisible ? 'Hide' : 'Show'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setEditingCustomSection({ ...sec })}
+                            className="px-2.5 py-1 rounded-lg border border-emerald-300 dark:border-emerald-800 text-[#074d1b] dark:text-[#facc15] font-bold inline-flex items-center gap-1 hover:bg-emerald-50 dark:hover:bg-emerald-950 cursor-pointer"
+                          >
+                            <Edit3 className="w-3 h-3" />
+                            <span>Edit</span>
+                          </button>
+                        </div>
+                        <button
+                          type="button"
+                          disabled={savingSections}
+                          onClick={() => handleRemoveCustomSection(sec.id, sec.title)}
+                          className="px-3 py-1 rounded-lg bg-red-50 dark:bg-red-950/50 text-red-600 dark:text-red-400 hover:bg-red-100 font-bold inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <Trash2 className="w-3 h-3" />
+                          <span>Remove</span>
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* Built-In 18 Homepage Sections Remove / Restore */}
+            <div className="bg-white dark:bg-[#13241b] rounded-2xl border border-gray-200 dark:border-emerald-900 p-5 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="font-display font-bold text-sm text-[#054223] dark:text-white">
+                    Built-In Website Sections ({SECTION_LABELS.length})
+                  </h3>
+                  <p className="text-[11px] text-gray-500 dark:text-emerald-300/70">
+                    Remove any default section you don&apos;t want on the homepage, or restore it anytime.
+                  </p>
+                </div>
+                <div className="flex items-center gap-2 text-xs">
+                  <button
+                    type="button"
+                    disabled={savingSections}
+                    onClick={() => handleSetAllBuiltInSections(true)}
+                    className="px-3 py-1.5 rounded-lg bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-300 dark:border-emerald-800 text-[#074d1b] dark:text-[#facc15] font-bold cursor-pointer"
+                  >
+                    Restore All
+                  </button>
+                  <button
+                    type="button"
+                    disabled={savingSections}
+                    onClick={() => handleSetAllBuiltInSections(false)}
+                    className="px-3 py-1.5 rounded-lg bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 text-red-600 dark:text-red-400 font-bold cursor-pointer"
+                  >
+                    Remove All
+                  </button>
+                </div>
+              </div>
+
+              <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3 text-xs">
+                {SECTION_LABELS.map((sec) => {
+                  const isActive = Boolean(configDraft.sections[sec.key]);
+                  return (
+                    <div
+                      key={`sec-mgr-${sec.key}`}
+                      className={`p-3 rounded-xl border flex items-center justify-between gap-2 ${
+                        isActive
+                          ? 'border-emerald-200/80 dark:border-emerald-900 bg-white dark:bg-[#0f1f16]'
+                          : 'border-red-200/70 dark:border-red-950 bg-red-50/30 dark:bg-red-950/10'
+                      }`}
+                    >
+                      <div className="min-w-0">
+                        <p className="font-bold text-gray-800 dark:text-gray-100 truncate">
+                          {sec.label}
+                        </p>
+                        <span
+                          className={`inline-block mt-0.5 text-[10px] font-bold ${
+                            isActive ? 'text-emerald-600 dark:text-emerald-400' : 'text-red-500'
+                          }`}
+                        >
+                          {isActive ? 'Active on Website' : 'Removed from Website'}
+                        </span>
+                      </div>
+                      {isActive ? (
+                        <button
+                          type="button"
+                          disabled={savingSections}
+                          onClick={() => handleToggleBuiltInSection(sec.key, sec.label, false)}
+                          className="shrink-0 px-2.5 py-1.5 rounded-lg bg-red-50 dark:bg-red-950/50 text-red-600 dark:text-red-400 hover:bg-red-100 font-bold inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <Trash2 className="w-3 h-3" />
+                          <span>Remove</span>
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={savingSections}
+                          onClick={() => handleToggleBuiltInSection(sec.key, sec.label, true)}
+                          className="shrink-0 px-2.5 py-1.5 rounded-lg bg-[#074d1b] text-white hover:bg-[#053b14] font-bold inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <Plus className="w-3 h-3" />
+                          <span>Restore</span>
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+        )}
+
         {/* TAB 10: HOMEPAGE & STORE SETTINGS */}
         {activeTab === 'homepage' && (
           <div className="space-y-6">
@@ -2795,6 +3446,56 @@ export function AdminDashboardPage({
                   onChange={(e) => setConfigDraft({ ...configDraft, announcementText: e.target.value })}
                   className="w-full px-3 py-2 text-xs border rounded-lg dark:bg-[#0c1811] dark:border-emerald-800"
                 />
+              </div>
+
+              <div className="pt-2 border-t border-gray-100 dark:border-emerald-900/70">
+                <label className="block font-bold mb-1.5 text-xs">Flash Sale Countdown Timer End</label>
+                <div className="flex flex-wrap items-center gap-2">
+                  <input
+                    type="datetime-local"
+                    value={
+                      configDraft.flashSaleEndsAt && !Number.isNaN(new Date(configDraft.flashSaleEndsAt).getTime())
+                        ? new Date(
+                            new Date(configDraft.flashSaleEndsAt).getTime() -
+                              new Date().getTimezoneOffset() * 60000
+                          )
+                            .toISOString()
+                            .slice(0, 16)
+                        : ''
+                    }
+                    onChange={(e) => {
+                      if (!e.target.value) return;
+                      const iso = new Date(e.target.value).toISOString();
+                      setConfigDraft({ ...configDraft, flashSaleEndsAt: iso });
+                    }}
+                    className="px-3 py-2 text-xs border rounded-lg dark:bg-[#0c1811] dark:border-emerald-800"
+                  />
+                  {[
+                    { label: '+24 Hours', hours: 24 },
+                    { label: '+36 Hours', hours: 36 },
+                    { label: '+72 Hours', hours: 72 },
+                    { label: '+7 Days', hours: 168 },
+                  ].map((preset) => (
+                    <button
+                      key={preset.label}
+                      type="button"
+                      onClick={() =>
+                        setConfigDraft({
+                          ...configDraft,
+                          flashSaleEndsAt: new Date(
+                            Date.now() + preset.hours * 3600 * 1000
+                          ).toISOString(),
+                        })
+                      }
+                      className="px-3 py-1.5 rounded-lg border border-emerald-200 dark:border-emerald-800 bg-emerald-50/70 dark:bg-emerald-950/60 text-[#074d1b] dark:text-[#facc15] text-[11px] font-bold hover:bg-emerald-100 dark:hover:bg-emerald-900/70 cursor-pointer"
+                    >
+                      {preset.label}
+                    </button>
+                  ))}
+                </div>
+                <p className="text-[11px] text-gray-500 dark:text-emerald-300/70 mt-1">
+                  Click &ldquo;Save Settings&rdquo; above after picking a preset or custom date/time.
+                </p>
               </div>
             </div>
 

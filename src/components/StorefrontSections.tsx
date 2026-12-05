@@ -41,77 +41,157 @@ import { SendAnimatedButton } from './SendAnimatedButton';
 /* -------------------------------------------------------------------------- */
 /*                          LIVE FLASH SALE COUNTDOWN                         */
 /* -------------------------------------------------------------------------- */
+const ROLLING_FLASH_STORAGE_KEY = 'karar_matab_flash_cycle_end_v1';
+const DEFAULT_FLASH_DURATION_MS = 36 * 60 * 60 * 1000; // 36 hours
+
+function resolveActiveTargetMs(endsAt?: string): number {
+  const now = Date.now();
+  if (endsAt) {
+    const parsed = new Date(endsAt).getTime();
+    if (Number.isFinite(parsed) && parsed > now + 1000) {
+      return parsed;
+    }
+  }
+  try {
+    const stored = localStorage.getItem(ROLLING_FLASH_STORAGE_KEY);
+    if (stored) {
+      const storedMs = Number(stored);
+      if (Number.isFinite(storedMs) && storedMs > now + 1000) {
+        return storedMs;
+      }
+    }
+    const nextCycle = now + DEFAULT_FLASH_DURATION_MS;
+    localStorage.setItem(ROLLING_FLASH_STORAGE_KEY, String(nextCycle));
+    return nextCycle;
+  } catch {
+    return now + DEFAULT_FLASH_DURATION_MS;
+  }
+}
+
 export function FlashSaleCountdownBar({
   endsAt,
   lang,
   onShopDeals,
 }: {
-  endsAt: string;
+  endsAt?: string;
   lang: StoreLanguage;
   onShopDeals: () => void;
 }) {
-  const [remaining, setRemaining] = useState({ d: 1, h: 12, m: 30, s: 0 });
+  const [remaining, setRemaining] = useState({ d: 1, h: 11, m: 59, s: 59 });
   const t = getTranslations(lang);
 
   useEffect(() => {
+    let targetMs = resolveActiveTargetMs(endsAt);
+
     const compute = () => {
-      const target = new Date(endsAt).getTime();
-      const diff = Math.max(0, (Number.isFinite(target) ? target : Date.now() + 86400000) - Date.now());
+      const now = Date.now();
+      let diff = targetMs - now;
+      if (diff <= 0) {
+        // Automatically roll over into a fresh flash sale cycle if expired
+        targetMs = now + DEFAULT_FLASH_DURATION_MS;
+        try {
+          localStorage.setItem(ROLLING_FLASH_STORAGE_KEY, String(targetMs));
+        } catch {}
+        diff = targetMs - now;
+      }
       const d = Math.floor(diff / (1000 * 60 * 60 * 24));
       const h = Math.floor((diff / (1000 * 60 * 60)) % 24);
       const m = Math.floor((diff / (1000 * 60)) % 60);
       const s = Math.floor((diff / 1000) % 60);
       setRemaining({ d, h, m, s });
     };
+
     compute();
     const id = window.setInterval(compute, 1000);
     return () => window.clearInterval(id);
   }, [endsAt]);
 
+  const slots = [
+    { val: remaining.d, lbl: 'DAYS', short: 'D', isSeconds: false },
+    { val: remaining.h, lbl: 'HRS', short: 'H', isSeconds: false },
+    { val: remaining.m, lbl: 'MIN', short: 'M', isSeconds: false },
+    { val: remaining.s, lbl: 'SEC', short: 'S', isSeconds: true },
+  ];
+
   return (
-    <section className="bg-gradient-to-r from-[#043c22] via-[#074d1b] to-[#043c22] dark:from-[#031f12] dark:via-[#06341c] dark:to-[#031f12] text-white py-3.5 border-y border-[#dcb555]/40">
-      <div className="max-w-[980px] mx-auto px-4 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-2.5">
-          <div className="w-8 h-8 rounded-full bg-[#e61610] text-white flex items-center justify-center shrink-0 shadow-sm">
-            <Flame className="w-4 h-4" />
+    <section className="relative overflow-hidden bg-gradient-to-r from-[#032e1a] via-[#074d1b] to-[#032e1a] dark:from-[#02190e] dark:via-[#06341c] dark:to-[#02190e] text-white py-4 border-y border-[#dcb555]/45 shadow-sm">
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_top,rgba(250,204,21,0.12),transparent_65%)]"
+      />
+      <div className="max-w-[980px] mx-auto px-4 relative z-10 flex flex-wrap items-center justify-between gap-4">
+        <div className="flex items-center gap-3">
+          <div className="relative w-10 h-10 rounded-xl bg-gradient-to-br from-[#ef4444] to-[#b91c1c] text-white flex items-center justify-center shrink-0 shadow-[0_0_16px_rgba(239,68,68,0.45)] border border-red-300/30">
+            <Flame className="w-5 h-5" />
+            <span className="absolute -top-1 -right-1 flex h-2.5 w-2.5">
+              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-[#facc15] opacity-75" />
+              <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-[#facc15]" />
+            </span>
           </div>
           <div>
-            <p className="text-xs sm:text-sm font-extrabold tracking-tight text-[#facc15]">
-              {t.flashCountdownTitle}
-            </p>
-            <p className="text-[11px] text-green-100/90">
-              Limited-batch herbal savings — Free COD over Rs. 2,000
+            <div className="flex items-center gap-2">
+              <span className="text-[10px] font-black uppercase tracking-[0.14em] px-2 py-0.5 rounded bg-[#facc15]/15 text-[#facc15] border border-[#facc15]/35">
+                Live Offer
+              </span>
+              <p className="text-xs sm:text-sm font-extrabold tracking-tight text-white">
+                {t.flashCountdownTitle}
+              </p>
+            </div>
+            <p className="text-[11px] text-emerald-100/85 mt-0.5 flex items-center gap-1.5">
+              <Clock className="w-3 h-3 text-[#facc15] shrink-0" />
+              <span>Limited-batch herbal savings — Free COD over Rs. 2,000</span>
             </p>
           </div>
         </div>
 
-        <div className="flex items-center gap-2 sm:gap-3">
-          <div className="flex items-center gap-1.5 tabular-nums">
-            {[
-              { val: remaining.d, lbl: 'D' },
-              { val: remaining.h, lbl: 'H' },
-              { val: remaining.m, lbl: 'M' },
-              { val: remaining.s, lbl: 'S' },
-            ].map((slot) => (
-              <div
-                key={slot.lbl}
-                className="min-w-[38px] px-2 py-1 rounded-md bg-black/35 border border-white/15 text-center"
-              >
-                <span className="font-extrabold text-xs sm:text-sm text-white block leading-none">
-                  {String(slot.val).padStart(2, '0')}
-                </span>
-                <span className="text-[9px] text-[#facc15] font-bold">{slot.lbl}</span>
-              </div>
+        <div className="flex items-center gap-2.5 sm:gap-3.5 ml-auto sm:ml-0">
+          <div
+            aria-label="Flash sale countdown timer"
+            className="flex items-center gap-1 sm:gap-1.5 tabular-nums bg-black/25 backdrop-blur-xs px-2.5 py-1.5 rounded-xl border border-white/10 shadow-inner"
+          >
+            {slots.map((slot, idx) => (
+              <React.Fragment key={slot.short}>
+                <div className="relative min-w-[44px] sm:min-w-[48px] px-2 py-1.5 rounded-lg bg-gradient-to-b from-[#0a2917] to-[#04140b] border border-[#dcb555]/30 shadow-[inset_0_1px_0_rgba(255,255,255,0.12)] text-center overflow-hidden">
+                  <div
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-x-0 top-1/2 h-px bg-black/40"
+                  />
+                  <motion.span
+                    key={slot.isSeconds ? `${slot.short}-${slot.val}` : slot.short}
+                    initial={slot.isSeconds ? { y: -4, opacity: 0.65 } : false}
+                    animate={{ y: 0, opacity: 1 }}
+                    transition={{ duration: 0.22, ease: EASE_PREMIUM }}
+                    className={`relative z-10 font-display font-black text-sm sm:text-base tracking-tight block leading-none ${
+                      slot.isSeconds ? 'text-[#facc15]' : 'text-white'
+                    }`}
+                  >
+                    {String(slot.val).padStart(2, '0')}
+                  </motion.span>
+                  <span className="relative z-10 text-[8.5px] tracking-widest text-emerald-200/80 font-bold mt-1 block leading-none">
+                    {slot.lbl}
+                  </span>
+                </div>
+                {idx < slots.length - 1 && (
+                  <span
+                    aria-hidden="true"
+                    className="font-black text-[#facc15]/80 text-sm sm:text-base leading-none select-none pb-2"
+                  >
+                    :
+                  </span>
+                )}
+              </React.Fragment>
             ))}
           </div>
 
-          <button
+          <motion.button
             type="button"
+            whileHover={{ scale: 1.03 }}
+            whileTap={{ scale: 0.96 }}
             onClick={onShopDeals}
-            className="btn-sheen bg-[#facc15] hover:bg-[#eab308] text-[#142611] font-extrabold text-[11.5px] px-3.5 py-2 rounded-md whitespace-nowrap cursor-pointer"
+            className="btn-sheen bg-gradient-to-r from-[#facc15] via-[#fbbf24] to-[#eab308] hover:from-[#fde047] hover:to-[#f59e0b] text-[#142611] font-extrabold text-xs px-4 py-2.5 rounded-xl whitespace-nowrap cursor-pointer shadow-[0_4px_14px_rgba(250,204,21,0.3)] border border-yellow-200/40"
           >
             Grab Deals →
-          </button>
+          </motion.button>
         </div>
       </div>
     </section>

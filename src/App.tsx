@@ -35,6 +35,7 @@ import {
   BUY_AGAIN_PRODUCTS,
   CUSTOM_BASKETS,
   CUSTOMER_REVIEWS_SEED,
+  DEFAULT_HOMEPAGE_SECTIONS,
   DEFAULT_STORE_CONFIG,
   FLASH_OFFER_PRODUCTS,
   HEALTH_CATEGORIES,
@@ -42,6 +43,7 @@ import {
   ProductReview,
   SUPER_DEALS,
   StoreConfig,
+  CustomHomepageSection,
   UPCOMING_FORMULATIONS,
   BasketDeal,
   Product,
@@ -157,7 +159,24 @@ const VALID_SITE_PAGES: SitePageId[] = [
 
 export default function App() {
   const [catalog, setCatalog] = useState<Product[]>(ALL_PRODUCTS);
-  const [storeConfig, setStoreConfig] = useState<StoreConfig>(DEFAULT_STORE_CONFIG);
+  const [storeConfig, setStoreConfig] = useState<StoreConfig>(() => {
+    try {
+      const saved = localStorage.getItem('karar_matab_store_config_v1');
+      if (saved) {
+        const parsed = JSON.parse(saved) as Partial<StoreConfig>;
+        return {
+          ...DEFAULT_STORE_CONFIG,
+          ...parsed,
+          sections: {
+            ...DEFAULT_HOMEPAGE_SECTIONS,
+            ...(parsed.sections || {}),
+          },
+          customSections: Array.isArray(parsed.customSections) ? parsed.customSections : [],
+        };
+      }
+    } catch {}
+    return DEFAULT_STORE_CONFIG;
+  });
   const [liveCategories, setLiveCategories] = useState<CategoryRecord[]>(HEALTH_CATEGORIES);
   const [reviews, setReviews] = useState<ProductReview[]>(CUSTOMER_REVIEWS_SEED);
   const [darkMode, setDarkMode] = useState<boolean>(() => {
@@ -298,28 +317,38 @@ export default function App() {
     };
     setBlogs((prev) => [item, ...prev]);
 
-    const res = await saveSupabaseBlog(item);
+    const [res] = await Promise.all([
+      saveSupabaseBlog(item),
+      fetch('/api/blogs', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(item),
+      }).catch(() => null),
+    ]);
     if (res.ok && res.data) {
       setBlogs((prev) => prev.map((b) => (b.id === item.id ? res.data! : b)));
-      showToast(`Blog Published to Supabase: "${item.title}"`);
+      showToast(`Blog Published live for all visitors: "${item.title}"`);
     } else {
       showToast(
         res.error
-          ? `Saved locally · Supabase sync failed: ${res.error}`
-          : `Blog Published locally: "${item.title}"`
+          ? `Blog Published on server · Supabase note: ${res.error}`
+          : `Blog Published: "${item.title}"`
       );
     }
   };
 
   const handleDeleteBlog = async (id: string) => {
     setBlogs((prev) => prev.filter((b) => b.id !== id));
-    const res = await deleteSupabaseBlog(id);
+    const [res] = await Promise.all([
+      deleteSupabaseBlog(id),
+      fetch(`/api/blogs/${encodeURIComponent(id)}`, { method: 'DELETE' }).catch(() => null),
+    ]);
     if (res.ok) {
-      showToast('Blog Article Deleted from Supabase.');
+      showToast('Blog Article Deleted.');
     } else {
       showToast(
         res.error
-          ? `Deleted locally · Supabase sync note: ${res.error}`
+          ? `Deleted on server · Supabase note: ${res.error}`
           : 'Blog Article Deleted.'
       );
     }
@@ -371,6 +400,14 @@ export default function App() {
       // ignore storage errors
     }
   }, [language]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('karar_matab_store_config_v1', JSON.stringify(storeConfig));
+    } catch {
+      // ignore storage errors
+    }
+  }, [storeConfig]);
 
   const {
     isRecording: isHeaderVoiceRecording,
@@ -436,15 +473,39 @@ export default function App() {
 
   const refreshSettings = useCallback(async () => {
     try {
-      const cfg = await fetchSupabaseSettings();
-      if (cfg) {
-        setStoreConfig(cfg);
+      const [supaCfg, apiCfg] = await Promise.all([
+        fetchSupabaseSettings(),
+        fetch('/api/settings', { cache: 'no-store' })
+          .then(async (res) => {
+            if (!res.ok) return null;
+            const data = (await res.json()) as { settings?: StoreConfig; config?: StoreConfig };
+            return data?.settings || data?.config || null;
+          })
+          .catch(() => null),
+      ]);
+
+      let chosen: StoreConfig | null = null;
+      if (supaCfg && apiCfg) {
+        const supaTime = supaCfg.updatedAt ? new Date(supaCfg.updatedAt).getTime() : 0;
+        const apiTime = apiCfg.updatedAt ? new Date(apiCfg.updatedAt).getTime() : 0;
+        chosen = apiTime > supaTime ? apiCfg : supaCfg;
       } else {
-        const res = await fetch('/api/settings');
-        if (res.ok) {
-          const data = (await res.json()) as { config?: StoreConfig };
-          if (data?.config) setStoreConfig(data.config);
-        }
+        chosen = supaCfg || apiCfg;
+      }
+
+      if (chosen) {
+        const c = chosen;
+        setStoreConfig((prev) => ({
+          ...DEFAULT_STORE_CONFIG,
+          ...c,
+          sections: {
+            ...DEFAULT_HOMEPAGE_SECTIONS,
+            ...(c.sections || {}),
+          },
+          customSections: Array.isArray(c.customSections)
+            ? c.customSections
+            : prev.customSections || [],
+        }));
       }
     } catch {
       // Keep current store config
@@ -473,6 +534,14 @@ export default function App() {
       const supaBlogs = await fetchSupabaseBlogs();
       if (supaBlogs && supaBlogs.length > 0) {
         setBlogs(supaBlogs);
+        return;
+      }
+      const res = await fetch('/api/blogs', { cache: 'no-store' });
+      if (res.ok) {
+        const data = (await res.json()) as { blogs?: BlogArticle[] };
+        if (Array.isArray(data.blogs) && data.blogs.length > 0) {
+          setBlogs(data.blogs);
+        }
       }
     } catch {
       // Keep local / seed blogs
@@ -486,6 +555,31 @@ export default function App() {
     refreshCategories();
     refreshBlogs();
   }, [refreshCatalog, refreshSettings, refreshReviews, refreshCategories, refreshBlogs]);
+
+  // Keep shared visitors synced across devices when returning to tab or via lightweight poll
+  useEffect(() => {
+    const syncSharedStore = () => {
+      if (document.visibilityState !== 'visible') return;
+      refreshSettings();
+      refreshCatalog();
+      refreshCategories();
+      refreshBlogs();
+    };
+    window.addEventListener('focus', syncSharedStore);
+    document.addEventListener('visibilitychange', syncSharedStore);
+    const intervalId = window.setInterval(() => {
+      if (!activeAdminPage && document.visibilityState === 'visible') {
+        refreshSettings();
+        refreshCatalog();
+        refreshBlogs();
+      }
+    }, 15000);
+    return () => {
+      window.removeEventListener('focus', syncSharedStore);
+      document.removeEventListener('visibilitychange', syncSharedStore);
+      window.clearInterval(intervalId);
+    };
+  }, [activeAdminPage, refreshSettings, refreshCatalog, refreshCategories, refreshBlogs]);
 
   // Real-time Supabase subscriptions for orders, products, categories, settings, reviews, and blogs
   useEffect(() => {
@@ -1265,6 +1359,123 @@ export default function App() {
     : 'home';
 
   const isStandaloneAuthPage = activeSitePage === 'login' || activeSitePage === 'signup';
+
+  const renderCustomSections = (placement: CustomHomepageSection['placement']) => {
+    const list = (storeConfig.customSections || []).filter(
+      (sec) => sec.isVisible && sec.placement === placement
+    );
+    if (list.length === 0) return null;
+
+    return list.map((sec) => {
+      if (sec.layoutType === 'products') {
+        let matched: Product[] = [];
+        if (sec.productIds && sec.productIds.length > 0) {
+          const map = new Map(catalog.map((p) => [p.id, p]));
+          matched = sec.productIds
+            .map((id) => map.get(id))
+            .filter((p): p is Product => Boolean(p));
+        } else if (sec.categoryFilter && sec.categoryFilter !== 'All') {
+          matched = catalog.filter((p) => p.category === sec.categoryFilter).slice(0, 8);
+        } else {
+          matched = catalog.slice(0, 8);
+        }
+        if (matched.length === 0) {
+          matched = catalog.slice(0, 4);
+        }
+
+        const bgClass =
+          sec.bgStyle === 'mint'
+            ? 'bg-[#f3fbf1] dark:bg-[#102518]'
+            : sec.bgStyle === 'amber'
+            ? 'bg-[#fdf4d1] dark:bg-[#142318]'
+            : sec.bgStyle === 'emerald'
+            ? 'bg-[#eef8eb] dark:bg-[#0d2216]'
+            : 'bg-white dark:bg-[#0e1b14]';
+
+        return (
+          <ProductShowcaseSection
+            key={sec.id}
+            id={`custom-sec-${sec.id}`}
+            title={sec.title}
+            badgeText={sec.badgeText || undefined}
+            products={matched}
+            currency={storeConfig.currency}
+            lang={language}
+            bgClass={bgClass}
+            onOpenProduct={(p) => openProductPage(p)}
+            onAddToCart={(p, sourceRect) => handleAddToCart(p, 1, undefined, sourceRect)}
+          />
+        );
+      }
+
+      const isEmerald = sec.bgStyle === 'emerald';
+      const wrapperStyle =
+        sec.bgStyle === 'emerald'
+          ? 'bg-gradient-to-r from-[#023815] via-[#064e21] to-[#023b16] text-white border-y border-emerald-900/60'
+          : sec.bgStyle === 'amber'
+          ? 'bg-gradient-to-r from-[#fef4d0] via-[#fdf0bc] to-[#fae49c] dark:from-[#1d2817] dark:to-[#132014] text-gray-900 dark:text-white border-y border-amber-200/80 dark:border-emerald-900/60'
+          : sec.bgStyle === 'mint'
+          ? 'bg-[#eef8eb] dark:bg-[#102518] text-gray-900 dark:text-white border-y border-[#c7e8bd] dark:border-emerald-900/60'
+          : 'bg-white dark:bg-[#0e1b14] text-gray-900 dark:text-white border-y border-gray-100 dark:border-emerald-950/60';
+
+      return (
+        <ScrollRevealSection
+          key={sec.id}
+          id={`custom-sec-${sec.id}`}
+          className={`relative overflow-hidden py-7 ${wrapperStyle}`}
+        >
+          <AmbientBotanicalBackdrop variant={isEmerald ? 'hero' : 'soft'} />
+          <div className="max-w-[980px] mx-auto px-4 relative z-10 flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
+            <div className="space-y-1.5 max-w-2xl">
+              {sec.badgeText && (
+                <span
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md text-[10px] font-extrabold uppercase tracking-wider ${
+                    isEmerald
+                      ? 'bg-[#facc15] text-[#142611]'
+                      : 'bg-[#074d1b] text-[#facc15]'
+                  }`}
+                >
+                  <Sparkles className="w-3 h-3" />
+                  <span>{sec.badgeText}</span>
+                </span>
+              )}
+              <h2 className="font-display font-extrabold text-xl sm:text-2xl leading-tight">
+                <MaskedTextReveal>{sec.title}</MaskedTextReveal>
+              </h2>
+              {sec.subtitle && (
+                <p
+                  className={`text-xs sm:text-sm leading-relaxed ${
+                    isEmerald
+                      ? 'text-emerald-100/90'
+                      : 'text-gray-600 dark:text-emerald-200/80'
+                  }`}
+                >
+                  {sec.subtitle}
+                </p>
+              )}
+            </div>
+
+            {sec.ctaLabel && (
+              <motion.button
+                type="button"
+                whileHover={{ scale: 1.03 }}
+                whileTap={{ scale: 0.96 }}
+                onClick={() => openSitePage(sec.ctaPage || 'deals')}
+                className={`btn-sheen shrink-0 px-5 py-2.5 rounded-xl font-bold text-xs sm:text-sm inline-flex items-center gap-1.5 shadow-sm cursor-pointer ${
+                  isEmerald
+                    ? 'bg-[#facc15] hover:bg-[#eab308] text-[#142611]'
+                    : 'bg-[#074d1b] hover:bg-[#053b14] text-white'
+                }`}
+              >
+                <span>{sec.ctaLabel}</span>
+                <span aria-hidden="true">→</span>
+              </motion.button>
+            )}
+          </div>
+        </ScrollRevealSection>
+      );
+    });
+  };
 
   return (
     <MotionConfig reducedMotion="user">
@@ -2470,6 +2681,8 @@ export default function App() {
         />
       )}
 
+      {renderCustomSections('top')}
+
       {/* ACTIVE CATEGORY FILTER RESULTS (Appears below categories when filtering by category) */}
       {!searchQuery.trim() && activeCategory && (
         <ScrollRevealSection id="filtered-results" className="bg-[#f3fbf1] py-5 border-y border-[#c7e8bd]">
@@ -2797,6 +3010,8 @@ export default function App() {
         />
       )}
 
+      {renderCustomSections('middle')}
+
       {/* 9. BEST SELLING & BUY AGAIN / RECENTLY VIEWED */}
       {storeConfig.sections.bestsellingAndRecent && (
       <ScrollRevealSection className="bg-[#f4f6f5] dark:bg-[#0b1610] py-5">
@@ -3023,6 +3238,8 @@ export default function App() {
           }}
         />
       )}
+
+      {renderCustomSections('bottom')}
 
       {/* VERIFIED CUSTOMER REVIEWS */}
       {storeConfig.sections.customerReviews && (
