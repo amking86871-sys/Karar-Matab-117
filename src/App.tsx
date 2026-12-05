@@ -116,6 +116,8 @@ import {
   HangingLampTrigger,
   PullChainLampModal,
 } from './components/PullChainLampModal';
+import { PWAInstallButton } from './components/PWAInstallButton';
+import { OfflineIndicator } from './components/OfflineIndicator';
 import { supabase } from './lib/supabase';
 import {
   CategoryRecord,
@@ -1588,6 +1590,7 @@ export default function App() {
               {darkMode ? <Moon className="w-3.5 h-3.5" /> : <Sun className="w-3.5 h-3.5" />}
               <span>{darkMode ? 'Lights off' : 'Lights on'}</span>
             </button>
+            <PWAInstallButton variant="topbar" />
           </div>
         </div>
       </motion.div>
@@ -3533,7 +3536,7 @@ export default function App() {
         {/* Bottom Copyright + Payment Methods + Social Strip */}
         <div className="bg-[#022714] border-t border-white/10 py-2.5">
           <div className="max-w-[980px] mx-auto px-4 flex flex-wrap items-center justify-between gap-3 text-[11px] text-green-100/80">
-            <div className="flex items-center gap-3">
+            <div className="flex flex-wrap items-center gap-3">
               <p>&copy; 2026 Karar Matab. All Rights Reserved.</p>
               <button
                 type="button"
@@ -3542,6 +3545,7 @@ export default function App() {
               >
                 Admin
               </button>
+              <PWAInstallButton variant="footer" />
             </div>
             <div className="flex items-center justify-center">
               <img
@@ -3717,6 +3721,8 @@ export default function App() {
         onToggleDarkMode={() => setDarkMode((d) => !d)}
         onClose={() => setIsLampModalOpen(false)}
       />
+
+      <OfflineIndicator />
     </div>
     </MotionConfig>
   );
