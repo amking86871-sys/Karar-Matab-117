@@ -226,7 +226,7 @@ export function ProductShowcaseSection({
   if (products.length === 0) return null;
 
   return (
-    <ScrollRevealSection id={id} className={`${bgClass} py-6 border-b border-gray-100 dark:border-emerald-950/60`}>
+    <ScrollRevealSection id={id} className={`${bgClass} scroll-mt-20 py-6 border-b border-gray-100 dark:border-emerald-950/60`}>
       <div className="max-w-[980px] mx-auto px-4">
         <div className="flex items-center justify-center gap-3 sm:gap-4 mb-5">
           <motion.div

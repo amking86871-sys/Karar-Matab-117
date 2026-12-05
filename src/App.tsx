@@ -1129,8 +1129,19 @@ export default function App() {
   }, [catalog, liveCategories]);
 
   const scrollToSection = (id: string) => {
-    const el = document.getElementById(id);
-    if (el) el.scrollIntoView({ behavior: 'smooth' });
+    let attempts = 0;
+    const tryScroll = () => {
+      const el = document.getElementById(id);
+      if (el) {
+        el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        return;
+      }
+      attempts += 1;
+      if (attempts < 18) {
+        window.setTimeout(tryScroll, 50);
+      }
+    };
+    tryScroll();
   };
 
   const clearRouteFlags = () => {
@@ -1422,7 +1433,7 @@ export default function App() {
         <ScrollRevealSection
           key={sec.id}
           id={`custom-sec-${sec.id}`}
-          className={`relative overflow-hidden py-7 ${wrapperStyle}`}
+          className={`relative overflow-hidden scroll-mt-20 py-7 ${wrapperStyle}`}
         >
           <AmbientBotanicalBackdrop variant={isEmerald ? 'hero' : 'soft'} />
           <div className="max-w-[980px] mx-auto px-4 relative z-10 flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
@@ -2214,6 +2225,37 @@ export default function App() {
               </button>
             );
           })}
+          {(storeConfig.customSections || [])
+            .filter((sec) => sec.isVisible && sec.showInNavbar !== false)
+            .map((sec) => {
+              const navKey = `custom:${sec.id}`;
+              const isSelected = activeNav === navKey;
+              return (
+                <button
+                  key={`nav-custom-${sec.id}`}
+                  type="button"
+                  onClick={() => {
+                    setActiveNav(navKey);
+                    goHome(`custom-sec-${sec.id}`);
+                  }}
+                  className={`relative py-2 whitespace-nowrap transition-colors cursor-pointer ${
+                    isSelected ? 'text-[#facc15] font-semibold' : 'text-white/95 hover:text-[#facc15] font-medium'
+                  }`}
+                >
+                  <span>{sec.title}</span>
+                  {sec.badgeText && sec.badgeText.length <= 14 && (
+                    <span className="ml-1 font-semibold text-[#a3cf62]">[{sec.badgeText}]</span>
+                  )}
+                  {isSelected && (
+                    <motion.span
+                      layoutId="nav-active-underline"
+                      transition={{ type: 'spring', stiffness: 420, damping: 32 }}
+                      className="absolute bottom-0 left-0 right-0 h-0.5 bg-[#facc15] rounded-full"
+                    />
+                  )}
+                </button>
+              );
+            })}
         </div>
 
         <AnimatePresence>
@@ -3454,6 +3496,39 @@ export default function App() {
             </form>
           </div>
         </div>
+
+        {/* Admin Added Custom Sections in Footer */}
+        {(() => {
+          const footerCustomSections = (storeConfig.customSections || []).filter(
+            (sec) => sec.isVisible && sec.showInFooter !== false
+          );
+          if (footerCustomSections.length === 0) return null;
+          return (
+            <div className="max-w-[980px] mx-auto px-4 pb-5 pt-3.5 border-t border-white/10">
+              <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
+                <h4 className="font-bold text-[12px] text-[#facc15] shrink-0">
+                  Featured Sections:
+                </h4>
+                <ul className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-[11.5px] text-green-100/90">
+                  {footerCustomSections.map((sec) => (
+                    <li key={`footer-custom-${sec.id}`}>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setActiveNav(`custom:${sec.id}`);
+                          goHome(`custom-sec-${sec.id}`);
+                        }}
+                        className="hover:text-[#facc15] hover:underline transition-colors cursor-pointer inline-flex items-center gap-1"
+                      >
+                        <span>{sec.title}</span>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            </div>
+          );
+        })()}
 
         {/* Bottom Copyright + Payment Methods + Social Strip */}
         <div className="bg-[#022714] border-t border-white/10 py-2.5">

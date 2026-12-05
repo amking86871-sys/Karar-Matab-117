@@ -911,6 +911,8 @@ export function AdminDashboardPage({
       ctaLabel: editingCustomSection.ctaLabel?.trim() || undefined,
       ctaPage: editingCustomSection.ctaPage || 'deals',
       isVisible: editingCustomSection.isVisible ?? true,
+      showInNavbar: editingCustomSection.showInNavbar !== false,
+      showInFooter: editingCustomSection.showInFooter !== false,
     };
 
     const nextCustomSections = isEdit
@@ -2954,6 +2956,8 @@ export function AdminDashboardPage({
                     ctaLabel: 'Shop Collection',
                     ctaPage: 'deals',
                     isVisible: true,
+                    showInNavbar: true,
+                    showInFooter: true,
                   })
                 }
                 className="px-4 py-2.5 rounded-xl bg-[#074d1b] hover:bg-[#053b14] text-white text-xs font-bold inline-flex items-center gap-2 cursor-pointer shadow-md"
@@ -3186,6 +3190,37 @@ export function AdminDashboardPage({
                     </div>
                   )}
 
+                  <div className="flex flex-wrap items-center gap-4 pt-1">
+                    <label className="inline-flex items-center gap-2 font-bold text-gray-800 dark:text-gray-200 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={editingCustomSection.showInNavbar !== false}
+                        onChange={(e) =>
+                          setEditingCustomSection({
+                            ...editingCustomSection,
+                            showInNavbar: e.target.checked,
+                          })
+                        }
+                        className="rounded text-[#074d1b]"
+                      />
+                      <span>Show in Navigation Bar</span>
+                    </label>
+                    <label className="inline-flex items-center gap-2 font-bold text-gray-800 dark:text-gray-200 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={editingCustomSection.showInFooter !== false}
+                        onChange={(e) =>
+                          setEditingCustomSection({
+                            ...editingCustomSection,
+                            showInFooter: e.target.checked,
+                          })
+                        }
+                        className="rounded text-[#074d1b]"
+                      />
+                      <span>Show in Website Footer</span>
+                    </label>
+                  </div>
+
                   <div className="flex justify-end gap-2 pt-2">
                     <button
                       type="button"
@@ -3253,6 +3288,16 @@ export function AdminDashboardPage({
                           >
                             {sec.isVisible ? 'Visible' : 'Hidden'}
                           </span>
+                          {sec.showInNavbar !== false && (
+                            <span className="px-2 py-0.5 rounded bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-200 text-[10px] font-bold">
+                              Navbar
+                            </span>
+                          )}
+                          {sec.showInFooter !== false && (
+                            <span className="px-2 py-0.5 rounded bg-emerald-50 dark:bg-emerald-900/50 text-emerald-700 dark:text-emerald-200 text-[10px] font-bold">
+                              Footer
+                            </span>
+                          )}
                         </div>
                         <h4 className="font-display font-extrabold text-sm text-gray-900 dark:text-white">
                           {sec.title}

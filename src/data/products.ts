@@ -123,6 +123,8 @@ export interface CustomHomepageSection {
   ctaLabel?: string;
   ctaPage?: 'deals' | 'remedies' | 'baskets' | 'consult' | 'blog';
   isVisible: boolean;
+  showInNavbar?: boolean;
+  showInFooter?: boolean;
 }
 
 export interface StoreConfig {
