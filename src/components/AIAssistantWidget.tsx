@@ -1,0 +1,536 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { motion, AnimatePresence } from 'motion/react';
+import {
+  AlertCircle,
+  Bot,
+  Eye,
+  Leaf,
+  Loader2,
+  Mic,
+  MicOff,
+  RotateCcw,
+  Send,
+  ShoppingCart,
+  Sparkles,
+  Stethoscope,
+  Truck,
+  X,
+} from 'lucide-react';
+import { Product, formatStorePrice } from '../data/products';
+import type { StoreLanguage } from '../i18n/translations';
+import { EASE_PREMIUM } from './MotionPrimitives';
+
+interface AssistantMessage {
+  id: string;
+  role: 'user' | 'assistant';
+  text: string;
+  suggestedProductIds?: string[];
+  followUpSuggestions?: string[];
+  isError?: boolean;
+}
+
+interface AIAssistantWidgetProps {
+  catalog: Product[];
+  currency: 'PKR' | 'USD' | 'AED';
+  language: StoreLanguage;
+  cartIds: string[];
+  externalOpenSignal?: number;
+  onOpenProduct: (product: Product) => void;
+  onAddToCart: (product: Product) => void;
+  onOpenConsult?: () => void;
+  onOpenTrackOrder?: () => void;
+}
+
+const STARTER_PROMPTS_EN = [
+  'Best remedy for joint & knee pain?',
+  'Natural boost for daily energy & immunity',
+  'Stomach acidity & digestion care',
+  'How do delivery charges & COD work?',
+];
+
+const STARTER_PROMPTS_UR = [
+  'Ghutno aur joron ke dard ka ilaj batayen',
+  'Kamzori aur stamina ke liye behtareen dawa?',
+  'Maiday aur hazmay ki kharabi ka nuskha',
+  'Delivery charges aur Cash on Delivery ki maloomat',
+];
+
+export const AIAssistantWidget: React.FC<AIAssistantWidgetProps> = ({
+  catalog,
+  currency,
+  language,
+  cartIds,
+  externalOpenSignal = 0,
+  onOpenProduct,
+  onAddToCart,
+  onOpenConsult,
+  onOpenTrackOrder,
+}) => {
+  const [isOpen, setIsOpen] = useState(false);
+  const [input, setInput] = useState('');
+  const [isSending, setIsSending] = useState(false);
+  const [isListening, setIsListening] = useState(false);
+
+  const welcomeMessage: AssistantMessage = useMemo(
+    () => ({
+      id: 'welcome',
+      role: 'assistant',
+      text:
+        language === 'ur'
+          ? 'Assalam-o-Alaikum! Main Karar Matab ka AI Hikmat Assistant hoon. Aap mujh se kisi bhi sehat ke maslay, jari-bootiyon, products, ya order delivery ke baray mein English ya Urdu mein pooch saktay hain.'
+          : 'Assalam-o-Alaikum! I am the Karar Matab AI Hikmat Assistant. Ask me about Unani herbal remedies, product matching, ingredients, or order & delivery details in English or Urdu.',
+      followUpSuggestions: language === 'ur' ? STARTER_PROMPTS_UR.slice(0, 3) : STARTER_PROMPTS_EN.slice(0, 3),
+    }),
+    [language]
+  );
+
+  const [messages, setMessages] = useState<AssistantMessage[]>([welcomeMessage]);
+  const scrollEndRef = useRef<HTMLDivElement | null>(null);
+  const inputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (externalOpenSignal > 0) {
+      setIsOpen(true);
+    }
+  }, [externalOpenSignal]);
+
+  useEffect(() => {
+    if (isOpen) {
+      window.setTimeout(() => {
+        scrollEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+        inputRef.current?.focus();
+      }, 120);
+    }
+  }, [isOpen, messages.length, isSending]);
+
+  const productMap = useMemo(() => {
+    const map = new Map<string, Product>();
+    for (const p of catalog) {
+      map.set(p.id, p);
+    }
+    return map;
+  }, [catalog]);
+
+  const sendMessage = async (rawText: string) => {
+    const trimmed = rawText.trim();
+    if (!trimmed || isSending) return;
+
+    const userMsg: AssistantMessage = {
+      id: `user-${Date.now()}`,
+      role: 'user',
+      text: trimmed,
+    };
+
+    const nextMessages = [...messages, userMsg];
+    setMessages(nextMessages);
+    setInput('');
+    setIsSending(true);
+
+    try {
+      const conversationPayload = nextMessages
+        .filter((m) => m.id !== 'welcome' && !m.isError)
+        .map((m) => ({
+          role: m.role,
+          text: m.text,
+        }));
+
+      const lightweightCatalog = catalog.slice(0, 70).map((p) => ({
+        id: p.id,
+        name: p.name,
+        category: p.category,
+        price: p.price,
+        stock: p.stock ?? 25,
+        benefits: p.benefits,
+        description: p.shortDescription || p.description,
+      }));
+
+      const res = await fetch('/api/ai/assistant', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          messages: conversationPayload,
+          language,
+          cartIds,
+          catalog: lightweightCatalog,
+        }),
+      });
+
+      const data = (await res.json()) as {
+        reply?: string;
+        suggestedProductIds?: string[];
+        followUpSuggestions?: string[];
+        error?: string;
+      };
+
+      if (!res.ok || !data.reply) {
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: `err-${Date.now()}`,
+            role: 'assistant',
+            text: data.error || 'AI Assistant could not respond right now. Please try again.',
+            isError: true,
+          },
+        ]);
+        return;
+      }
+
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: `ai-${Date.now()}`,
+          role: 'assistant',
+          text: data.reply!,
+          suggestedProductIds: Array.isArray(data.suggestedProductIds) ? data.suggestedProductIds : [],
+          followUpSuggestions: Array.isArray(data.followUpSuggestions) ? data.followUpSuggestions : [],
+        },
+      ]);
+    } catch {
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: `err-${Date.now()}`,
+          role: 'assistant',
+          text: 'Network error connecting to AI Assistant. Please check your connection and try again.',
+          isError: true,
+        },
+      ]);
+    } finally {
+      setIsSending(false);
+    }
+  };
+
+  const handleVoiceInput = () => {
+    const SpeechRecognitionCtor =
+      (window as unknown as { SpeechRecognition?: new () => any; webkitSpeechRecognition?: new () => any })
+        .SpeechRecognition ||
+      (window as unknown as { webkitSpeechRecognition?: new () => any }).webkitSpeechRecognition;
+
+    if (!SpeechRecognitionCtor) return;
+
+    try {
+      const recognition = new SpeechRecognitionCtor();
+      recognition.lang = language === 'ur' ? 'ur-PK' : 'en-PK';
+      recognition.interimResults = false;
+      recognition.maxAlternatives = 1;
+
+      setIsListening(true);
+      recognition.onresult = (event: any) => {
+        const transcript = event?.results?.[0]?.[0]?.transcript || '';
+        if (transcript) {
+          setInput((prev) => (prev ? `${prev} ${transcript}` : transcript));
+        }
+        setIsListening(false);
+      };
+      recognition.onerror = () => setIsListening(false);
+      recognition.onend = () => setIsListening(false);
+      recognition.start();
+    } catch {
+      setIsListening(false);
+    }
+  };
+
+  const handleResetChat = () => {
+    setMessages([welcomeMessage]);
+    setInput('');
+  };
+
+  const supportsSpeech =
+    typeof window !== 'undefined' &&
+    Boolean(
+      (window as unknown as { SpeechRecognition?: unknown; webkitSpeechRecognition?: unknown })
+        .SpeechRecognition ||
+        (window as unknown as { webkitSpeechRecognition?: unknown }).webkitSpeechRecognition
+    );
+
+  return (
+    <>
+      {/* Floating AI Assistant Launcher Button */}
+      <AnimatePresence>
+        {!isOpen && (
+          <motion.button
+            type="button"
+            initial={{ opacity: 0, scale: 0.85, y: 16 }}
+            animate={{ opacity: 1, scale: 1, y: 0 }}
+            exit={{ opacity: 0, scale: 0.85, y: 16 }}
+            whileHover={{ scale: 1.04, y: -2 }}
+            whileTap={{ scale: 0.96 }}
+            transition={{ duration: 0.25, ease: EASE_PREMIUM }}
+            onClick={() => setIsOpen(true)}
+            aria-label="Open Karar Matab AI Assistant"
+            className="fixed bottom-5 right-4 sm:right-5 z-[75] flex items-center gap-2.5 pl-3.5 pr-4 py-2.5 rounded-full bg-gradient-to-r from-[#054223] to-[#0a6335] text-white shadow-[0_12px_32px_rgba(5,66,35,0.4)] border border-[#facc15]/60 cursor-pointer group"
+          >
+            <span className="relative flex h-8 w-8 items-center justify-center rounded-full bg-[#facc15] text-[#054223] shadow-xs">
+              <Bot className="w-4.5 h-4.5" />
+              <span className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-emerald-400 ring-2 ring-[#054223]" />
+            </span>
+            <span className="flex flex-col items-start text-left leading-tight">
+              <span className="text-[12px] font-extrabold tracking-tight text-white flex items-center gap-1">
+                <span>AI Assistant</span>
+                <Sparkles className="w-3 h-3 text-[#facc15]" />
+              </span>
+              <span className="text-[9.5px] font-semibold text-emerald-100/85 hidden sm:inline">
+                Hikmat &amp; Store Guide
+              </span>
+            </span>
+          </motion.button>
+        )}
+      </AnimatePresence>
+
+      {/* AI Assistant Interactive Chat Panel */}
+      <AnimatePresence>
+        {isOpen && (
+          <motion.div
+            initial={{ opacity: 0, y: 24, scale: 0.95 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: 20, scale: 0.95 }}
+            transition={{ duration: 0.25, ease: EASE_PREMIUM }}
+            className="fixed bottom-4 right-3 sm:bottom-5 sm:right-5 z-[80] w-[calc(100vw-1.5rem)] sm:w-[396px] h-[540px] max-h-[82vh] flex flex-col rounded-2xl bg-white dark:bg-[#0d1c14] border border-emerald-200 dark:border-emerald-800/80 shadow-[0_24px_64px_rgba(0,0,0,0.28)] overflow-hidden"
+            role="dialog"
+            aria-label="Karar Matab AI Assistant"
+          >
+            {/* Header */}
+            <div className="bg-gradient-to-r from-[#04361d] via-[#054223] to-[#085c31] text-white px-4 py-3 flex items-center justify-between gap-2 shrink-0 border-b border-white/10">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="w-9 h-9 rounded-xl bg-[#facc15] text-[#054223] flex items-center justify-center shrink-0 shadow-xs">
+                  <Bot className="w-5 h-5" />
+                </div>
+                <div className="min-w-0 leading-tight">
+                  <div className="flex items-center gap-1.5">
+                    <h3 className="font-display font-extrabold text-[14px] text-white truncate">
+                      Karar Matab AI Assistant
+                    </h3>
+                    <span className="text-[9px] font-extrabold uppercase px-1.5 py-0.5 rounded bg-[#facc15]/20 text-[#facc15] border border-[#facc15]/40">
+                      AI
+                    </span>
+                  </div>
+                  <p className="text-[10.5px] text-emerald-100/85 truncate flex items-center gap-1 mt-0.5">
+                    <Leaf className="w-3 h-3 text-[#4ade80] shrink-0" />
+                    <span>Unani Remedies • Urdu &amp; English</span>
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-1 shrink-0">
+                <button
+                  type="button"
+                  onClick={handleResetChat}
+                  title="Start new conversation"
+                  aria-label="Reset conversation"
+                  className="w-7 h-7 rounded-lg bg-white/10 hover:bg-white/20 text-white/90 flex items-center justify-center cursor-pointer transition-colors"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setIsOpen(false)}
+                  aria-label="Close AI Assistant"
+                  className="w-7 h-7 rounded-lg bg-white/10 hover:bg-white/20 text-white flex items-center justify-center cursor-pointer transition-colors"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+
+            {/* Quick Store Actions Strip */}
+            {(onOpenConsult || onOpenTrackOrder) && (
+              <div className="bg-[#f4fbf1] dark:bg-[#09150f] border-b border-emerald-100 dark:border-emerald-900/70 px-3 py-1.5 flex items-center justify-between gap-2 text-[10.5px] shrink-0">
+                <span className="text-emerald-900/70 dark:text-emerald-200/70 font-semibold truncate">
+                  Need direct help?
+                </span>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  {onOpenConsult && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsOpen(false);
+                        onOpenConsult();
+                      }}
+                      className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-white dark:bg-[#13241b] border border-emerald-200 dark:border-emerald-800 text-[#074d1b] dark:text-[#facc15] font-bold hover:bg-emerald-50 cursor-pointer transition-colors"
+                    >
+                      <Stethoscope className="w-3 h-3" />
+                      <span>Consult Hakim</span>
+                    </button>
+                  )}
+                  {onOpenTrackOrder && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsOpen(false);
+                        onOpenTrackOrder();
+                      }}
+                      className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-white dark:bg-[#13241b] border border-emerald-200 dark:border-emerald-800 text-[#074d1b] dark:text-emerald-200 font-bold hover:bg-emerald-50 cursor-pointer transition-colors"
+                    >
+                      <Truck className="w-3 h-3" />
+                      <span>Track Order</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {/* Chat Messages Scroll Area */}
+            <div className="flex-1 overflow-y-auto px-3.5 py-3 space-y-3 bg-[#f9fcf8] dark:bg-[#0a150f]">
+              {messages.map((msg, idx) => {
+                const isUser = msg.role === 'user';
+                const matchedProducts = (msg.suggestedProductIds || [])
+                  .map((id) => productMap.get(id))
+                  .filter((p): p is Product => Boolean(p));
+                const isLatestAssistant = !isUser && idx === messages.length - 1;
+
+                return (
+                  <div
+                    key={msg.id}
+                    className={`flex flex-col ${isUser ? 'items-end' : 'items-start'} gap-2`}
+                  >
+                    <div
+                      className={`max-w-[88%] rounded-2xl px-3.5 py-2.5 text-[12.5px] leading-relaxed shadow-2xs ${
+                        isUser
+                          ? 'bg-[#074d1b] text-white rounded-br-sm'
+                          : msg.isError
+                          ? 'bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-800 text-red-700 dark:text-red-200 rounded-bl-sm'
+                          : 'bg-white dark:bg-[#13241b] border border-emerald-100 dark:border-emerald-900/80 text-gray-800 dark:text-gray-100 rounded-bl-sm'
+                      }`}
+                    >
+                      {msg.isError && (
+                        <div className="flex items-center gap-1.5 font-bold text-[11px] mb-1">
+                          <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                          <span>Assistant Notice</span>
+                        </div>
+                      )}
+                      <p className="whitespace-pre-wrap">{msg.text}</p>
+                    </div>
+
+                    {/* Product Recommendation Cards inside Assistant Reply */}
+                    {matchedProducts.length > 0 && (
+                      <div className="w-full max-w-[94%] space-y-1.5">
+                        {matchedProducts.map((prod) => (
+                          <div
+                            key={`${msg.id}-${prod.id}`}
+                            className="flex items-center gap-2.5 p-2 rounded-xl bg-white dark:bg-[#13241b] border border-emerald-200/80 dark:border-emerald-800/80 shadow-xs"
+                          >
+                            <img
+                              src={prod.image}
+                              alt={prod.name}
+                              className="w-11 h-11 rounded-lg object-contain bg-[#f7faf7] dark:bg-[#0b1811] p-1 shrink-0 border border-gray-100 dark:border-emerald-950"
+                            />
+                            <div className="flex-1 min-w-0">
+                              <p className="text-[11.5px] font-bold text-gray-900 dark:text-white truncate">
+                                {prod.name}
+                              </p>
+                              <p className="text-[10.5px] font-extrabold text-[#074d1b] dark:text-[#facc15]">
+                                {formatStorePrice(prod.price, currency)}
+                              </p>
+                            </div>
+                            <div className="flex items-center gap-1 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setIsOpen(false);
+                                  onOpenProduct(prod);
+                                }}
+                                title="View product"
+                                className="p-1.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950 dark:hover:bg-emerald-900 text-[#074d1b] dark:text-emerald-200 cursor-pointer transition-colors"
+                              >
+                                <Eye className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => onAddToCart(prod)}
+                                className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg bg-[#074d1b] hover:bg-[#054223] text-white text-[10.5px] font-bold cursor-pointer transition-colors"
+                              >
+                                <ShoppingCart className="w-3 h-3" />
+                                <span>Add</span>
+                              </button>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
+                    {/* Clickable Follow-up Chips */}
+                    {isLatestAssistant &&
+                      !isSending &&
+                      msg.followUpSuggestions &&
+                      msg.followUpSuggestions.length > 0 && (
+                        <div className="flex flex-wrap gap-1.5 pt-0.5 max-w-[95%]">
+                          {msg.followUpSuggestions.map((prompt) => (
+                            <button
+                              key={prompt}
+                              type="button"
+                              onClick={() => sendMessage(prompt)}
+                              className="text-left text-[10.5px] font-semibold px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950/70 dark:hover:bg-emerald-900/80 text-[#074d1b] dark:text-emerald-200 border border-emerald-200/80 dark:border-emerald-800/80 transition-colors cursor-pointer"
+                            >
+                              {prompt}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                  </div>
+                );
+              })}
+
+              {isSending && (
+                <div className="flex items-start">
+                  <div className="bg-white dark:bg-[#13241b] border border-emerald-100 dark:border-emerald-900/80 rounded-2xl rounded-bl-sm px-3.5 py-2.5 flex items-center gap-2 text-[12px] text-gray-600 dark:text-emerald-200 shadow-2xs">
+                    <Loader2 className="w-3.5 h-3.5 animate-spin text-[#074d1b] dark:text-[#facc15]" />
+                    <span>Thinking with Hikmat AI...</span>
+                  </div>
+                </div>
+              )}
+
+              <div ref={scrollEndRef} />
+            </div>
+
+            {/* Message Input Bar */}
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                sendMessage(input);
+              }}
+              className="p-2.5 bg-white dark:bg-[#0d1c14] border-t border-emerald-100 dark:border-emerald-900/80 flex items-center gap-1.5 shrink-0"
+            >
+              <input
+                ref={inputRef}
+                type="text"
+                value={input}
+                onChange={(e) => setInput(e.target.value)}
+                placeholder={
+                  language === 'ur'
+                    ? 'Sawal poochein (Urdu ya English)...'
+                    : 'Ask about herbs, remedies, orders...'
+                }
+                disabled={isSending}
+                className="flex-1 min-w-0 bg-[#f4f8f4] dark:bg-[#13241b] border border-emerald-200/80 dark:border-emerald-800 rounded-xl px-3 py-2 text-[12px] text-gray-900 dark:text-white placeholder-gray-400 focus:outline-none focus:border-[#074d1b] dark:focus:border-[#facc15]"
+              />
+              {supportsSpeech && (
+                <button
+                  type="button"
+                  onClick={handleVoiceInput}
+                  disabled={isSending}
+                  title={isListening ? 'Listening...' : 'Voice input'}
+                  aria-label="Voice input"
+                  className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 cursor-pointer transition-colors ${
+                    isListening
+                      ? 'bg-red-500 text-white animate-pulse'
+                      : 'bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950 dark:hover:bg-emerald-900 text-[#074d1b] dark:text-emerald-200'
+                  }`}
+                >
+                  {isListening ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
+                </button>
+              )}
+              <button
+                type="submit"
+                disabled={isSending || !input.trim()}
+                aria-label="Send message"
+                className="w-9 h-9 rounded-xl bg-[#074d1b] hover:bg-[#054223] disabled:opacity-45 text-white flex items-center justify-center shrink-0 cursor-pointer transition-colors"
+              >
+                <Send className="w-4 h-4" />
+              </button>
+            </form>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </>
+  );
+};

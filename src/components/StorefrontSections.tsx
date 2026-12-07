@@ -188,7 +188,7 @@ export function FlashSaleCountdownBar({
             whileHover={{ scale: 1.03 }}
             whileTap={{ scale: 0.96 }}
             onClick={onShopDeals}
-            className="btn-sheen bg-gradient-to-r from-[#facc15] via-[#fbbf24] to-[#eab308] hover:from-[#fde047] hover:to-[#f59e0b] text-[#142611] font-extrabold text-xs px-4 py-2.5 rounded-xl whitespace-nowrap cursor-pointer shadow-[0_4px_14px_rgba(250,204,21,0.3)] border border-yellow-200/40"
+            className="btn-sheen bg-[#facc15] hover:bg-[#eab308] text-[#142611] font-extrabold text-xs px-4 py-2.5 rounded-xl whitespace-nowrap cursor-pointer shadow-[0_4px_14px_rgba(250,204,21,0.28)] border border-yellow-200/50"
           >
             Grab Deals →
           </motion.button>

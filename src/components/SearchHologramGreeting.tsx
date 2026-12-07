@@ -90,14 +90,24 @@ function pickBestFemaleEnglishVoice(voices: SpeechSynthesisVoice[]): {
   return { voice: bestVoice, isVerifiedFemale: bestIsFemale, isMaleFallback: bestIsMale };
 }
 
-export function speakHologramGreeting(): { cancel: () => void } {
+export const WEBSITE_WELCOME_VOICE_TEXT = 'Welcome to Karar Matab Website, Sir';
+
+export function speakVoicePhrase(
+  text: string,
+  options?: {
+    onStart?: () => void;
+    onBlocked?: () => void;
+  }
+): { cancel: () => void } {
   if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
     return { cancel: () => {} };
   }
 
   const token = ++activeSpeechToken;
   let cancelled = false;
+  let started = false;
   let waitTimer: number | null = null;
+  let blockCheckTimer: number | null = null;
   let onVoicesChanged: (() => void) | null = null;
 
   const cleanupListeners = () => {
@@ -115,6 +125,13 @@ export function speakHologramGreeting(): { cancel: () => void } {
     }
   };
 
+  const clearBlockTimer = () => {
+    if (blockCheckTimer !== null) {
+      window.clearTimeout(blockCheckTimer);
+      blockCheckTimer = null;
+    }
+  };
+
   const speakNow = (voices: SpeechSynthesisVoice[]) => {
     if (cancelled || token !== activeSpeechToken) return;
     cleanupListeners();
@@ -124,9 +141,9 @@ export function speakHologramGreeting(): { cancel: () => void } {
         synth.cancel();
       }
 
-      const utterance = new SpeechSynthesisUtterance(HOLOGRAM_GREETING_TEXT);
+      const utterance = new SpeechSynthesisUtterance(text);
       utterance.lang = 'en-US';
-      utterance.rate = 0.96;
+      utterance.rate = 0.95;
       utterance.volume = 1;
 
       const { voice, isVerifiedFemale, isMaleFallback } = pickBestFemaleEnglishVoice(voices);
@@ -134,17 +151,43 @@ export function speakHologramGreeting(): { cancel: () => void } {
         utterance.voice = voice;
         if (voice.lang) utterance.lang = voice.lang;
         // Clear bright feminine pitch; lift pitch higher if OS lacks an explicitly tagged female voice
-        utterance.pitch = isVerifiedFemale ? 1.16 : isMaleFallback ? 1.62 : 1.48;
+        utterance.pitch = isVerifiedFemale ? 1.14 : isMaleFallback ? 1.6 : 1.45;
       } else {
-        utterance.pitch = 1.5;
+        utterance.pitch = 1.48;
       }
+
+      utterance.onstart = () => {
+        started = true;
+        clearBlockTimer();
+        options?.onStart?.();
+      };
+
+      utterance.onerror = () => {
+        if (!started && !cancelled) {
+          clearBlockTimer();
+          options?.onBlocked?.();
+        }
+      };
 
       synth.speak(utterance);
       if (synth.paused) {
         synth.resume();
       }
+
+      if (options?.onBlocked) {
+        blockCheckTimer = window.setTimeout(() => {
+          if (!started && !cancelled && !synth.speaking) {
+            try {
+              synth.cancel();
+            } catch {
+              // ignore
+            }
+            options.onBlocked?.();
+          }
+        }, 550);
+      }
     } catch {
-      // ignore
+      options?.onBlocked?.();
     }
   };
 
@@ -165,13 +208,14 @@ export function speakHologramGreeting(): { cancel: () => void } {
       synth.addEventListener?.('voiceschanged', onVoicesChanged);
       waitTimer = window.setTimeout(() => {
         speakNow(refreshCachedVoices());
-      }, 180);
+      }, 220);
     }
 
     return {
       cancel: () => {
         cancelled = true;
         cleanupListeners();
+        clearBlockTimer();
         try {
           synth.cancel();
         } catch {
@@ -181,8 +225,20 @@ export function speakHologramGreeting(): { cancel: () => void } {
     };
   } catch {
     cleanupListeners();
+    clearBlockTimer();
     return { cancel: () => {} };
   }
+}
+
+export function speakHologramGreeting(): { cancel: () => void } {
+  return speakVoicePhrase(HOLOGRAM_GREETING_TEXT);
+}
+
+export function speakWebsiteWelcomeGreeting(options?: {
+  onStart?: () => void;
+  onBlocked?: () => void;
+}): { cancel: () => void } {
+  return speakVoicePhrase(WEBSITE_WELCOME_VOICE_TEXT, options);
 }
 
 export function SearchHologramGreeting({

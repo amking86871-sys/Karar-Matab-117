@@ -1,6 +1,7 @@
 import 'dotenv/config';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import http from 'node:http';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
@@ -1449,11 +1450,170 @@ Catalog: ${JSON.stringify(catalog)}`,
     }
   });
 
+  app.post('/api/ai/assistant', async (req: Request, res: Response) => {
+    const rawMessages: unknown[] = Array.isArray(req.body?.messages) ? req.body.messages : [];
+    const language = req.body?.language === 'ur' ? 'Urdu' : 'English';
+    const cartIds = Array.isArray(req.body?.cartIds) ? req.body.cartIds.slice(0, 20) : [];
+    const clientCatalog = Array.isArray(req.body?.catalog) ? req.body.catalog : [];
+
+    const cleanedMessages: { role: 'user' | 'assistant'; text: string }[] = rawMessages
+      .filter(
+        (m: unknown): m is { role: 'user' | 'assistant'; text: string } =>
+          Boolean(m) &&
+          typeof m === 'object' &&
+          ((m as { role?: string }).role === 'user' ||
+            (m as { role?: string }).role === 'assistant') &&
+          typeof (m as { text?: string }).text === 'string' &&
+          (m as { text: string }).text.trim().length > 0
+      )
+      .slice(-14);
+
+    if (cleanedMessages.length === 0) {
+      return res.status(400).json({ error: 'Please type a message for the AI Assistant.' });
+    }
+
+    const { client, error } = getGeminiClient();
+    if (!client) {
+      return res.status(503).json({ error });
+    }
+
+    const dbRows = db.prepare('SELECT * FROM products').all() as Record<string, unknown>[];
+    const baseProducts = dbRows.map(rowToProduct);
+    const mergedMap = new Map<
+      string,
+      {
+        id: string;
+        name: string;
+        category: string;
+        price: number;
+        stock: number;
+        benefits: string[];
+        description: string;
+      }
+    >();
+
+    for (const p of baseProducts) {
+      mergedMap.set(p.id, {
+        id: p.id,
+        name: p.name,
+        category: p.category,
+        price: p.price,
+        stock: p.stock ?? 25,
+        benefits: p.benefits || [],
+        description: (p.shortDescription || p.description || '').slice(0, 180),
+      });
+    }
+
+    for (const item of clientCatalog.slice(0, 80)) {
+      if (item && typeof item.id === 'string' && typeof item.name === 'string') {
+        mergedMap.set(item.id, {
+          id: item.id,
+          name: item.name,
+          category: String(item.category || 'Unani Herbal'),
+          price: Number(item.price) || 0,
+          stock: item.stock != null ? Number(item.stock) : 25,
+          benefits: Array.isArray(item.benefits) ? item.benefits.slice(0, 5) : [],
+          description: String(item.description || '').slice(0, 180),
+        });
+      }
+    }
+
+    const catalogSnapshot = Array.from(mergedMap.values()).slice(0, 75);
+    const storeConfig = getStoreConfig();
+
+    const contents = cleanedMessages.map((m) => ({
+      role: m.role === 'assistant' ? 'model' : 'user',
+      parts: [{ text: m.text.trim() }],
+    }));
+
+    const systemInstruction = `You are "Karar Matab AI Assistant" (Hikmat & Store Advisor) for Karar Matab — 100% Pure Unani Herbal Care in Pakistan.
+Rules:
+1. Language matching: Reply in the EXACT language/script of the customer's latest message. If they write in Roman Urdu (e.g. "ghutno ke dard ka ilaj", "order kaise track karun", "assalam o alaikum"), reply naturally in warm, polite Roman Urdu. If they write in English, reply in English. If they write in Urdu script, reply in Urdu script. Default UI language is ${language}.
+2. Product accuracy: ONLY recommend products that exist in the Catalog JSON below, and put their exact "id" values in suggestedProductIds (maximum 3 products). Never invent prices, fake products, or medical cure claims.
+3. Unani Wellness Guidance: Give helpful, traditional Unani lifestyle & herbal wellness tips alongside product suggestions. For serious symptoms, pregnancy, or chronic conditions, gently advise consulting a qualified Hakim (Karar Matab also offers Free Hakim Consultation on the Consult Hakim page) or physician.
+4. Store Info:
+   - Store Name: ${storeConfig.storeName}
+   - Currency: ${storeConfig.currency}
+   - Free Delivery Threshold: PKR ${storeConfig.freeDeliveryThreshold} (Standard fee: PKR ${storeConfig.standardShippingFee}, Express fee: PKR ${storeConfig.expressShippingFee})
+   - Payment Methods: Cash on Delivery (COD), EasyPaisa, JazzCash, Bank Transfer, Card Checkout.
+   - Order Tracking: Customers can check live status via "Track Order" using their Order ID (e.g. KM-XXXX).
+   - Customer Cart IDs currently selected: ${JSON.stringify(cartIds)}.
+5. Keep replies concise, warm, well-structured (2–5 short sentences), and easy to read on mobile.
+6. Provide 2-3 short, relevant follow-up suggestion chips in the same language as your reply.
+
+Catalog JSON:
+${JSON.stringify(catalogSnapshot)}`;
+
+    try {
+      const response = await client.models.generateContent({
+        model: 'gemini-4-hydrogen',
+        contents,
+        config: {
+          systemInstruction,
+          responseMimeType: 'application/json',
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              reply: {
+                type: Type.STRING,
+                description: 'Helpful, friendly answer matching the user language.',
+              },
+              suggestedProductIds: {
+                type: Type.ARRAY,
+                items: { type: Type.STRING },
+                description: 'Up to 3 exact product IDs from the catalog relevant to the conversation.',
+              },
+              followUpSuggestions: {
+                type: Type.ARRAY,
+                items: { type: Type.STRING },
+                description: '2 to 3 short clickable follow-up prompts for the user.',
+              },
+            },
+            required: ['reply', 'suggestedProductIds', 'followUpSuggestions'],
+          },
+        },
+      });
+
+      const parsed = safeJsonParse<{
+        reply?: string;
+        suggestedProductIds?: string[];
+        followUpSuggestions?: string[];
+      }>(response.text, {});
+
+      if (!parsed.reply) {
+        return res.status(502).json({
+          error: 'AI Assistant returned an empty response. Please try again.',
+        });
+      }
+
+      return res.json({
+        reply: parsed.reply,
+        suggestedProductIds: Array.isArray(parsed.suggestedProductIds)
+          ? parsed.suggestedProductIds.slice(0, 3)
+          : [],
+        followUpSuggestions: Array.isArray(parsed.followUpSuggestions)
+          ? parsed.followUpSuggestions.slice(0, 3)
+          : [],
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'AI Assistant request failed.';
+      return res.status(502).json({ error: msg });
+    }
+  });
+
+  const httpServer = http.createServer(app);
+
   /* --------------------------- VITE / STATIC SERVING ---------------------- */
   if (process.env.NODE_ENV !== 'production') {
     const { createServer: createViteServer } = await import('vite');
+    const hmrDisabled = process.env.DISABLE_HMR === 'true';
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: {
+        middlewareMode: true,
+        hmr: hmrDisabled ? false : { server: httpServer },
+        ws: { server: httpServer },
+        allowedHosts: true,
+      },
       appType: 'spa',
     });
     app.use(vite.middlewares);
@@ -1470,7 +1630,7 @@ Catalog: ${JSON.stringify(catalog)}`,
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
+  httpServer.listen(PORT, '0.0.0.0', () => {
     console.log(`Karar Matab server running on port ${PORT}`);
   });
 }

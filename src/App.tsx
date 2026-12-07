@@ -118,6 +118,8 @@ import {
 } from './components/PullChainLampModal';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { OfflineIndicator } from './components/OfflineIndicator';
+import { MobileQRSection } from './components/MobileQRSection';
+import { AIAssistantWidget } from './components/AIAssistantWidget';
 import { supabase } from './lib/supabase';
 import {
   CategoryRecord,
@@ -1499,6 +1501,41 @@ export default function App() {
       />
       {!activeAdminPage && !isStandaloneAuthPage && (
         <>
+      {/* 0. SCROLLING FREE DELIVERY MARQUEE BANNER */}
+      {storeConfig.sections.announcementBar && (
+        <div
+          className="karar-top-marquee w-full overflow-hidden bg-white dark:bg-[#0e1b14] text-[#054223] dark:text-emerald-300 border-b border-emerald-200 dark:border-emerald-900 py-1.5 select-none"
+          role="region"
+          aria-label="Free delivery announcement"
+        >
+          <div className="karar-top-marquee-track text-[11px] sm:text-[11.5px] font-extrabold uppercase tracking-[0.06em]">
+            {[0, 1].map((dupIdx) => (
+              <div
+                key={`marquee-half-${dupIdx}`}
+                aria-hidden={dupIdx === 1}
+                className="flex items-center shrink-0"
+              >
+                {Array.from({ length: 6 }).map((_, itemIdx) => (
+                  <span
+                    key={`marquee-item-${dupIdx}-${itemIdx}`}
+                    className="inline-flex items-center gap-4 px-3 whitespace-nowrap"
+                  >
+                    <span>
+                      <span aria-hidden="true" className="mr-1.5">🎉</span>
+                      CONGRATULATIONS! WE&apos;RE NOW OFFERING FREE DELIVERY
+                      <span aria-hidden="true" className="ml-1.5">🚚</span>
+                    </span>
+                    <span aria-hidden="true" className="text-[#16a34a] dark:text-[#4ade80] text-xs">
+                      •
+                    </span>
+                  </span>
+                ))}
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
       {/* 1. TOP ANNOUNCEMENT BAR */}
       {storeConfig.sections.announcementBar && (
       <motion.div
@@ -2150,9 +2187,9 @@ export default function App() {
               whileTap={{ scale: 0.96 }}
               type="button"
               onClick={() => openSitePage('track')}
-              className="btn-sheen hidden md:inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full border border-emerald-400/40 text-white font-bold text-[12px] whitespace-nowrap cursor-pointer shadow-xs"
+              className="btn-sheen hidden md:inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-[#054223] hover:bg-[#074d1b] border border-emerald-700/50 text-white font-bold text-[12px] whitespace-nowrap cursor-pointer shadow-xs"
             >
-              <Truck className="w-3.5 h-3.5" />
+              <Truck className="w-3.5 h-3.5 text-[#facc15]" />
               <span>Track Package</span>
             </motion.button>
 
@@ -2629,7 +2666,7 @@ export default function App() {
                   whileHover={{ scale: 1.03 }}
                   whileTap={{ scale: 0.97 }}
                   onClick={() => openSitePage('deals')}
-                  className="btn-sheen bg-[#facc15] hover:bg-[#eab308] text-[#142611] font-bold text-[12.5px] px-4 py-2 rounded-md inline-flex items-center gap-1.5 shadow-sm cursor-pointer"
+                  className="btn-sheen bg-[#facc15] hover:bg-[#eab308] text-[#142611] font-extrabold text-[12.5px] px-4 py-2 rounded-md inline-flex items-center gap-1.5 shadow-sm cursor-pointer"
                 >
                   <span>{currentSlide.primaryCta}</span>
                   <span aria-hidden="true">→</span>
@@ -2638,7 +2675,7 @@ export default function App() {
                   whileHover={{ scale: 1.03 }}
                   whileTap={{ scale: 0.97 }}
                   onClick={() => openSitePage('consult')}
-                  className="btn-sheen bg-[#093e1b]/80 hover:bg-[#0d5225] text-white border border-white/55 font-semibold text-[12.5px] px-4 py-2 rounded-md cursor-pointer"
+                  className="btn-sheen bg-[#06381a]/90 hover:bg-[#0b5428] text-white border border-white/60 font-semibold text-[12.5px] px-4 py-2 rounded-md cursor-pointer shadow-xs"
                 >
                   {currentSlide.secondaryCta}
                 </motion.button>
@@ -3354,6 +3391,9 @@ export default function App() {
           onOpenProduct={(p) => openProductPage(p)}
         />
       )}
+
+      {/* OPEN KARAR MATAB ON ANY PHONE QR SECTION */}
+      <MobileQRSection />
         </>
       )}
       </motion.div>
@@ -3497,6 +3537,7 @@ export default function App() {
                 wrapperClassName="shrink-0"
               />
             </form>
+            <PWAInstallButton variant="footer-qr-card" />
           </div>
         </div>
 
@@ -3721,6 +3762,19 @@ export default function App() {
         onToggleDarkMode={() => setDarkMode((d) => !d)}
         onClose={() => setIsLampModalOpen(false)}
       />
+
+      {!activeAdminPage && !isStandaloneAuthPage && (
+        <AIAssistantWidget
+          catalog={catalog}
+          currency={storeConfig.currency}
+          language={language}
+          cartIds={cart.map((c) => c.id.split('::')[0])}
+          onOpenProduct={(p) => openProductPage(p)}
+          onAddToCart={(p) => handleAddToCart(p)}
+          onOpenConsult={() => openSitePage('consult')}
+          onOpenTrackOrder={() => openSitePage('track')}
+        />
+      )}
 
       <OfflineIndicator />
     </div>

@@ -110,134 +110,49 @@
 }
 
 /* ========================================================================== */
-/*                DYNAMIC RUNNING COLOR ANIMATION FOR BUTTONS                */
+/*                    CLEAN INTERACTIVE BUTTON SHEEN & FEEDBACK               */
 /* ========================================================================== */
 
-@keyframes buttonColorFlow {
-  0% {
-    background-position: 0% 50%;
-  }
-  100% {
-    background-position: 200% 50%;
-  }
-}
-
-@keyframes buttonContinuousLightRun {
-  0% {
-    transform: translateX(-140%) skewX(-18deg);
-    opacity: 0.12;
-  }
-  38% {
-    opacity: 0.9;
-  }
-  68% {
-    transform: translateX(160%) skewX(-18deg);
-    opacity: 0.9;
-  }
-  100% {
-    transform: translateX(160%) skewX(-18deg);
-    opacity: 0.12;
-  }
-}
-
-@keyframes buttonBorderColorRun {
-  0% {
-    filter: hue-rotate(0deg);
-  }
-  50% {
-    filter: hue-rotate(42deg);
-  }
-  100% {
-    filter: hue-rotate(0deg);
-  }
-}
-
-/* All primary herbal buttons: running emerald, leaf green, lime, gold, and jade stream */
-.btn-sheen,
-button.btn-sheen,
-button[type="submit"] {
+.btn-sheen {
   position: relative;
   overflow: hidden;
-  background-image: linear-gradient(
-    115deg,
-    #053b14 0%,
-    #0a5423 16%,
-    #16a34a 32%,
-    #22c55e 48%,
-    #a3e635 62%,
-    #15803d 78%,
-    #053b14 100%
-  ) !important;
-  background-size: 240% 100% !important;
-  animation: buttonColorFlow 3.6s linear infinite !important;
-  color: #ffffff !important;
-  transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 250ms ease !important;
+  transition:
+    transform 180ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 200ms ease,
+    background-color 180ms ease,
+    border-color 180ms ease,
+    filter 180ms ease;
 }
 
-/* Gold / amber buttons */
-.btn-sheen[class*="bg-[#facc15]"],
-.btn-sheen[class*="bg-[#dcb555]"],
-.btn-sheen[class*="bg-[#eab308]"],
-.btn-sheen[class*="bg-yellow"],
-.btn-sheen[class*="bg-amber"] {
-  background-image: linear-gradient(
-    115deg,
-    #92400e 0%,
-    #d97706 18%,
-    #facc15 36%,
-    #fef08a 52%,
-    #a3e635 68%,
-    #eab308 84%,
-    #92400e 100%
-  ) !important;
-  color: #142611 !important;
-}
-
-/* WhatsApp & bright emerald buttons */
-.btn-sheen[class*="bg-[#1db344]"],
-.btn-sheen[class*="bg-[#1ec856]"],
-.btn-sheen[class*="bg-[#25d366]"],
-.btn-sheen[class*="bg-emerald-500"],
-.btn-sheen[class*="bg-green-500"] {
-  background-image: linear-gradient(
-    115deg,
-    #0d7a2f 0%,
-    #16a34a 20%,
-    #22c55e 40%,
-    #4ade80 56%,
-    #a3e635 72%,
-    #1db344 86%,
-    #0d7a2f 100%
-  ) !important;
-  color: #ffffff !important;
-}
-
-/* Continuous running luminous light wave across every button */
 .btn-sheen::after {
   content: '';
   position: absolute;
   inset: 0;
   background: linear-gradient(
-    90deg,
-    transparent 0%,
-    rgba(255, 255, 255, 0.05) 20%,
-    rgba(255, 255, 255, 0.42) 50%,
-    rgba(255, 255, 255, 0.05) 80%,
-    transparent 100%
+    110deg,
+    transparent 20%,
+    rgba(255, 255, 255, 0.28) 50%,
+    transparent 80%
   );
-  animation: buttonContinuousLightRun 2.6s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+  transform: translateX(-130%) skewX(-18deg);
+  opacity: 0;
+  transition: transform 520ms cubic-bezier(0.22, 1, 0.36, 1), opacity 220ms ease;
   pointer-events: none;
 }
 
 .btn-sheen:hover {
-  transform: translateY(-2px);
-  box-shadow: 0 10px 24px -4px rgba(22, 163, 74, 0.45), 0 0 14px rgba(163, 230, 53, 0.35);
-  filter: brightness(1.08);
+  transform: translateY(-1px);
+  box-shadow: 0 8px 20px -6px rgba(5, 66, 35, 0.32);
+}
+
+.btn-sheen:hover::after {
+  transform: translateX(130%) skewX(-18deg);
+  opacity: 1;
 }
 
 .btn-sheen:active {
-  transform: translateY(0) scale(0.97);
-  box-shadow: 0 4px 12px -4px rgba(7, 77, 27, 0.3);
+  transform: translateY(0) scale(0.98);
+  box-shadow: 0 3px 10px -4px rgba(5, 66, 35, 0.25);
 }
 
 /* General interactive button animation */
@@ -332,6 +247,27 @@ button[type="submit"] {
   animation: kararBellRing 0.65s ease-in-out;
 }
 
+/* Top announcement marquee banner */
+@keyframes topDeliveryMarquee {
+  0% {
+    transform: translate3d(0, 0, 0);
+  }
+  100% {
+    transform: translate3d(-50%, 0, 0);
+  }
+}
+
+.karar-top-marquee-track {
+  display: flex;
+  width: max-content;
+  animation: topDeliveryMarquee 28s linear infinite;
+  will-change: transform;
+}
+
+.karar-top-marquee:hover .karar-top-marquee-track {
+  animation-play-state: paused;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .section-heading-lines::before,
   .section-heading-lines::after,
@@ -339,6 +275,7 @@ button[type="submit"] {
   .heading-line-glow-right,
   .karar-comet-ring,
   .group:hover .karar-bell-wiggle,
+  .karar-top-marquee-track,
   .btn-sheen {
     animation: none !important;
   }

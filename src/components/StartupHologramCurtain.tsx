@@ -1,5 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { motion, AnimatePresence, useReducedMotion } from 'motion/react';
+import { Volume2 } from 'lucide-react';
+import { speakWebsiteWelcomeGreeting } from './SearchHologramGreeting';
 
 const EASE_OUT_EXPO = [0.22, 1, 0.36, 1] as const;
 
@@ -21,7 +23,52 @@ export function StartupHologramCurtain() {
   const prefersReduced = useReducedMotion();
   const [visible, setVisible] = useState(true);
   const [phase, setPhase] = useState<'hud' | 'beam' | 'flash' | 'logo'>('hud');
+  const [showVoiceTapPrompt, setShowVoiceTapPrompt] = useState(false);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const welcomeTriggeredRef = useRef(false);
+  const voiceHandleRef = useRef<{ cancel: () => void } | null>(null);
+
+  const triggerWelcomeVoice = () => {
+    if (welcomeTriggeredRef.current) return;
+    welcomeTriggeredRef.current = true;
+
+    const cleanupGesture = () => {
+      window.removeEventListener('pointerdown', onFirstGesture, true);
+      window.removeEventListener('keydown', onFirstGesture, true);
+      window.removeEventListener('touchstart', onFirstGesture, true);
+    };
+
+    const onFirstGesture = () => {
+      cleanupGesture();
+      setShowVoiceTapPrompt(false);
+      voiceHandleRef.current = speakWebsiteWelcomeGreeting();
+    };
+
+    voiceHandleRef.current = speakWebsiteWelcomeGreeting({
+      onStart: () => {
+        cleanupGesture();
+        setShowVoiceTapPrompt(false);
+      },
+      onBlocked: () => {
+        setShowVoiceTapPrompt(true);
+        window.addEventListener('pointerdown', onFirstGesture, { once: true, capture: true });
+        window.addEventListener('keydown', onFirstGesture, { once: true, capture: true });
+        window.addEventListener('touchstart', onFirstGesture, { once: true, capture: true });
+      },
+    });
+  };
+
+  useEffect(() => {
+    if (!showVoiceTapPrompt) return;
+    const hideTimer = window.setTimeout(() => setShowVoiceTapPrompt(false), 7000);
+    return () => window.clearTimeout(hideTimer);
+  }, [showVoiceTapPrompt]);
+
+  useEffect(() => {
+    return () => {
+      voiceHandleRef.current?.cancel();
+    };
+  }, []);
 
   useEffect(() => {
     if (prefersReduced) {
@@ -317,7 +364,8 @@ export function StartupHologramCurtain() {
   }, [visible, prefersReduced]);
 
   return (
-    <AnimatePresence>
+    <>
+    <AnimatePresence onExitComplete={triggerWelcomeVoice}>
       {visible && (
         <motion.div
           key="startup-hologram-curtain"
@@ -410,5 +458,26 @@ export function StartupHologramCurtain() {
         </motion.div>
       )}
     </AnimatePresence>
+
+    <AnimatePresence>
+      {showVoiceTapPrompt && (
+        <motion.button
+          type="button"
+          initial={{ opacity: 0, y: -12, scale: 0.94 }}
+          animate={{ opacity: 1, y: 0, scale: 1 }}
+          exit={{ opacity: 0, y: -10, scale: 0.94 }}
+          transition={{ duration: 0.25, ease: EASE_OUT_EXPO }}
+          onClick={() => {
+            setShowVoiceTapPrompt(false);
+            voiceHandleRef.current = speakWebsiteWelcomeGreeting();
+          }}
+          className="fixed top-14 left-1/2 -translate-x-1/2 z-[90] inline-flex items-center gap-2 px-4 py-2 rounded-full bg-[#054223] hover:bg-[#074d1b] text-white border border-[#facc15]/70 shadow-xl text-xs font-bold cursor-pointer"
+        >
+          <Volume2 className="w-3.5 h-3.5 text-[#facc15] animate-pulse" />
+          <span>Tap for Welcome Voice: &ldquo;Welcome to Karar Matab Website, Sir&rdquo;</span>
+        </motion.button>
+      )}
+    </AnimatePresence>
+    </>
   );
 }
