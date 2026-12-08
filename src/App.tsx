@@ -110,6 +110,8 @@ import { useVoiceSearch } from './hooks/useVoiceSearch';
 import { SendAnimatedButton } from './components/SendAnimatedButton';
 import {
   SearchHologramGreeting,
+  playCategoryOpenChime,
+  speakCategoryOpeningVoice,
   speakHologramGreeting,
 } from './components/SearchHologramGreeting';
 import { SearchScanGlobeOverlay } from './components/SearchScanGlobeOverlay';
@@ -407,11 +409,14 @@ export default function App() {
   const [categorySplashTarget, setCategorySplashTarget] = useState<CategoryRecord | null>(null);
   const categorySplashTimerRef = useRef<number | null>(null);
   const categorySwitchTimerRef = useRef<number | null>(null);
+  const categoryVoiceHandleRef = useRef<{ cancel: () => void } | null>(null);
+  const pendingSplashActionRef = useRef<(() => void) | null>(null);
 
   useEffect(() => {
     return () => {
       if (categorySplashTimerRef.current) window.clearTimeout(categorySplashTimerRef.current);
       if (categorySwitchTimerRef.current) window.clearTimeout(categorySwitchTimerRef.current);
+      categoryVoiceHandleRef.current?.cancel();
     };
   }, []);
 
@@ -1316,13 +1321,7 @@ export default function App() {
     [liveCategories]
   );
 
-  const openCategoryPage = (categoryName: string) => {
-    const found: CategoryRecord = liveCategories.find((c) => c.name === categoryName) ?? {
-      id: categoryName.toLowerCase().replace(/[^a-z0-9]+/g, '-'),
-      name: categoryName,
-      iconType: inferCategoryIconType({ name: categoryName }),
-    };
-
+  const triggerGlassSplash = useCallback((target: CategoryRecord, onNavigate: () => void) => {
     if (categorySwitchTimerRef.current) {
       window.clearTimeout(categorySwitchTimerRef.current);
       categorySwitchTimerRef.current = null;
@@ -1331,16 +1330,32 @@ export default function App() {
       window.clearTimeout(categorySplashTimerRef.current);
       categorySplashTimerRef.current = null;
     }
+    categoryVoiceHandleRef.current?.cancel();
 
-    setCategorySplashTarget(found);
+    pendingSplashActionRef.current = onNavigate;
+    playCategoryOpenChime();
+    categoryVoiceHandleRef.current = speakCategoryOpeningVoice(target.name);
+
+    setCategorySplashTarget(target);
 
     categorySwitchTimerRef.current = window.setTimeout(() => {
-      navigateToCategoryImmediate(categoryName);
+      pendingSplashActionRef.current?.();
+      pendingSplashActionRef.current = null;
     }, 900);
 
     categorySplashTimerRef.current = window.setTimeout(() => {
       setCategorySplashTarget(null);
     }, 2100);
+  }, []);
+
+  const openCategoryPage = (categoryName: string) => {
+    const found: CategoryRecord = liveCategories.find((c) => c.name === categoryName) ?? {
+      id: categoryName.toLowerCase().replace(/[^a-z0-9]+/g, '-'),
+      name: categoryName,
+      iconType: inferCategoryIconType({ name: categoryName }),
+    };
+
+    triggerGlassSplash(found, () => navigateToCategoryImmediate(categoryName));
   };
 
   const openSitePage = (pageId: SitePageId) => {
@@ -1457,17 +1472,32 @@ export default function App() {
   const handleNavClick = (label: string) => {
     setActiveNav(label);
     if (label === 'Herbal Remedies') {
-      openSitePage('remedies');
+      triggerGlassSplash(
+        { id: 'nav-remedies', name: 'Herbal Remedies', iconType: 'nav-remedies' },
+        () => openSitePage('remedies')
+      );
     } else if (label === 'Jari Bootiyan') {
       openCategoryPage('Pure Raw Herbs');
     } else if (label === 'Custom Baskets') {
-      openSitePage('baskets');
+      triggerGlassSplash(
+        { id: 'nav-baskets', name: 'Custom Baskets', iconType: 'nav-baskets' },
+        () => openSitePage('baskets')
+      );
     } else if (label === 'Combo Deals') {
-      openSitePage('deals');
+      triggerGlassSplash(
+        { id: 'nav-deals', name: 'Combo Deals', iconType: 'nav-deals' },
+        () => openSitePage('deals')
+      );
     } else if (label === 'Hakeem Consult') {
-      openSitePage('consult');
+      triggerGlassSplash(
+        { id: 'nav-consult', name: 'Hakeem Consult', iconType: 'nav-consult' },
+        () => openSitePage('consult')
+      );
     } else if (label === 'Blog') {
-      openSitePage('blog');
+      triggerGlassSplash(
+        { id: 'nav-blog', name: 'Blog', iconType: 'nav-blog' },
+        () => openSitePage('blog')
+      );
     }
   };
 
@@ -2399,7 +2429,12 @@ export default function App() {
         <div className="max-w-[980px] mx-auto px-4 flex flex-wrap items-center justify-center gap-x-3 sm:gap-x-5">
           <button
             type="button"
-            onClick={() => setMegaMenuOpen((v) => !v)}
+            onClick={() =>
+              triggerGlassSplash(
+                { id: 'nav-categories', name: 'All Categories', iconType: 'nav-categories' },
+                () => setMegaMenuOpen(true)
+              )
+            }
             onMouseEnter={() => setMegaMenuOpen(true)}
             className="py-2 inline-flex items-center gap-1 text-[#facc15] font-bold hover:text-white whitespace-nowrap cursor-pointer"
           >
@@ -2460,7 +2495,10 @@ export default function App() {
                   type="button"
                   onClick={() => {
                     setActiveNav(navKey);
-                    goHome(`custom-sec-${sec.id}`);
+                    triggerGlassSplash(
+                      { id: navKey, name: sec.title, iconType: 'nav-custom' },
+                      () => goHome(`custom-sec-${sec.id}`)
+                    );
                   }}
                   className={`relative py-2 whitespace-nowrap transition-colors cursor-pointer ${
                     isSelected ? 'text-[#facc15] font-semibold' : 'text-white/95 hover:text-[#facc15] font-medium'
@@ -3958,9 +3996,9 @@ export default function App() {
             window.clearTimeout(categorySplashTimerRef.current);
             categorySplashTimerRef.current = null;
           }
-          const targetName = categorySplashTarget.name;
           setCategorySplashTarget(null);
-          navigateToCategoryImmediate(targetName);
+          pendingSplashActionRef.current?.();
+          pendingSplashActionRef.current = null;
         }}
       />
 

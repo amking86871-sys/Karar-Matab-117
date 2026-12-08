@@ -1,5 +1,15 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { motion, AnimatePresence, useReducedMotion } from 'motion/react';
+import {
+  BookOpen,
+  LayoutGrid,
+  Leaf,
+  ShoppingBag,
+  Sparkles,
+  Stethoscope,
+  Tag,
+  Volume2,
+} from 'lucide-react';
 import { CategoryIcon } from './CategoryIcons';
 import { CategoryRecord, inferCategoryIconType } from '../lib/supabaseService';
 import { EASE_PREMIUM } from './MotionPrimitives';
@@ -328,6 +338,20 @@ export function CategoryLogoSplash({ category, onSkip }: CategoryLogoSplashProps
                             referrerPolicy="no-referrer"
                             className="w-full h-full object-cover scale-115"
                           />
+                        ) : resolvedIconType === 'nav-categories' ? (
+                          <LayoutGrid className="w-[70px] h-[70px] sm:w-[80px] sm:h-[80px] text-[#234d36]" strokeWidth={1.7} />
+                        ) : resolvedIconType === 'nav-remedies' ? (
+                          <Leaf className="w-[70px] h-[70px] sm:w-[80px] sm:h-[80px] text-[#234d36]" strokeWidth={1.7} />
+                        ) : resolvedIconType === 'nav-baskets' ? (
+                          <ShoppingBag className="w-[70px] h-[70px] sm:w-[80px] sm:h-[80px] text-[#234d36]" strokeWidth={1.7} />
+                        ) : resolvedIconType === 'nav-deals' ? (
+                          <Tag className="w-[70px] h-[70px] sm:w-[80px] sm:h-[80px] text-[#234d36]" strokeWidth={1.7} />
+                        ) : resolvedIconType === 'nav-consult' ? (
+                          <Stethoscope className="w-[70px] h-[70px] sm:w-[80px] sm:h-[80px] text-[#234d36]" strokeWidth={1.7} />
+                        ) : resolvedIconType === 'nav-blog' ? (
+                          <BookOpen className="w-[70px] h-[70px] sm:w-[80px] sm:h-[80px] text-[#234d36]" strokeWidth={1.7} />
+                        ) : resolvedIconType === 'nav-custom' ? (
+                          <Sparkles className="w-[70px] h-[70px] sm:w-[80px] sm:h-[80px] text-[#234d36]" strokeWidth={1.7} />
                         ) : (
                           <CategoryIcon
                             type={resolvedIconType}
@@ -362,6 +386,10 @@ export function CategoryLogoSplash({ category, onSkip }: CategoryLogoSplashProps
                   <p className="text-[10px] sm:text-[11px] font-semibold uppercase tracking-[0.36em] text-emerald-200/80">
                     KARAR MATAB · PURE UNANI HERBS
                   </p>
+                  <div className="pt-2 inline-flex items-center gap-1.5 text-[11px] font-semibold text-emerald-300/90">
+                    <Volume2 className="w-3.5 h-3.5 text-[#4ade80] animate-pulse" />
+                    <span>&ldquo;Opening {category.name}, Sir&rdquo;</span>
+                  </div>
                 </motion.div>
               </motion.div>
             )}

@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { motion } from 'motion/react';
 import {
   AlertCircle,
+  ArrowRight,
   Award,
   Clock,
   Flame,
@@ -9,6 +10,7 @@ import {
   Instagram,
   Loader2,
   MessageSquarePlus,
+  Quote,
   ShieldCheck,
   ShoppingCart,
   Sparkles,
@@ -632,12 +634,19 @@ export function CustomerReviewsSection({
   const [comment, setComment] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
+  const [activeReviewId, setActiveReviewId] = useState<string>(() => reviews[0]?.id || '');
 
   useEffect(() => {
     if (catalog.length > 0 && !catalog.some((p) => p.id === selectedProdId)) {
       setSelectedProdId(catalog[0].id);
     }
   }, [catalog, selectedProdId]);
+
+  useEffect(() => {
+    if (reviews.length > 0 && !reviews.some((r) => r.id === activeReviewId)) {
+      setActiveReviewId(reviews[0].id);
+    }
+  }, [reviews, activeReviewId]);
 
   const handleHomepageReviewSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -800,51 +809,143 @@ export function CustomerReviewsSection({
             No customer reviews yet. Click &ldquo;Write a Review&rdquo; above to share your feedback.
           </div>
         ) : (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
-          {visibleReviews.map((rev) => {
-            const product = catalog.find((p) => p.id === rev.productId) || ALL_PRODUCTS[0];
-            return (
-              <div
-                key={rev.id}
-                className="bg-white dark:bg-[#13241b] rounded-xl border border-gray-200 dark:border-emerald-900/70 p-4 flex flex-col justify-between shadow-2xs"
-              >
-                <div>
-                  <div className="flex items-center justify-between gap-2 mb-2">
-                    <div className="flex items-center gap-0.5 text-[#f59e0b]">
-                      {[...Array(rev.rating)].map((_, idx) => (
-                        <Star key={idx} className="w-3.5 h-3.5 fill-current" />
-                      ))}
-                    </div>
-                    {rev.verified && (
-                      <span className="inline-flex items-center gap-1 text-[10px] font-bold text-[#074d1b] dark:text-emerald-300">
-                        <ShieldCheck className="w-3 h-3" />
-                        Verified
-                      </span>
-                    )}
-                  </div>
-                  <p className="text-xs text-gray-700 dark:text-gray-300 leading-relaxed line-clamp-3">
-                    &ldquo;{rev.comment}&rdquo;
-                  </p>
-                </div>
+          <div className="space-y-4">
+            {Array.from({ length: Math.ceil(visibleReviews.length / 4) }, (_, rowIdx) =>
+              visibleReviews.slice(rowIdx * 4, rowIdx * 4 + 4)
+            ).map((rowReviews, rowIdx) => {
+              const rowHasActive = rowReviews.some((r) => r.id === activeReviewId);
+              const resolvedActiveId = rowHasActive ? activeReviewId : rowReviews[0]?.id;
 
-                <div className="mt-3 pt-2.5 border-t border-gray-100 dark:border-emerald-900/60 flex items-center justify-between gap-2">
-                  <span className="text-[11px] font-bold text-gray-900 dark:text-gray-100 truncate">
-                    {rev.authorName}
-                  </span>
-                  {product && (
-                    <button
-                      type="button"
-                      onClick={() => onOpenProduct(product)}
-                      className="text-[10.5px] font-semibold text-[#074d1b] dark:text-[#facc15] hover:underline truncate max-w-[110px] cursor-pointer"
-                    >
-                      {product.name}
-                    </button>
-                  )}
+              return (
+                <div
+                  key={`review-deck-row-${rowIdx}`}
+                  className="flex flex-col md:flex-row items-stretch gap-3.5"
+                >
+                  {rowReviews.map((rev, cardIdx) => {
+                    const product = catalog.find((p) => p.id === rev.productId) || ALL_PRODUCTS[0];
+                    const isExpanded = rev.id === resolvedActiveId;
+                    const iconTypeIdx = (rowIdx * 4 + cardIdx) % 4;
+                    const cardIcon =
+                      iconTypeIdx === 0 ? (
+                        <ShieldCheck className="w-4 h-4" />
+                      ) : iconTypeIdx === 1 ? (
+                        <Quote className="w-4 h-4" />
+                      ) : iconTypeIdx === 2 ? (
+                        <Award className="w-4 h-4" />
+                      ) : (
+                        <Sparkles className="w-4 h-4" />
+                      );
+
+                    return (
+                      <div
+                        key={rev.id}
+                        role="button"
+                        tabIndex={0}
+                        aria-expanded={isExpanded}
+                        onMouseEnter={() => setActiveReviewId(rev.id)}
+                        onFocus={() => setActiveReviewId(rev.id)}
+                        onClick={() => setActiveReviewId(rev.id)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            setActiveReviewId(rev.id);
+                          }
+                        }}
+                        className={`rounded-2xl overflow-hidden cursor-pointer transition-all duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] flex flex-col justify-between p-4 sm:p-5 outline-none focus-visible:ring-2 focus-visible:ring-[#074d1b] ${
+                          isExpanded
+                            ? 'md:flex-[2.45] md:min-w-0 min-h-[218px] bg-gradient-to-br from-[#072a18] via-[#04140c] to-[#020504] text-white border border-emerald-800/75 shadow-[0_18px_44px_rgba(3,30,17,0.38)]'
+                            : 'md:flex-[1] md:min-w-0 min-h-[128px] md:min-h-[218px] bg-white dark:bg-[#13241b] text-gray-900 dark:text-gray-100 border border-gray-200 dark:border-emerald-900/70 hover:border-[#074d1b]/45 shadow-2xs'
+                        }`}
+                      >
+                        {isExpanded ? (
+                          <motion.div
+                            key={`expanded-${rev.id}`}
+                            initial={{ opacity: 0.72, y: 4 }}
+                            animate={{ opacity: 1, y: 0 }}
+                            transition={{ duration: 0.28, ease: EASE_PREMIUM }}
+                            className="flex flex-col justify-between h-full gap-3"
+                          >
+                            {/* Top Row: Icon Badge Left + Stars & Verified Buyer Badge Right */}
+                            <div className="flex items-center justify-between gap-2">
+                              <div className="w-9 h-9 rounded-lg bg-[#0d3b22] border border-emerald-500/35 text-[#4ade80] flex items-center justify-center shrink-0">
+                                {cardIcon}
+                              </div>
+                              <div className="flex items-center gap-2">
+                                <div className="flex items-center gap-0.5 text-[#f59e0b]">
+                                  {[...Array(rev.rating)].map((_, idx) => (
+                                    <Star key={idx} className="w-3.5 h-3.5 fill-current" />
+                                  ))}
+                                </div>
+                                {rev.verified !== false && (
+                                  <span className="px-2.5 py-0.5 rounded-full bg-[#0d3b22] border border-[#4ade80]/45 text-[#86efac] text-[10px] font-bold whitespace-nowrap">
+                                    Verified Buyer
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+
+                            {/* Center Review Content */}
+                            <div className="space-y-1.5 my-auto">
+                              <h3 className="font-display font-extrabold text-[15px] sm:text-base text-white truncate">
+                                {rev.authorName}
+                              </h3>
+                              <p className="text-xs text-gray-200/95 leading-relaxed line-clamp-3">
+                                &ldquo;{rev.comment}&rdquo;
+                              </p>
+                              {product && (
+                                <p className="text-[11px] font-bold text-[#4ade80] truncate">
+                                  Product: {product.name}
+                                </p>
+                              )}
+                            </div>
+
+                            {/* Bottom View Product Action */}
+                            {product && (
+                              <div>
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    onOpenProduct(product);
+                                  }}
+                                  className="px-4 py-2 rounded-lg bg-white hover:bg-[#facc15] text-[#052e16] text-xs font-extrabold inline-flex items-center gap-1.5 shadow-xs transition-colors cursor-pointer"
+                                >
+                                  <span>View Product</span>
+                                  <ArrowRight className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                            )}
+                          </motion.div>
+                        ) : (
+                          <div className="flex flex-col justify-between h-full gap-4">
+                            <div className="w-9 h-9 rounded-lg border border-gray-200 dark:border-emerald-800 bg-[#f8faf8] dark:bg-[#0e1b14] text-[#074d1b] dark:text-[#4ade80] flex items-center justify-center shrink-0">
+                              {cardIcon}
+                            </div>
+
+                            <div className="space-y-1 mt-auto min-w-0">
+                              <div className="flex items-center gap-0.5 text-[#f59e0b]">
+                                {[...Array(rev.rating)].map((_, idx) => (
+                                  <Star key={idx} className="w-3.5 h-3.5 fill-current" />
+                                ))}
+                              </div>
+                              <h3 className="font-display font-bold text-[13px] text-gray-900 dark:text-white truncate">
+                                {rev.authorName}
+                              </h3>
+                              {product && (
+                                <p className="text-[11px] text-gray-500 dark:text-emerald-200/75 truncate">
+                                  {product.name}
+                                </p>
+                              )}
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
                 </div>
-              </div>
-            );
-          })}
-        </div>
+              );
+            })}
+          </div>
         )}
       </div>
     </ScrollRevealSection>

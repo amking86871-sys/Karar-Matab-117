@@ -241,6 +241,54 @@ export function speakWebsiteWelcomeGreeting(options?: {
   return speakVoicePhrase(WEBSITE_WELCOME_VOICE_TEXT, options);
 }
 
+export function playCategoryOpenChime() {
+  if (typeof window === 'undefined') return;
+  try {
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!AudioCtx) return;
+
+    const ctx = new AudioCtx();
+    const now = ctx.currentTime;
+    const tones = [
+      { freq: 587.33, start: 0, dur: 0.16, peak: 0.08 },
+      { freq: 880, start: 0.09, dur: 0.24, peak: 0.09 },
+    ];
+
+    for (const t of tones) {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(t.freq, now + t.start);
+      gain.gain.setValueAtTime(0.001, now + t.start);
+      gain.gain.exponentialRampToValueAtTime(t.peak, now + t.start + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + t.start + t.dur);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now + t.start);
+      osc.stop(now + t.start + t.dur + 0.02);
+    }
+
+    window.setTimeout(() => {
+      ctx.close().catch(() => {});
+    }, 500);
+  } catch {
+    // Ignore audio context restrictions
+  }
+}
+
+export function speakCategoryOpeningVoice(
+  categoryName: string,
+  options?: {
+    onStart?: () => void;
+    onBlocked?: () => void;
+  }
+): { cancel: () => void } {
+  const spokenName = categoryName.replace(/\s*&\s*/g, ' and ').trim();
+  return speakVoicePhrase(`Opening ${spokenName}, Sir`, options);
+}
+
 export function SearchHologramGreeting({
   isOpen,
   onComplete,
