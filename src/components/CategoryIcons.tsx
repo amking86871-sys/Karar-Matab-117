@@ -1,10 +1,16 @@
 import React from 'react';
 
-export function CategoryIcon({ type }: { type?: string }) {
+export function CategoryIcon({
+  type,
+  className = 'w-11 h-11 text-[#234d36]',
+}: {
+  type?: string;
+  className?: string;
+}) {
   switch (type) {
     case 'gut':
       return (
-        <svg viewBox="0 0 48 48" className="w-11 h-11 text-[#234d36]" fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round">
+        <svg viewBox="0 0 48 48" className={className} fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round">
           {/* Esophagus right wall curving into main C-shaped stomach and horizontal duodenum exit */}
           <path d="M23.6 9.5v4.8c0 1.4 1.1 2 2.4 1.2 2.8-1.6 6.2-.4 8.2 2.2 2.2 2.8 2.6 7.5.6 11.4-2.1 4-6.3 6.2-10.8 5.6-3.2-.4-5.4-2.2-6.8-4-.9-1.1-2.5-.8-2.5.8v7.5" />
           {/* Esophagus left wall down into lesser curvature and upper duodenum */}
@@ -18,7 +24,7 @@ export function CategoryIcon({ type }: { type?: string }) {
       );
     case 'joint':
       return (
-        <svg viewBox="0 0 48 48" className="w-11 h-11 text-[#234d36]" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+        <svg viewBox="0 0 48 48" className={className} fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
           {/* Outer right leg contour */}
           <path d="M26 9l6.5 6.8c2.2 2.4 3 5.2 3 9.2v14" />
           {/* Outer left leg contour + vertical outer edge */}
@@ -38,7 +44,7 @@ export function CategoryIcon({ type }: { type?: string }) {
       );
     case 'vitality':
       return (
-        <svg viewBox="0 0 48 48" className="w-11 h-11 text-[#234d36]" fill="none" stroke="currentColor" strokeWidth="1.85" strokeLinecap="round" strokeLinejoin="round">
+        <svg viewBox="0 0 48 48" className={className} fill="none" stroke="currentColor" strokeWidth="1.85" strokeLinecap="round" strokeLinejoin="round">
           {/* Seamless hollow double-outlined Mars symbol */}
           <path d="M25.6 19.6a9.6 9.6 0 1 0 2.8 2.8l5.8-5.8v4.6h3.2V11H27.2v3.2h4.6l-6.2 5.4z" />
           <circle cx="20.2" cy="27.8" r="6.1" />
@@ -46,7 +52,7 @@ export function CategoryIcon({ type }: { type?: string }) {
       );
     case 'immunity':
       return (
-        <svg viewBox="0 0 48 48" className="w-11 h-11 text-[#234d36]" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+        <svg viewBox="0 0 48 48" className={className} fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
           {/* Double-outlined shield */}
           <path d="M23 8.5l11.5 4.2v9.8c0 8.2-4.8 13.5-11.5 16.5-6.7-3-11.5-8.3-11.5-16.5v-9.8L23 8.5z" />
           <path d="M23 11.7l8.5 3.1v7.6c0 6.3-3.5 10.5-8.5 13-5-2.5-8.5-6.7-8.5-13v-7.6L23 11.7z" strokeWidth="1.35" />
@@ -59,7 +65,7 @@ export function CategoryIcon({ type }: { type?: string }) {
       );
     case 'oil':
       return (
-        <svg viewBox="0 0 48 48" className="w-11 h-11 text-[#234d36]" fill="none" stroke="currentColor" strokeWidth="1.85" strokeLinecap="round" strokeLinejoin="round">
+        <svg viewBox="0 0 48 48" className={className} fill="none" stroke="currentColor" strokeWidth="1.85" strokeLinecap="round" strokeLinejoin="round">
           {/* Dropper bulb + collar + bottle + label + drop */}
           <path d="M19.5 13.5V10a2.5 2.5 0 0 1 5 0v3.5" />
           <rect x="17" y="13.5" width="10" height="3.2" rx="1" />
@@ -73,7 +79,7 @@ export function CategoryIcon({ type }: { type?: string }) {
       );
     default:
       return (
-        <svg viewBox="0 0 48 48" className="w-11 h-11 text-[#234d36]" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round">
+        <svg viewBox="0 0 48 48" className={className} fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round">
           <path d="M35 13c-11 0-19 6.5-19 18 0 1.2.1 2.4.4 3.5C27 34.5 35 26 35 13z" />
           <path d="M13 36c3.5-5 9.5-11 17-16" />
           <path d="M20 24c1.2-3 4-5.5 7.5-7" strokeWidth="1.4" />

@@ -1313,7 +1313,9 @@ export async function seedStoreDefaultsIfEmpty(): Promise<ActionResult<{ seeded:
 /* -------------------------------------------------------------------------- */
 /*                          REALTIME SUBSCRIPTIONS                            */
 /* -------------------------------------------------------------------------- */
-export function subscribeToOrders(onNewOrUpdatedOrder: (order: PlacedOrder) => void) {
+export function subscribeToOrders(
+  onNewOrUpdatedOrder: (order: PlacedOrder, eventType?: 'INSERT' | 'UPDATE') => void
+) {
   if (!supabase) return () => {};
   try {
     const channel = supabase
@@ -1324,7 +1326,8 @@ export function subscribeToOrders(onNewOrUpdatedOrder: (order: PlacedOrder) => v
         (payload) => {
           const row = (payload.new || {}) as Record<string, unknown>;
           if (row && row.order_code) {
-            onNewOrUpdatedOrder(mapOrderRow(row));
+            const ev = payload.eventType === 'INSERT' ? 'INSERT' : 'UPDATE';
+            onNewOrUpdatedOrder(mapOrderRow(row), ev);
           }
         }
       )

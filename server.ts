@@ -5,7 +5,7 @@ import http from 'node:http';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
-import { GoogleGenAI, Type } from '@google/genai';
+import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 import express from 'express';
 import type { NextFunction, Request, Response } from 'express';
 import {
@@ -490,9 +490,108 @@ function getGeminiClient(): { client: GoogleGenAI | null; error?: string } {
   };
 }
 
+function parseGeminiErrorMessage(err: unknown): { statusCode: number; message: string; isTransient: boolean } {
+  const raw = err instanceof Error ? err.message : String(err || 'AI request failed.');
+  let message = raw;
+  let code = 502;
+  try {
+    const parsed = JSON.parse(raw) as { error?: { code?: number; message?: string; status?: string } };
+    if (parsed?.error?.message) {
+      message = parsed.error.message;
+    }
+    if (typeof parsed?.error?.code === 'number') {
+      code = parsed.error.code;
+    }
+  } catch {
+    // raw message is plain text
+  }
+
+  const lower = `${raw} ${message}`.toLowerCase();
+  const isTransient =
+    code === 503 ||
+    code === 500 ||
+    code === 429 ||
+    lower.includes('unavailable') ||
+    lower.includes('high demand') ||
+    lower.includes('resource_exhausted') ||
+    lower.includes('timeout') ||
+    lower.includes('econnreset') ||
+    lower.includes('fetch failed');
+
+  if (lower.includes('api_key_invalid') || lower.includes('permission_denied') || code === 400 || code === 403) {
+    return {
+      statusCode: code === 403 ? 403 : 400,
+      message: 'Gemini API key issue detected. Please verify GEMINI_API_KEY in Settings > Secrets.',
+      isTransient: false,
+    };
+  }
+
+  return {
+    statusCode: code === 429 ? 429 : code === 503 ? 503 : 502,
+    message,
+    isTransient,
+  };
+}
+
+async function generateGeminiJsonWithRetry(
+  client: GoogleGenAI,
+  params: {
+    contents: unknown;
+    systemInstruction?: string;
+    responseSchema: Record<string, unknown>;
+  }
+) {
+  const attempts: { model: string; thinkingLevel: ThinkingLevel; delayMs: number }[] = [
+    { model: 'gemini-4-hydrogen', thinkingLevel: ThinkingLevel.LOW, delayMs: 0 },
+    { model: 'gemini-4-hydrogen', thinkingLevel: ThinkingLevel.LOW, delayMs: 450 },
+    { model: 'gemini-3.1-flash-lite', thinkingLevel: ThinkingLevel.MINIMAL, delayMs: 300 },
+  ];
+
+  let lastError: unknown = null;
+  for (const attempt of attempts) {
+    if (attempt.delayMs > 0) {
+      await new Promise((resolve) => setTimeout(resolve, attempt.delayMs));
+    }
+    try {
+      return await client.models.generateContent({
+        model: attempt.model,
+        contents: params.contents as never,
+        config: {
+          ...(params.systemInstruction ? { systemInstruction: params.systemInstruction } : {}),
+          thinkingConfig: { thinkingLevel: attempt.thinkingLevel },
+          responseMimeType: 'application/json',
+          responseSchema: params.responseSchema,
+        },
+      });
+    } catch (err) {
+      lastError = err;
+      const info = parseGeminiErrorMessage(err);
+      if (!info.isTransient) {
+        throw err;
+      }
+    }
+  }
+  throw lastError;
+}
+
 async function startServer() {
   const app = express();
   app.use(express.json({ limit: '2mb' }));
+
+  const orderStreamClients = new Set<Response>();
+  const broadcastOrderEvent = (
+    eventName: 'order:created' | 'order:updated',
+    payload: Record<string, unknown>
+  ) => {
+    const serialized = `event: ${eventName}\ndata: ${JSON.stringify(payload)}\n\n`;
+    for (const clientRes of orderStreamClients) {
+      try {
+        clientRes.write(serialized);
+      } catch {
+        orderStreamClients.delete(clientRes);
+      }
+    }
+  };
 
   // Seed default admin credentials
   const salt = crypto.randomBytes(16).toString('hex');
@@ -824,28 +923,57 @@ async function startServer() {
       }
     }
 
+    const createdOrder = {
+      orderId,
+      customerName,
+      email: body.email || '',
+      phone,
+      country: body.country || 'Pakistan',
+      city,
+      address,
+      postalCode: body.postalCode || '',
+      shippingMethod: body.shippingMethod || 'Standard Courier',
+      paymentMethod: body.paymentMethod || 'Cash on Delivery',
+      subtotal: Number(body.subtotal) || total,
+      discount: Number(body.discount) || 0,
+      tax: Number(body.tax) || 0,
+      shippingFee: Number(body.shippingFee) || 0,
+      total,
+      couponCode: body.couponCode || '',
+      items,
+      status: 'Confirmed' as const,
+      createdAt,
+    };
+
+    broadcastOrderEvent('order:created', { order: createdOrder });
+
     return res.status(201).json({
-      order: {
-        orderId,
-        customerName,
-        email: body.email || '',
-        phone,
-        country: body.country || 'Pakistan',
-        city,
-        address,
-        postalCode: body.postalCode || '',
-        shippingMethod: body.shippingMethod || 'Standard Courier',
-        paymentMethod: body.paymentMethod || 'Cash on Delivery',
-        subtotal: Number(body.subtotal) || total,
-        discount: Number(body.discount) || 0,
-        tax: Number(body.tax) || 0,
-        shippingFee: Number(body.shippingFee) || 0,
-        total,
-        couponCode: body.couponCode || '',
-        items,
-        status: 'Confirmed',
-        createdAt,
-      },
+      order: createdOrder,
+    });
+  });
+
+  app.get('/api/events/orders', (req: Request, res: Response) => {
+    res.setHeader('Content-Type', 'text/event-stream');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
+    res.setHeader('Connection', 'keep-alive');
+    res.setHeader('X-Accel-Buffering', 'no');
+    res.flushHeaders?.();
+
+    res.write(': connected\n\n');
+    orderStreamClients.add(res);
+
+    const heartbeat = setInterval(() => {
+      try {
+        res.write(': ping\n\n');
+      } catch {
+        clearInterval(heartbeat);
+        orderStreamClients.delete(res);
+      }
+    }, 20000);
+
+    req.on('close', () => {
+      clearInterval(heartbeat);
+      orderStreamClients.delete(res);
     });
   });
 
@@ -1077,6 +1205,36 @@ async function startServer() {
       return res.status(400).json({ error: 'Invalid order status.' });
     }
     db.prepare('UPDATE orders SET status = ? WHERE order_id = ?').run(status, orderId);
+    const updatedRow = db.prepare('SELECT * FROM orders WHERE UPPER(order_id) = UPPER(?)').get(orderId) as
+      | Record<string, unknown>
+      | undefined;
+    broadcastOrderEvent('order:updated', {
+      orderId,
+      status,
+      order: updatedRow
+        ? {
+            orderId: String(updatedRow.order_id),
+            customerName: String(updatedRow.customer_name),
+            email: String(updatedRow.email || ''),
+            phone: String(updatedRow.phone),
+            country: String(updatedRow.country || 'Pakistan'),
+            city: String(updatedRow.city),
+            address: String(updatedRow.address),
+            postalCode: String(updatedRow.postal_code || ''),
+            shippingMethod: String(updatedRow.shipping_method || 'Standard Courier'),
+            paymentMethod: String(updatedRow.payment_method || 'Cash on Delivery'),
+            subtotal: Number(updatedRow.subtotal || 0),
+            discount: Number(updatedRow.discount || 0),
+            tax: Number(updatedRow.tax || 0),
+            shippingFee: Number(updatedRow.shipping_fee || 0),
+            total: Number(updatedRow.total),
+            couponCode: String(updatedRow.coupon_code || ''),
+            items: safeJsonParse(updatedRow.items_json, []),
+            status: String(updatedRow.status),
+            createdAt: String(updatedRow.created_at),
+          }
+        : undefined,
+    });
     return res.json({ ok: true, orderId, status });
   });
 
@@ -1350,25 +1508,21 @@ async function startServer() {
     }));
 
     try {
-      const response = await client.models.generateContent({
-        model: 'gemini-4-hydrogen',
+      const response = await generateGeminiJsonWithRetry(client, {
         contents: `You are the Unani herbal product search engine for Karar Matab.
 User query: "${query}" (Respond summary in ${language}).
 Match the best products from this exact catalog JSON and return their product IDs ordered by relevance, plus a short 1-sentence helpful summary.
-Catalog: ${JSON.stringify(catalog)}`,
-        config: {
-          responseMimeType: 'application/json',
-          responseSchema: {
-            type: Type.OBJECT,
-            properties: {
-              productIds: {
-                type: Type.ARRAY,
-                items: { type: Type.STRING },
-              },
-              summary: { type: Type.STRING },
+Catalog: ${JSON.stringify(catalog.slice(0, 55))}`,
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            productIds: {
+              type: Type.ARRAY,
+              items: { type: Type.STRING },
             },
-            required: ['productIds', 'summary'],
+            summary: { type: Type.STRING },
           },
+          required: ['productIds', 'summary'],
         },
       });
       const parsed = safeJsonParse<{ productIds?: string[]; summary?: string }>(response.text, {});
@@ -1377,8 +1531,8 @@ Catalog: ${JSON.stringify(catalog)}`,
         summary: parsed.summary || '',
       });
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'AI search request failed.';
-      return res.status(502).json({ error: msg });
+      const info = parseGeminiErrorMessage(err);
+      return res.status(info.statusCode).json({ error: info.message });
     }
   });
 
@@ -1403,37 +1557,33 @@ Catalog: ${JSON.stringify(catalog)}`,
       category: p.category,
       price: p.price,
       benefits: p.benefits,
-      description: p.description,
+      description: (p.shortDescription || p.description || '').slice(0, 95),
     }));
 
     try {
-      const response = await client.models.generateContent({
-        model: 'gemini-4-hydrogen',
+      const response = await generateGeminiJsonWithRetry(client, {
         contents: `You are an expert Unani Hikmat advisor at Karar Matab.
 Recommend up to 4 authentic remedies ONLY from the provided catalog JSON for the user's wellness goal: "${concern}".
 Cart product IDs: ${JSON.stringify(cartIds)}. Recently viewed IDs: ${JSON.stringify(viewedIds)}.
 Write headline and reasons in ${language}. Keep advice wellness-oriented (non-diagnostic).
-Catalog: ${JSON.stringify(catalog)}`,
-        config: {
-          responseMimeType: 'application/json',
-          responseSchema: {
-            type: Type.OBJECT,
-            properties: {
-              headline: { type: Type.STRING },
-              recommendations: {
-                type: Type.ARRAY,
-                items: {
-                  type: Type.OBJECT,
-                  properties: {
-                    productId: { type: Type.STRING },
-                    reason: { type: Type.STRING },
-                  },
-                  required: ['productId', 'reason'],
+Catalog: ${JSON.stringify(catalog.slice(0, 55))}`,
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            headline: { type: Type.STRING },
+            recommendations: {
+              type: Type.ARRAY,
+              items: {
+                type: Type.OBJECT,
+                properties: {
+                  productId: { type: Type.STRING },
+                  reason: { type: Type.STRING },
                 },
+                required: ['productId', 'reason'],
               },
             },
-            required: ['headline', 'recommendations'],
           },
+          required: ['headline', 'recommendations'],
         },
       });
       const parsed = safeJsonParse<{
@@ -1445,8 +1595,8 @@ Catalog: ${JSON.stringify(catalog)}`,
         recommendations: Array.isArray(parsed.recommendations) ? parsed.recommendations : [],
       });
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'AI recommendation request failed.';
-      return res.status(502).json({ error: msg });
+      const info = parseGeminiErrorMessage(err);
+      return res.status(info.statusCode).json({ error: info.message });
     }
   });
 
@@ -1466,7 +1616,7 @@ Catalog: ${JSON.stringify(catalog)}`,
           typeof (m as { text?: string }).text === 'string' &&
           (m as { text: string }).text.trim().length > 0
       )
-      .slice(-14);
+      .slice(-12);
 
     if (cleanedMessages.length === 0) {
       return res.status(400).json({ error: 'Please type a message for the AI Assistant.' });
@@ -1499,12 +1649,12 @@ Catalog: ${JSON.stringify(catalog)}`,
         category: p.category,
         price: p.price,
         stock: p.stock ?? 25,
-        benefits: p.benefits || [],
-        description: (p.shortDescription || p.description || '').slice(0, 180),
+        benefits: (p.benefits || []).slice(0, 3),
+        description: (p.shortDescription || p.description || '').slice(0, 90),
       });
     }
 
-    for (const item of clientCatalog.slice(0, 80)) {
+    for (const item of clientCatalog.slice(0, 60)) {
       if (item && typeof item.id === 'string' && typeof item.name === 'string') {
         mergedMap.set(item.id, {
           id: item.id,
@@ -1512,13 +1662,13 @@ Catalog: ${JSON.stringify(catalog)}`,
           category: String(item.category || 'Unani Herbal'),
           price: Number(item.price) || 0,
           stock: item.stock != null ? Number(item.stock) : 25,
-          benefits: Array.isArray(item.benefits) ? item.benefits.slice(0, 5) : [],
-          description: String(item.description || '').slice(0, 180),
+          benefits: Array.isArray(item.benefits) ? item.benefits.slice(0, 3) : [],
+          description: String(item.description || '').slice(0, 90),
         });
       }
     }
 
-    const catalogSnapshot = Array.from(mergedMap.values()).slice(0, 75);
+    const catalogSnapshot = Array.from(mergedMap.values()).slice(0, 55);
     const storeConfig = getStoreConfig();
 
     const contents = cleanedMessages.map((m) => ({
@@ -1545,32 +1695,28 @@ Catalog JSON:
 ${JSON.stringify(catalogSnapshot)}`;
 
     try {
-      const response = await client.models.generateContent({
-        model: 'gemini-4-hydrogen',
+      const response = await generateGeminiJsonWithRetry(client, {
         contents,
-        config: {
-          systemInstruction,
-          responseMimeType: 'application/json',
-          responseSchema: {
-            type: Type.OBJECT,
-            properties: {
-              reply: {
-                type: Type.STRING,
-                description: 'Helpful, friendly answer matching the user language.',
-              },
-              suggestedProductIds: {
-                type: Type.ARRAY,
-                items: { type: Type.STRING },
-                description: 'Up to 3 exact product IDs from the catalog relevant to the conversation.',
-              },
-              followUpSuggestions: {
-                type: Type.ARRAY,
-                items: { type: Type.STRING },
-                description: '2 to 3 short clickable follow-up prompts for the user.',
-              },
+        systemInstruction,
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            reply: {
+              type: Type.STRING,
+              description: 'Helpful, friendly answer matching the user language.',
             },
-            required: ['reply', 'suggestedProductIds', 'followUpSuggestions'],
+            suggestedProductIds: {
+              type: Type.ARRAY,
+              items: { type: Type.STRING },
+              description: 'Up to 3 exact product IDs from the catalog relevant to the conversation.',
+            },
+            followUpSuggestions: {
+              type: Type.ARRAY,
+              items: { type: Type.STRING },
+              description: '2 to 3 short clickable follow-up prompts for the user.',
+            },
           },
+          required: ['reply', 'suggestedProductIds', 'followUpSuggestions'],
         },
       });
 
@@ -1596,8 +1742,8 @@ ${JSON.stringify(catalogSnapshot)}`;
           : [],
       });
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'AI Assistant request failed.';
-      return res.status(502).json({ error: msg });
+      const info = parseGeminiErrorMessage(err);
+      return res.status(info.statusCode).json({ error: info.message });
     }
   });
 

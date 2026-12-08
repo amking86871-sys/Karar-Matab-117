@@ -51,6 +51,7 @@ import {
 } from './data/products';
 import { StoreLanguage, getTranslations } from './i18n/translations';
 import { CategoryIcon, ScallopedDiscountBadge } from './components/CategoryIcons';
+import { CategoryLogoSplash } from './components/CategoryLogoSplash';
 import { CategoryPage } from './components/CategoryPage';
 import { OnlinePaymentDraft, OnlinePaymentPage } from './components/OnlinePaymentPage';
 import { CreditCardPaymentModal } from './components/CreditCardPaymentModal';
@@ -120,6 +121,13 @@ import { PWAInstallButton } from './components/PWAInstallButton';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { MobileQRSection } from './components/MobileQRSection';
 import { AIAssistantWidget } from './components/AIAssistantWidget';
+import {
+  OrderLiveAlertBanner,
+  OrderNotificationDropdown,
+  OrderNotificationItem,
+  playOrderNotificationChime,
+  triggerBrowserOrderNotification,
+} from './components/OrderNotifications';
 import { supabase } from './lib/supabase';
 import {
   CategoryRecord,
@@ -370,6 +378,17 @@ export default function App() {
   const favBtnRef = useRef<HTMLDivElement | null>(null);
   const favPeekAutoCloseRef = useRef<number | null>(null);
 
+  // Real-time Order Notifications State
+  const [orderNotifications, setOrderNotifications] = useState<OrderNotificationItem[]>([]);
+  const [isNotifOpen, setIsNotifOpen] = useState(false);
+  const [activeLiveAlert, setActiveLiveAlert] = useState<OrderNotificationItem | null>(null);
+  const [browserNotifPerm, setBrowserNotifPerm] = useState<NotificationPermission | 'unsupported'>(() =>
+    typeof window !== 'undefined' && 'Notification' in window ? Notification.permission : 'unsupported'
+  );
+  const notifBellWrapperRef = useRef<HTMLDivElement | null>(null);
+  const seenOrderEventKeysRef = useRef<Set<string>>(new Set());
+  const liveAlertTimerRef = useRef<number | null>(null);
+
   // Modals & Drawers
   const [isCartOpen, setIsCartOpen] = useState(false);
   const [openToCheckoutSignal, setOpenToCheckoutSignal] = useState(0);
@@ -385,6 +404,16 @@ export default function App() {
   const [isCreditCardModalOpen, setIsCreditCardModalOpen] = useState(false);
   const [creditCardModalSource, setCreditCardModalSource] = useState<string>('100% Pure & Natural');
   const [isLampModalOpen, setIsLampModalOpen] = useState(false);
+  const [categorySplashTarget, setCategorySplashTarget] = useState<CategoryRecord | null>(null);
+  const categorySplashTimerRef = useRef<number | null>(null);
+  const categorySwitchTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (categorySplashTimerRef.current) window.clearTimeout(categorySplashTimerRef.current);
+      if (categorySwitchTimerRef.current) window.clearTimeout(categorySwitchTimerRef.current);
+    };
+  }, []);
 
   const t = getTranslations(language);
 
@@ -585,15 +614,114 @@ export default function App() {
     };
   }, [activeAdminPage, refreshSettings, refreshCatalog, refreshCategories, refreshBlogs]);
 
+  const requestBrowserNotifications = useCallback(async () => {
+    if (typeof window === 'undefined' || !('Notification' in window)) {
+      setBrowserNotifPerm('unsupported');
+      return;
+    }
+    try {
+      const perm = await Notification.requestPermission();
+      setBrowserNotifPerm(perm);
+      if (perm === 'granted') {
+        playOrderNotificationChime();
+        setToastNotice({
+          id: `${Date.now()}-perm`,
+          title: 'Real-time desktop & phone order alerts enabled!',
+        });
+      }
+    } catch {
+      // ignore permission prompt errors
+    }
+  }, []);
+
+  const pushRealtimeOrderNotification = useCallback(
+    (incomingOrder: PlacedOrder, type: 'created' | 'updated') => {
+      if (!incomingOrder || !incomingOrder.orderId) return;
+
+      setOrders((prev) => {
+        if (prev.some((o) => o.orderId === incomingOrder.orderId)) {
+          return prev.map((o) => (o.orderId === incomingOrder.orderId ? incomingOrder : o));
+        }
+        return [incomingOrder, ...prev];
+      });
+
+      const eventKey = `${incomingOrder.orderId}:${type === 'created' ? 'created' : incomingOrder.status}`;
+      if (seenOrderEventKeysRef.current.has(eventKey)) {
+        return;
+      }
+      seenOrderEventKeysRef.current.add(eventKey);
+
+      const notifItem: OrderNotificationItem = {
+        id: `${eventKey}-${Date.now()}`,
+        orderId: incomingOrder.orderId,
+        type,
+        customerName: incomingOrder.customerName || 'Customer',
+        city: incomingOrder.city || 'Pakistan',
+        total: Number(incomingOrder.total) || 0,
+        paymentMethod: incomingOrder.paymentMethod || 'Cash on Delivery',
+        status: incomingOrder.status || 'Confirmed',
+        itemCount: Array.isArray(incomingOrder.items)
+          ? incomingOrder.items.reduce((sum, it) => sum + (Number(it.quantity) || 1), 0)
+          : 1,
+        createdAt: incomingOrder.createdAt || new Date().toISOString(),
+        read: false,
+      };
+
+      setOrderNotifications((prev) => [notifItem, ...prev].slice(0, 30));
+      setActiveLiveAlert(notifItem);
+      if (liveAlertTimerRef.current) {
+        window.clearTimeout(liveAlertTimerRef.current);
+      }
+      liveAlertTimerRef.current = window.setTimeout(() => {
+        setActiveLiveAlert(null);
+      }, 8000);
+
+      playOrderNotificationChime();
+      triggerBrowserOrderNotification(notifItem);
+    },
+    []
+  );
+
+  useEffect(() => {
+    if (!isNotifOpen) return;
+    const handleOutsideNotif = (e: MouseEvent) => {
+      if (notifBellWrapperRef.current && !notifBellWrapperRef.current.contains(e.target as Node)) {
+        setIsNotifOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutsideNotif);
+    return () => document.removeEventListener('mousedown', handleOutsideNotif);
+  }, [isNotifOpen]);
+
+  // Real-time Server-Sent Events (SSE) stream for instant order notifications
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof EventSource === 'undefined') return;
+    const es = new EventSource('/api/events/orders');
+    const handleOrderStream = (type: 'created' | 'updated') => (ev: MessageEvent) => {
+      try {
+        const parsed = JSON.parse(ev.data) as { order?: PlacedOrder };
+        if (parsed?.order && parsed.order.orderId) {
+          pushRealtimeOrderNotification(parsed.order, type);
+        }
+      } catch {
+        // ignore malformed SSE payload
+      }
+    };
+    const onCreated = handleOrderStream('created');
+    const onUpdated = handleOrderStream('updated');
+    es.addEventListener('order:created', onCreated as EventListener);
+    es.addEventListener('order:updated', onUpdated as EventListener);
+    return () => {
+      es.removeEventListener('order:created', onCreated as EventListener);
+      es.removeEventListener('order:updated', onUpdated as EventListener);
+      es.close();
+    };
+  }, [pushRealtimeOrderNotification]);
+
   // Real-time Supabase subscriptions for orders, products, categories, settings, reviews, and blogs
   useEffect(() => {
-    const unsubOrders = subscribeToOrders((newOrder) => {
-      setOrders((prev) => {
-        if (prev.some((o) => o.orderId === newOrder.orderId)) {
-          return prev.map((o) => (o.orderId === newOrder.orderId ? newOrder : o));
-        }
-        return [newOrder, ...prev];
-      });
+    const unsubOrders = subscribeToOrders((newOrder, eventType) => {
+      pushRealtimeOrderNotification(newOrder, eventType === 'INSERT' ? 'created' : 'updated');
     });
 
     const unsubProducts = subscribeToProducts(() => {
@@ -624,7 +752,7 @@ export default function App() {
       unsubReviews();
       unsubBlogs();
     };
-  }, [refreshCatalog, refreshCategories, refreshSettings, refreshReviews, refreshBlogs]);
+  }, [pushRealtimeOrderNotification, refreshCatalog, refreshCategories, refreshSettings, refreshReviews, refreshBlogs]);
 
   // Listen to Supabase Auth state changes
   useEffect(() => {
@@ -910,11 +1038,11 @@ export default function App() {
       awaitingConfirmation: false,
       notes: 'Order confirmed at checkout · Awaiting Admin dispatch updates',
     };
-    setOrders((prev) => [newOrder, ...prev]);
+    pushRealtimeOrderNotification(newOrder, 'created');
     if (clearCart) {
       setCart([]);
     }
-    showToast(`Order #${newOrder.orderId} confirmed! Admin will update packing & delivery next.`);
+    showToast(`Order #${newOrder.orderId} confirmed! Live order alert sent.`);
 
     // 1. Persist to Supabase orders, order_items, payments, and update stock
     if (supabase) {
@@ -1171,18 +1299,48 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
+  const navigateToCategoryImmediate = useCallback(
+    (categoryName: string) => {
+      const found = liveCategories.find((c) => c.name === categoryName);
+      setSearchQuery('');
+      clearRouteFlags();
+      setActiveCategoryPage(categoryName);
+      if (categoryName === 'Pure Raw Herbs') {
+        setActiveNav('Jari Bootiyan');
+      }
+      if (found) {
+        window.history.pushState(null, '', `#category/${found.id}`);
+      }
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    },
+    [liveCategories]
+  );
+
   const openCategoryPage = (categoryName: string) => {
-    const found = liveCategories.find((c) => c.name === categoryName);
-    setSearchQuery('');
-    clearRouteFlags();
-    setActiveCategoryPage(categoryName);
-    if (categoryName === 'Pure Raw Herbs') {
-      setActiveNav('Jari Bootiyan');
+    const found: CategoryRecord = liveCategories.find((c) => c.name === categoryName) ?? {
+      id: categoryName.toLowerCase().replace(/[^a-z0-9]+/g, '-'),
+      name: categoryName,
+      iconType: inferCategoryIconType({ name: categoryName }),
+    };
+
+    if (categorySwitchTimerRef.current) {
+      window.clearTimeout(categorySwitchTimerRef.current);
+      categorySwitchTimerRef.current = null;
     }
-    if (found) {
-      window.history.pushState(null, '', `#category/${found.id}`);
+    if (categorySplashTimerRef.current) {
+      window.clearTimeout(categorySplashTimerRef.current);
+      categorySplashTimerRef.current = null;
     }
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+
+    setCategorySplashTarget(found);
+
+    categorySwitchTimerRef.current = window.setTimeout(() => {
+      navigateToCategoryImmediate(categoryName);
+    }, 900);
+
+    categorySplashTimerRef.current = window.setTimeout(() => {
+      setCategorySplashTarget(null);
+    }, 2100);
   };
 
   const openSitePage = (pageId: SitePageId) => {
@@ -2005,16 +2163,14 @@ export default function App() {
 
           {/* Cart + WhatsApp CTA */}
           <div className="order-2 sm:order-3 flex items-center gap-3 shrink-0">
-            {/* Animated Notification Bell Button matching video */}
-            <div className="relative flex items-center justify-center">
+            {/* Real-Time Order Notification Bell Button & Dropdown */}
+            <div ref={notifBellWrapperRef} className="relative flex items-center justify-center">
               <motion.button
+                type="button"
                 whileHover={{ scale: 1.08 }}
                 whileTap={{ scale: 0.92 }}
-                onClick={() => {
-                  showToast('3 New Herbal Remedies & Orders Updates');
-                  openSitePage('track');
-                }}
-                aria-label="Notifications"
+                onClick={() => setIsNotifOpen((v) => !v)}
+                aria-label="Real-time order notifications"
                 className="relative w-10 h-10 rounded-full flex items-center justify-center cursor-pointer group"
               >
                 {/* Rotating Purple Conic-Gradient Comet Ring */}
@@ -2024,15 +2180,43 @@ export default function App() {
                   <Bell className="karar-bell-wiggle w-[18px] h-[18px] text-[#1e1b4b] dark:text-[#facc15] stroke-[2]" />
                 </span>
 
-                <motion.span
-                  initial={{ scale: 0.6 }}
-                  animate={{ scale: 1 }}
-                  transition={{ type: 'spring', stiffness: 450, damping: 20 }}
-                  className="absolute -top-0.5 -right-0.5 min-w-[18px] h-[18px] px-1 rounded-full bg-[#f43f5e] text-white text-[10px] font-bold flex items-center justify-center tabular-nums shadow-xs z-20"
-                >
-                  3
-                </motion.span>
+                {(() => {
+                  const unreadCount = orderNotifications.filter((n) => !n.read).length;
+                  return unreadCount > 0 ? (
+                    <motion.span
+                      key={unreadCount}
+                      initial={{ scale: 0.6 }}
+                      animate={{ scale: 1 }}
+                      transition={{ type: 'spring', stiffness: 450, damping: 20 }}
+                      className="absolute -top-0.5 -right-0.5 min-w-[18px] h-[18px] px-1 rounded-full bg-[#f43f5e] text-white text-[10px] font-bold flex items-center justify-center tabular-nums shadow-xs z-20"
+                    >
+                      {unreadCount > 99 ? '99+' : unreadCount}
+                    </motion.span>
+                  ) : (
+                    <span
+                      title="Real-time alerts connected"
+                      className="absolute top-0.5 right-0.5 w-2.5 h-2.5 rounded-full bg-emerald-500 ring-2 ring-white dark:ring-[#0c1811] z-20"
+                    />
+                  );
+                })()}
               </motion.button>
+
+              <OrderNotificationDropdown
+                isOpen={isNotifOpen}
+                notifications={orderNotifications}
+                currency={storeConfig.currency}
+                browserPerm={browserNotifPerm}
+                onRequestBrowserPerm={requestBrowserNotifications}
+                onMarkAllRead={() =>
+                  setOrderNotifications((prev) => prev.map((n) => ({ ...n, read: true })))
+                }
+                onSelectOrder={(oid) => {
+                  setPreselectedTrackOrderId(oid);
+                  openSitePage('track');
+                }}
+                onOpenAdminOrders={() => openAdminPage()}
+                onClose={() => setIsNotifOpen(false)}
+              />
             </div>
 
             {/* Favourites Pill Button (born from 0 width/scale) + Peek Grid Dropdown */}
@@ -2406,6 +2590,9 @@ export default function App() {
           onDeleteBlog={handleDeleteBlog}
           onBackHome={() => goHome()}
           onNotify={showToast}
+          liveOrders={orders}
+          browserNotifPerm={browserNotifPerm}
+          onRequestBrowserNotifications={requestBrowserNotifications}
         />
       ) : activeCustomerPage ? (
         <CustomerDashboardPage
@@ -3648,6 +3835,16 @@ export default function App() {
         notice={toastNotice}
         onDismiss={() => setToastNotice(null)}
       />
+      <OrderLiveAlertBanner
+        alert={activeLiveAlert}
+        currency={storeConfig.currency}
+        onDismiss={() => setActiveLiveAlert(null)}
+        onTrackOrder={(oid) => {
+          setPreselectedTrackOrderId(oid);
+          openSitePage('track');
+        }}
+        onOpenAdminOrders={activeAdminPage ? undefined : () => openAdminPage()}
+      />
 
       {/* MODALS & DRAWERS */}
       <CartDrawer
@@ -3747,6 +3944,24 @@ export default function App() {
       <SearchScanGlobeOverlay
         isOpen={isSearchScanOpen}
         queryLabel={searchScanLabel}
+      />
+
+      <CategoryLogoSplash
+        category={categorySplashTarget}
+        onSkip={() => {
+          if (!categorySplashTarget) return;
+          if (categorySwitchTimerRef.current) {
+            window.clearTimeout(categorySwitchTimerRef.current);
+            categorySwitchTimerRef.current = null;
+          }
+          if (categorySplashTimerRef.current) {
+            window.clearTimeout(categorySplashTimerRef.current);
+            categorySplashTimerRef.current = null;
+          }
+          const targetName = categorySplashTarget.name;
+          setCategorySplashTarget(null);
+          navigateToCategoryImmediate(targetName);
+        }}
       />
 
       {!activeAdminPage && !isStandaloneAuthPage && (

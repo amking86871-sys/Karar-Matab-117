@@ -14,7 +14,7 @@ import {
   Product,
   formatStorePrice,
 } from '../data/products';
-import { CategoryRecord } from '../lib/supabaseService';
+import { CategoryRecord, inferCategoryIconType } from '../lib/supabaseService';
 import { CategoryIcon } from './CategoryIcons';
 import { OnlineOrderContext, buildWhatsAppOrderUrl, launchWhatsAppLink } from './StoreModals';
 import {
@@ -174,7 +174,13 @@ export function CategoryPage({
                   className="w-full h-full object-cover scale-115"
                 />
               ) : (
-                <CategoryIcon type={categoryMeta?.iconType ?? 'leaf'} />
+                <CategoryIcon
+                  type={
+                    categoryMeta
+                      ? categoryMeta.iconType || inferCategoryIconType(categoryMeta)
+                      : 'leaf'
+                  }
+                />
               )}
             </motion.div>
             <div>

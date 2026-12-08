@@ -8,10 +8,9 @@ import {
   useTransform,
 } from 'motion/react';
 import { Leaf } from 'lucide-react';
+import { StartupHologramCurtain } from './StartupHologramCurtain';
 
 export const EASE_PREMIUM = [0.22, 1, 0.36, 1] as const;
-
-import { StartupHologramCurtain } from './StartupHologramCurtain';
 
 /* -------------------------------------------------------------------------- */
 /*                     1. ELEGANT INITIAL PAGE LOAD REVEAL                    */

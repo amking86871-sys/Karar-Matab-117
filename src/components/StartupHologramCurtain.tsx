@@ -381,7 +381,7 @@ export function StartupHologramCurtain() {
             className="absolute inset-0 w-full h-full pointer-events-none"
           />
 
-          {/* Holographic Karar Matab Website Logo Reveal (Replacing Character/Girl) */}
+          {/* Holographic Karar Matab Website Logo Reveal */}
           <AnimatePresence>
             {(phase === 'logo' || phase === 'flash') && (
               <motion.div

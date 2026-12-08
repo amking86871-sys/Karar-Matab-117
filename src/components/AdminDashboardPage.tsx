@@ -4,6 +4,7 @@ import {
   AlertTriangle,
   ArrowLeft,
   BarChart3,
+  BellRing,
   Check,
   CheckCircle2,
   Download,
@@ -239,6 +240,9 @@ export function AdminDashboardPage({
   onUpdateConfig,
   onBackHome,
   onNotify,
+  liveOrders = [],
+  browserNotifPerm = 'unsupported',
+  onRequestBrowserNotifications,
 }: {
   catalog: Product[];
   storeConfig: StoreConfig;
@@ -255,6 +259,9 @@ export function AdminDashboardPage({
   onUpdateConfig: (next: StoreConfig) => void;
   onBackHome: () => void;
   onNotify: (msg: string) => void;
+  liveOrders?: PlacedOrder[];
+  browserNotifPerm?: NotificationPermission | 'unsupported';
+  onRequestBrowserNotifications?: () => void;
 }) {
   const [needsSetup, setNeedsSetup] = useState<boolean | null>(null);
   const [authFullName, setAuthFullName] = useState('');
@@ -482,6 +489,32 @@ export function AdminDashboardPage({
       loadAdminData();
     }
   }, [authToken, user?.email]);
+
+  useEffect(() => {
+    if (!Array.isArray(liveOrders) || liveOrders.length === 0) return;
+    setAdminOrders((prev) => {
+      const nextMap = new Map<string, PlacedOrder>();
+      for (const ord of prev) {
+        nextMap.set(ord.orderId, ord);
+      }
+      let changed = false;
+      for (const incoming of liveOrders) {
+        if (!incoming?.orderId) continue;
+        const existing = nextMap.get(incoming.orderId);
+        if (!existing) {
+          nextMap.set(incoming.orderId, incoming);
+          changed = true;
+        } else if (existing.status !== incoming.status) {
+          nextMap.set(incoming.orderId, { ...existing, ...incoming });
+          changed = true;
+        }
+      }
+      if (!changed) return prev;
+      return Array.from(nextMap.values()).sort(
+        (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+      );
+    });
+  }, [liveOrders]);
 
   const handleAuthSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -747,6 +780,17 @@ export function AdminDashboardPage({
             : o
         )
       );
+
+      // Broadcast real-time status update to SSE listeners & update local SQLite order record
+      fetch(`/api/admin/orders/${encodeURIComponent(orderId)}`, {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}),
+        },
+        body: JSON.stringify({ status }),
+      }).catch(() => {});
+
       if (status !== 'Cancelled') {
         setOpenReceiptOrderId(orderId);
       }
@@ -1517,6 +1561,20 @@ export function AdminDashboardPage({
             </h1>
           </div>
           <div className="flex flex-wrap items-center gap-2">
+            {onRequestBrowserNotifications && browserNotifPerm === 'default' && (
+              <button
+                type="button"
+                onClick={onRequestBrowserNotifications}
+                className="px-3 py-1.5 rounded-lg bg-[#facc15] hover:bg-[#eab308] text-[#142611] text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <BellRing className="w-3.5 h-3.5" />
+                <span>Enable Order Alerts</span>
+              </button>
+            )}
+            <span className="px-2.5 py-1.5 rounded-lg bg-emerald-900/70 border border-emerald-500/40 text-emerald-200 text-[11px] font-bold inline-flex items-center gap-1.5">
+              <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+              <span>Live Order Alerts</span>
+            </span>
             <button
               type="button"
               onClick={loadAdminData}

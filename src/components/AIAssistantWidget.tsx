@@ -27,6 +27,7 @@ interface AssistantMessage {
   suggestedProductIds?: string[];
   followUpSuggestions?: string[];
   isError?: boolean;
+  retryPrompt?: string;
 }
 
 interface AIAssistantWidgetProps {
@@ -121,55 +122,87 @@ export const AIAssistantWidget: React.FC<AIAssistantWidgetProps> = ({
       text: trimmed,
     };
 
-    const nextMessages = [...messages, userMsg];
+    const baseMessages = messages.filter((m) => !m.isError);
+    const nextMessages = [...baseMessages, userMsg];
     setMessages(nextMessages);
     setInput('');
     setIsSending(true);
 
     try {
       const conversationPayload = nextMessages
-        .filter((m) => m.id !== 'welcome' && !m.isError)
+        .filter((m) => m.id !== 'welcome')
         .map((m) => ({
           role: m.role,
           text: m.text,
         }));
 
-      const lightweightCatalog = catalog.slice(0, 70).map((p) => ({
+      const lightweightCatalog = catalog.slice(0, 55).map((p) => ({
         id: p.id,
         name: p.name,
         category: p.category,
         price: p.price,
         stock: p.stock ?? 25,
-        benefits: p.benefits,
-        description: p.shortDescription || p.description,
+        benefits: (p.benefits || []).slice(0, 3),
+        description: (p.shortDescription || p.description || '').slice(0, 90),
       }));
 
-      const res = await fetch('/api/ai/assistant', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          messages: conversationPayload,
-          language,
-          cartIds,
-          catalog: lightweightCatalog,
-        }),
+      const payloadJson = JSON.stringify({
+        messages: conversationPayload,
+        language,
+        cartIds,
+        catalog: lightweightCatalog,
       });
 
-      const data = (await res.json()) as {
+      let res: Response | null = null;
+      let rawResponseText = '';
+      let data: {
         reply?: string;
         suggestedProductIds?: string[];
         followUpSuggestions?: string[];
         error?: string;
-      };
+      } = {};
 
-      if (!res.ok || !data.reply) {
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        try {
+          res = await fetch('/api/ai/assistant', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: payloadJson,
+          });
+          rawResponseText = await res.text();
+          try {
+            data = rawResponseText ? JSON.parse(rawResponseText) : {};
+          } catch {
+            data = {};
+          }
+          if (res.ok && data.reply) {
+            break;
+          }
+          if (res.status < 500 && res.status !== 429) {
+            break;
+          }
+        } catch {
+          res = null;
+        }
+        if (attempt === 0) {
+          await new Promise((r) => window.setTimeout(r, 550));
+        }
+      }
+
+      if (!res || !res.ok || !data.reply) {
+        const errorText =
+          data.error ||
+          (res
+            ? `AI Assistant is temporarily busy (${res.status}). Please tap Try Again.`
+            : 'Could not reach AI Assistant right now. Please tap Try Again.');
         setMessages((prev) => [
           ...prev,
           {
             id: `err-${Date.now()}`,
             role: 'assistant',
-            text: data.error || 'AI Assistant could not respond right now. Please try again.',
+            text: errorText,
             isError: true,
+            retryPrompt: trimmed,
           },
         ]);
         return;
@@ -191,8 +224,9 @@ export const AIAssistantWidget: React.FC<AIAssistantWidgetProps> = ({
         {
           id: `err-${Date.now()}`,
           role: 'assistant',
-          text: 'Network error connecting to AI Assistant. Please check your connection and try again.',
+          text: 'Could not reach AI Assistant right now. Please tap Try Again.',
           isError: true,
+          retryPrompt: trimmed,
         },
       ]);
     } finally {
@@ -399,6 +433,17 @@ export const AIAssistantWidget: React.FC<AIAssistantWidgetProps> = ({
                         </div>
                       )}
                       <p className="whitespace-pre-wrap">{msg.text}</p>
+                      {msg.isError && msg.retryPrompt && (
+                        <button
+                          type="button"
+                          onClick={() => sendMessage(msg.retryPrompt!)}
+                          disabled={isSending}
+                          className="mt-2 inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-red-600 hover:bg-red-700 text-white text-[11px] font-bold cursor-pointer transition-colors"
+                        >
+                          <RotateCcw className="w-3 h-3" />
+                          <span>Try Again</span>
+                        </button>
+                      )}
                     </div>
 
                     {/* Product Recommendation Cards inside Assistant Reply */}
