@@ -6,6 +6,7 @@ import {
   Clock,
   Eye,
   EyeOff,
+  Film,
   HelpCircle,
   Leaf,
   Loader2,
@@ -33,6 +34,8 @@ import {
   BASKET_PICK_OPTIONS,
   BUNDLE_DEALS,
   CUSTOM_BASKETS,
+  DealMediaItem,
+  DEFAULT_DEAL_MEDIA_ITEMS,
   FLASH_OFFER_PRODUCTS,
   HEALTH_CATEGORIES,
   SUPER_DEALS,
@@ -61,10 +64,12 @@ import {
 } from './MotionPrimitives';
 import { LivePackageTrackerCard } from './LivePackageTrackerCard';
 import { ThermalReceiptPrinter } from './ThermalReceiptPrinter';
+import { DealMediaShowcase } from './DealMediaShowcase';
 
 export type SitePageId =
   | 'remedies'
   | 'deals'
+  | 'videos'
   | 'baskets'
   | 'consult'
   | 'blog'
@@ -179,6 +184,7 @@ export function SitePages({
   catalog = ALL_PRODUCTS,
   categories = HEALTH_CATEGORIES,
   currency = 'PKR',
+  dealMediaItems = DEFAULT_DEAL_MEDIA_ITEMS,
   orders,
   user,
   initialTrackOrderId,
@@ -197,6 +203,7 @@ export function SitePages({
   catalog?: Product[];
   categories?: CategoryRecord[];
   currency?: 'PKR' | 'USD' | 'AED';
+  dealMediaItems?: DealMediaItem[];
   orders: PlacedOrder[];
   user: { name: string; email: string } | null;
   initialTrackOrderId?: string | null;
@@ -511,6 +518,64 @@ export function SitePages({
             ))}
           </StaggerGrid>
         </ScrollRevealSection>
+      </main>
+    );
+  }
+
+  /* ------------------------------ 1B. VIDEOS & IMAGES PAGE ------------------- */
+  if (page === 'videos') {
+    const visibleMedia = (dealMediaItems || []).filter(
+      (item) => item.isVisible !== false && Boolean(item.mediaUrl?.trim())
+    );
+    return (
+      <main className="flex-1 bg-[#f7faf6] dark:bg-[#0b1710]">
+        <PageBreadcrumb title="Videos & Images" onBackHome={onBackHome} />
+        <section className="relative overflow-hidden bg-gradient-to-r from-[#043c22] via-[#074d1b] to-[#043c22] text-white py-6">
+          <AmbientBotanicalBackdrop variant="hero" />
+          <div className="max-w-[980px] mx-auto px-4 flex flex-wrap items-center justify-between gap-4 relative z-10">
+            <div>
+              <span className="inline-flex items-center gap-1.5 bg-[#facc15] text-[#142611] text-[10px] font-extrabold px-2.5 py-0.5 rounded-full mb-1.5">
+                <Film className="w-3 h-3" />
+                <span>VIDEOS &amp; IMAGES</span>
+              </span>
+              <h1 className="font-display font-extrabold text-2xl sm:text-3xl">
+                <MaskedTextReveal>Karar Matab Videos &amp; Photo Gallery</MaskedTextReveal>
+              </h1>
+              <p className="text-xs sm:text-sm text-green-100 mt-1">
+                Watch Unani herbal showcase videos and browse dispensary images.
+              </p>
+            </div>
+            <motion.button
+              whileHover={{ scale: 1.03 }}
+              whileTap={{ scale: 0.96 }}
+              onClick={onBackHome}
+              className="btn-sheen bg-[#dcb555] hover:bg-[#e5bf60] text-[#1c2312] font-bold text-xs px-4 py-2.5 rounded-md cursor-pointer"
+            >
+              Back to Home →
+            </motion.button>
+          </div>
+        </section>
+
+        {visibleMedia.length > 0 ? (
+          <DealMediaShowcase items={visibleMedia} isStandalonePage />
+        ) : (
+          <div className="max-w-[980px] mx-auto px-4 py-12 text-center space-y-3">
+            <Film className="w-10 h-10 text-[#074d1b] mx-auto opacity-60" />
+            <h2 className="font-display font-bold text-lg text-gray-900 dark:text-white">
+              No videos or images added yet
+            </h2>
+            <p className="text-xs text-gray-600 dark:text-emerald-200/75 max-w-md mx-auto">
+              Admin can upload videos and images anytime from the Videos &amp; Images tab in the Admin Panel.
+            </p>
+            <button
+              type="button"
+              onClick={onBackHome}
+              className="px-4 py-2 rounded-lg bg-[#074d1b] text-white text-xs font-bold cursor-pointer"
+            >
+              Return Home
+            </button>
+          </div>
+        )}
       </main>
     );
   }

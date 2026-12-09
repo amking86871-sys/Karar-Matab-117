@@ -11,6 +11,7 @@ import type { NextFunction, Request, Response } from 'express';
 import {
   ALL_PRODUCTS,
   CUSTOMER_REVIEWS_SEED,
+  DEFAULT_DEAL_MEDIA_ITEMS,
   DEFAULT_HOMEPAGE_SECTIONS,
   DEFAULT_STORE_CONFIG,
 } from './src/data/products.ts';
@@ -27,6 +28,8 @@ const SESSION_SECRET =
 
 const DATA_DIR = path.resolve(__dirname, 'data');
 fs.mkdirSync(DATA_DIR, { recursive: true });
+const UPLOADS_DIR = path.join(DATA_DIR, 'uploads');
+fs.mkdirSync(UPLOADS_DIR, { recursive: true });
 const DB_PATH = path.join(DATA_DIR, 'karar-matab.db');
 const db = new DatabaseSync(DB_PATH);
 
@@ -350,6 +353,9 @@ function getStoreConfig(): StoreConfig {
       ...(parsed.sections || {}),
     },
     customSections: Array.isArray(parsed.customSections) ? parsed.customSections : [],
+    dealMediaItems: Array.isArray(parsed.dealMediaItems)
+      ? parsed.dealMediaItems
+      : DEFAULT_DEAL_MEDIA_ITEMS,
     updatedAt: parsed.updatedAt,
   };
 }
@@ -576,7 +582,61 @@ async function generateGeminiJsonWithRetry(
 
 async function startServer() {
   const app = express();
-  app.use(express.json({ limit: '2mb' }));
+  app.use('/uploads', express.static(UPLOADS_DIR, { maxAge: '7d' }));
+  app.post(
+    '/api/admin/upload-media',
+    requireAdmin,
+    express.raw({
+      type: ['video/*', 'image/*', 'application/octet-stream'],
+      limit: '45mb',
+    }),
+    (req: Request, res: Response) => {
+      try {
+        const buffer = req.body;
+        if (!Buffer.isBuffer(buffer) || buffer.length === 0) {
+          return res.status(400).json({ error: 'Empty media payload received.' });
+        }
+        const contentType = String(req.headers['content-type'] || '').toLowerCase();
+        const rawName = String(req.headers['x-file-name'] || 'deal-media');
+        const decodedName = decodeURIComponent(rawName).replace(/[^a-zA-Z0-9._-]/g, '-');
+        const extFromName = path.extname(decodedName).toLowerCase();
+        const allowedExts = new Set([
+          '.mp4',
+          '.webm',
+          '.mov',
+          '.m4v',
+          '.ogg',
+          '.jpg',
+          '.jpeg',
+          '.png',
+          '.webp',
+          '.gif',
+        ]);
+        let ext = allowedExts.has(extFromName) ? extFromName : '';
+        if (!ext) {
+          if (contentType.includes('webm')) ext = '.webm';
+          else if (contentType.includes('quicktime')) ext = '.mov';
+          else if (contentType.includes('video')) ext = '.mp4';
+          else if (contentType.includes('png')) ext = '.png';
+          else if (contentType.includes('webp')) ext = '.webp';
+          else ext = '.jpg';
+        }
+        const baseName = (path.basename(decodedName, extFromName) || 'deal-media').slice(0, 40);
+        const fileName = `${Date.now()}-${crypto.randomBytes(3).toString('hex')}-${baseName}${ext}`;
+        const outPath = path.join(UPLOADS_DIR, fileName);
+        fs.writeFileSync(outPath, buffer);
+        const mediaKind = contentType.startsWith('video/') || ['.mp4', '.webm', '.mov', '.m4v', '.ogg'].includes(ext)
+          ? 'video'
+          : 'image';
+        return res.json({ url: `/uploads/${fileName}`, mediaType: mediaKind, size: buffer.length });
+      } catch (err) {
+        return res.status(500).json({
+          error: err instanceof Error ? err.message : 'Media upload failed.',
+        });
+      }
+    }
+  );
+  app.use(express.json({ limit: '4mb' }));
 
   const orderStreamClients = new Set<Response>();
   const broadcastOrderEvent = (
@@ -1386,6 +1446,9 @@ async function startServer() {
       customSections: Array.isArray(incoming.customSections)
         ? incoming.customSections
         : current.customSections || [],
+      dealMediaItems: Array.isArray(incoming.dealMediaItems)
+        ? incoming.dealMediaItems
+        : current.dealMediaItems || DEFAULT_DEAL_MEDIA_ITEMS,
       updatedAt: incoming.updatedAt || new Date().toISOString(),
     };
     db.prepare(

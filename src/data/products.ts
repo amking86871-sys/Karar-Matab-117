@@ -74,6 +74,7 @@ export type HomepageSectionKey =
   | 'hero'
   | 'categories'
   | 'todaysDeals'
+  | 'videoDeals'
   | 'flashCountdown'
   | 'customBaskets'
   | 'trustBar'
@@ -94,6 +95,7 @@ export interface HomepageSectionsConfig {
   hero: boolean;
   categories: boolean;
   todaysDeals: boolean;
+  videoDeals: boolean;
   flashCountdown: boolean;
   customBaskets: boolean;
   trustBar: boolean;
@@ -108,6 +110,20 @@ export interface HomepageSectionsConfig {
   customerReviews: boolean;
   upcomingFormulations: boolean;
   socialShowcase: boolean;
+}
+
+export interface DealMediaItem {
+  id: string;
+  title: string;
+  subtitle?: string;
+  badge?: string;
+  mediaType: 'video' | 'image';
+  mediaUrl: string;
+  posterUrl?: string;
+  productId?: string;
+  ctaLabel?: string;
+  isVisible: boolean;
+  createdAt: string;
 }
 
 export interface CustomHomepageSection {
@@ -140,6 +156,7 @@ export interface StoreConfig {
   supportEmail?: string;
   sections: HomepageSectionsConfig;
   customSections?: CustomHomepageSection[];
+  dealMediaItems?: DealMediaItem[];
   updatedAt?: string;
 }
 
@@ -148,6 +165,7 @@ export const DEFAULT_HOMEPAGE_SECTIONS: HomepageSectionsConfig = {
   hero: true,
   categories: true,
   todaysDeals: true,
+  videoDeals: true,
   flashCountdown: true,
   customBaskets: true,
   trustBar: true,
@@ -164,6 +182,36 @@ export const DEFAULT_HOMEPAGE_SECTIONS: HomepageSectionsConfig = {
   socialShowcase: true,
 };
 
+export const DEFAULT_DEAL_MEDIA_ITEMS: DealMediaItem[] = [
+  {
+    id: 'deal-media-1',
+    title: 'Pure Botanical Preparation',
+    subtitle: 'Authentic slow-infused Unani herbs and natural extracts.',
+    mediaType: 'image',
+    mediaUrl: '/images/hero-herbs.png',
+    isVisible: true,
+    createdAt: '2026-01-01T00:00:00.000Z',
+  },
+  {
+    id: 'deal-media-2',
+    title: 'Karar Matab Herbal Dispensary',
+    subtitle: 'Handcrafted natural formulations prepared with classical care.',
+    mediaType: 'image',
+    mediaUrl: '/images/bundle-2.png',
+    isVisible: true,
+    createdAt: '2026-01-01T00:00:00.000Z',
+  },
+  {
+    id: 'deal-media-3',
+    title: 'Raw Herbs & Cold-Pressed Extracts',
+    subtitle: 'Fresh harvest roots, botanical oils, and traditional blends.',
+    mediaType: 'image',
+    mediaUrl: '/images/bundle-3.png',
+    isVisible: true,
+    createdAt: '2026-01-01T00:00:00.000Z',
+  },
+];
+
 export const DEFAULT_STORE_CONFIG: StoreConfig = {
   storeName: 'Karar Matab',
   announcementText: 'Free Delivery Over Rs. 2000 | 100% Pure Unani Herbal Care',
@@ -175,6 +223,7 @@ export const DEFAULT_STORE_CONFIG: StoreConfig = {
   flashSaleEndsAt: new Date(Date.now() + 1000 * 60 * 60 * 36).toISOString(),
   sections: DEFAULT_HOMEPAGE_SECTIONS,
   customSections: [],
+  dealMediaItems: DEFAULT_DEAL_MEDIA_ITEMS,
 };
 
 export const CURRENCY_RATES: Record<'PKR' | 'USD' | 'AED', { symbol: string; multiplier: number }> = {

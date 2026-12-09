@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { motion, AnimatePresence, useReducedMotion } from 'motion/react';
 import {
   BookOpen,
+  Film,
   LayoutGrid,
   Leaf,
   ShoppingBag,
@@ -346,6 +347,8 @@ export function CategoryLogoSplash({ category, onSkip }: CategoryLogoSplashProps
                           <ShoppingBag className="w-[70px] h-[70px] sm:w-[80px] sm:h-[80px] text-[#234d36]" strokeWidth={1.7} />
                         ) : resolvedIconType === 'nav-deals' ? (
                           <Tag className="w-[70px] h-[70px] sm:w-[80px] sm:h-[80px] text-[#234d36]" strokeWidth={1.7} />
+                        ) : resolvedIconType === 'nav-videos' ? (
+                          <Film className="w-[70px] h-[70px] sm:w-[80px] sm:h-[80px] text-[#234d36]" strokeWidth={1.7} />
                         ) : resolvedIconType === 'nav-consult' ? (
                           <Stethoscope className="w-[70px] h-[70px] sm:w-[80px] sm:h-[80px] text-[#234d36]" strokeWidth={1.7} />
                         ) : resolvedIconType === 'nav-blog' ? (

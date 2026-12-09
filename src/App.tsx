@@ -35,6 +35,7 @@ import {
   BUY_AGAIN_PRODUCTS,
   CUSTOM_BASKETS,
   CUSTOMER_REVIEWS_SEED,
+  DEFAULT_DEAL_MEDIA_ITEMS,
   DEFAULT_HOMEPAGE_SECTIONS,
   DEFAULT_STORE_CONFIG,
   FLASH_OFFER_PRODUCTS,
@@ -52,6 +53,7 @@ import {
 import { StoreLanguage, getTranslations } from './i18n/translations';
 import { CategoryIcon, ScallopedDiscountBadge } from './components/CategoryIcons';
 import { CategoryLogoSplash } from './components/CategoryLogoSplash';
+import { DealMediaShowcase } from './components/DealMediaShowcase';
 import { CategoryPage } from './components/CategoryPage';
 import { OnlinePaymentDraft, OnlinePaymentPage } from './components/OnlinePaymentPage';
 import { CreditCardPaymentModal } from './components/CreditCardPaymentModal';
@@ -158,6 +160,7 @@ import {
 const VALID_SITE_PAGES: SitePageId[] = [
   'remedies',
   'deals',
+  'videos',
   'baskets',
   'consult',
   'blog',
@@ -186,6 +189,9 @@ export default function App() {
             ...(parsed.sections || {}),
           },
           customSections: Array.isArray(parsed.customSections) ? parsed.customSections : [],
+          dealMediaItems: Array.isArray(parsed.dealMediaItems)
+            ? parsed.dealMediaItems
+            : DEFAULT_DEAL_MEDIA_ITEMS,
         };
       }
     } catch {}
@@ -543,6 +549,9 @@ export default function App() {
           customSections: Array.isArray(c.customSections)
             ? c.customSections
             : prev.customSections || [],
+          dealMediaItems: Array.isArray(c.dealMediaItems)
+            ? c.dealMediaItems
+            : prev.dealMediaItems || DEFAULT_DEAL_MEDIA_ITEMS,
         }));
       }
     } catch {
@@ -1487,6 +1496,11 @@ export default function App() {
       triggerGlassSplash(
         { id: 'nav-deals', name: 'Combo Deals', iconType: 'nav-deals' },
         () => openSitePage('deals')
+      );
+    } else if (label === 'Videos') {
+      triggerGlassSplash(
+        { id: 'nav-videos', name: 'Videos', iconType: 'nav-videos' },
+        () => openSitePage('videos')
       );
     } else if (label === 'Hakeem Consult') {
       triggerGlassSplash(
@@ -2446,6 +2460,7 @@ export default function App() {
             { id: 'Jari Bootiyan', label: t.jariBootiyan, tag: '[NEW]', tagClass: 'text-[#a3cf62]' },
             { id: 'Custom Baskets', label: t.customBaskets, tag: '[BUILD YOURS]', isGoldBlock: true },
             { id: 'Combo Deals', label: t.comboDeals, tag: '[SAVE 30%]', tagClass: 'text-[#a3cf62]' },
+            { id: 'Videos', label: t.dealVideos, tag: '[NEW]', tagClass: 'text-[#facc15]' },
             { id: 'Hakeem Consult', label: t.hakeemConsult, tag: '[FREE]', tagClass: 'text-[#a3cf62]' },
             { id: 'Blog', label: t.blog },
           ].map((item) => {
@@ -2744,6 +2759,7 @@ export default function App() {
           catalog={catalog}
           categories={liveCategories}
           currency={storeConfig.currency}
+          dealMediaItems={storeConfig.dealMediaItems || DEFAULT_DEAL_MEDIA_ITEMS}
           orders={orders}
           user={user}
           initialTrackOrderId={preselectedTrackOrderId}
@@ -3159,6 +3175,14 @@ export default function App() {
           </div>
         </div>
       </ScrollRevealSection>
+      )}
+
+      {/* 6B. VIDEOS & IMAGES SHOWCASE */}
+      {storeConfig.sections.videoDeals !== false && (
+        <DealMediaShowcase
+          items={storeConfig.dealMediaItems || DEFAULT_DEAL_MEDIA_ITEMS}
+          onOpenVideosPage={() => handleNavClick('Videos')}
+        />
       )}
 
       {/* 7. BUILD YOUR CUSTOM HERBAL BASKET */}
@@ -3663,6 +3687,11 @@ export default function App() {
               <li>
                 <button onClick={() => openSitePage('contact')} className="hover:text-[#facc15] cursor-pointer">
                   Contact Us
+                </button>
+              </li>
+              <li>
+                <button onClick={() => openSitePage('videos')} className="hover:text-[#facc15] cursor-pointer">
+                  Videos &amp; Images
                 </button>
               </li>
               <li>

@@ -2,7 +2,6 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import {
   AlertCircle,
-  Bot,
   Eye,
   Leaf,
   Loader2,
@@ -294,8 +293,12 @@ export const AIAssistantWidget: React.FC<AIAssistantWidgetProps> = ({
             aria-label="Open Karar Matab AI Assistant"
             className="fixed bottom-5 right-4 sm:right-5 z-[75] flex items-center gap-2.5 pl-3.5 pr-4 py-2.5 rounded-full bg-gradient-to-r from-[#054223] to-[#0a6335] text-white shadow-[0_12px_32px_rgba(5,66,35,0.4)] border border-[#facc15]/60 cursor-pointer group"
           >
-            <span className="relative flex h-8 w-8 items-center justify-center rounded-full bg-[#facc15] text-[#054223] shadow-xs">
-              <Bot className="w-4.5 h-4.5" />
+            <span className="relative flex h-9 w-9 items-center justify-center rounded-full bg-white p-1 ring-2 ring-[#facc15] shadow-xs">
+              <img
+                src="/images/logo-leaf.png"
+                alt="Karar Matab Logo"
+                className="w-full h-full object-contain"
+              />
               <span className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-emerald-400 ring-2 ring-[#054223]" />
             </span>
             <span className="flex flex-col items-start text-left leading-tight">
@@ -326,8 +329,12 @@ export const AIAssistantWidget: React.FC<AIAssistantWidgetProps> = ({
             {/* Header */}
             <div className="bg-gradient-to-r from-[#04361d] via-[#054223] to-[#085c31] text-white px-4 py-3 flex items-center justify-between gap-2 shrink-0 border-b border-white/10">
               <div className="flex items-center gap-2.5 min-w-0">
-                <div className="w-9 h-9 rounded-xl bg-[#facc15] text-[#054223] flex items-center justify-center shrink-0 shadow-xs">
-                  <Bot className="w-5 h-5" />
+                <div className="w-9 h-9 rounded-xl bg-white p-1 ring-1 ring-[#facc15]/80 flex items-center justify-center shrink-0 shadow-xs overflow-hidden">
+                  <img
+                    src="/images/logo-leaf.png"
+                    alt="Karar Matab Logo"
+                    className="w-full h-full object-contain"
+                  />
                 </div>
                 <div className="min-w-0 leading-tight">
                   <div className="flex items-center gap-1.5">

@@ -11,14 +11,18 @@ import {
   Edit3,
   Eye,
   EyeOff,
+  Film,
   Filter,
+  Image as ImageIcon,
   Layers,
   LayoutGrid,
+  Link2,
   Lock,
   LogOut,
   Mail,
   MessageSquare,
   Package,
+  Play,
   Plus,
   Printer,
   RefreshCw,
@@ -38,6 +42,8 @@ import {
 } from 'lucide-react';
 import {
   CustomHomepageSection,
+  DealMediaItem,
+  DEFAULT_DEAL_MEDIA_ITEMS,
   DEFAULT_HOMEPAGE_SECTIONS,
   DEFAULT_STORE_CONFIG,
   HEALTH_CATEGORIES,
@@ -209,6 +215,7 @@ const SECTION_LABELS: { key: keyof HomepageSectionsConfig; label: string }[] = [
   { key: 'categories', label: '3. Shop by Health Category' },
   { key: 'flashCountdown', label: '4. Flash Sale Countdown Strip' },
   { key: 'todaysDeals', label: "5. Today's Bundle & Super Deals" },
+  { key: 'videoDeals', label: '5B. Videos & Images Showcase' },
   { key: 'customBaskets', label: '6. Custom 3-Piece Herbal Baskets' },
   { key: 'trustBar', label: '7. Trust & Purity Feature Bar' },
   { key: 'featuredProducts', label: '8. Featured Products' },
@@ -316,7 +323,7 @@ export function AdminDashboardPage({
   const [authPhase, setAuthPhase] = useState<'idle' | 'loading' | 'success'>('idle');
   const [rememberMe, setRememberMe] = useState(true);
 
-  // 12 Admin Tabs
+  // 13 Admin Tabs
   const [activeTab, setActiveTab] = useState<
     | 'overview'
     | 'products'
@@ -328,6 +335,7 @@ export function AdminDashboardPage({
     | 'reviews'
     | 'messages'
     | 'blogs'
+    | 'dealsMedia'
     | 'sections'
     | 'homepage'
   >('overview');
@@ -421,12 +429,18 @@ export function AdminDashboardPage({
       ...(cfg.sections || {}),
     },
     customSections: Array.isArray(cfg.customSections) ? cfg.customSections : [],
+    dealMediaItems: Array.isArray(cfg.dealMediaItems)
+      ? cfg.dealMediaItems
+      : DEFAULT_DEAL_MEDIA_ITEMS,
   });
 
   const [configDraft, setConfigDraft] = useState<StoreConfig>(() => normalizeStoreConfig(storeConfig));
   const [savingConfig, setSavingConfig] = useState(false);
   const [savingSections, setSavingSections] = useState(false);
   const [editingCustomSection, setEditingCustomSection] = useState<Partial<CustomHomepageSection> | null>(null);
+  const [editingDealMedia, setEditingDealMedia] = useState<Partial<DealMediaItem> | null>(null);
+  const [dealMediaSourceMode, setDealMediaSourceMode] = useState<'upload' | 'link'>('upload');
+  const [uploadingDealMedia, setUploadingDealMedia] = useState<'media' | 'poster' | null>(null);
 
   useEffect(() => {
     setConfigDraft(normalizeStoreConfig(storeConfig));
@@ -1035,8 +1049,163 @@ export function AdminDashboardPage({
     await persistSectionConfig(
       nextConfig,
       visible
-        ? 'All 18 built-in homepage sections restored!'
-        : 'All 18 built-in homepage sections removed/hidden!'
+        ? `All ${SECTION_LABELS.length} built-in homepage sections restored!`
+        : `All ${SECTION_LABELS.length} built-in homepage sections removed/hidden!`
+    );
+  };
+
+  const handleUploadDealMediaFile = async (
+    file: File,
+    target: 'media' | 'poster'
+  ) => {
+    if (!file) return;
+    if (file.size > 44 * 1024 * 1024) {
+      onNotify('File is too large. Please keep deal video or image files under 44 MB.');
+      return;
+    }
+    const isVideoFile =
+      file.type.startsWith('video/') ||
+      /\.(mp4|webm|mov|m4v|ogg)$/i.test(file.name);
+
+    setUploadingDealMedia(target);
+    try {
+      const res = await fetch('/api/admin/upload-media', {
+        method: 'POST',
+        headers: {
+          'Content-Type': file.type || 'application/octet-stream',
+          'X-File-Name': encodeURIComponent(file.name),
+          ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}),
+        },
+        body: file,
+      });
+
+      if (res.ok) {
+        const data = (await res.json()) as { url?: string };
+        if (data.url) {
+          setEditingDealMedia((prev) => ({
+            ...(prev || { mediaType: isVideoFile ? 'video' : 'image', isVisible: true }),
+            ...(target === 'poster'
+              ? { posterUrl: data.url }
+              : {
+                  mediaUrl: data.url,
+                  mediaType: isVideoFile ? 'video' : 'image',
+                }),
+          }));
+          onNotify(
+            target === 'poster'
+              ? 'Video thumbnail uploaded!'
+              : isVideoFile
+                ? 'Video uploaded!'
+                : 'Image uploaded!'
+          );
+          return;
+        }
+      }
+
+      if (!isVideoFile) {
+        const fallback = await uploadProductImage(file);
+        if (fallback.ok && fallback.data?.url) {
+          setEditingDealMedia((prev) => ({
+            ...(prev || { mediaType: 'image', isVisible: true }),
+            ...(target === 'poster'
+              ? { posterUrl: fallback.data!.url }
+              : { mediaUrl: fallback.data!.url, mediaType: 'image' }),
+          }));
+          onNotify('Image ready!');
+          return;
+        }
+      }
+
+      onNotify('Media upload failed. You can also paste a direct MP4, YouTube, or Image URL.');
+    } catch {
+      onNotify('Upload failed. Please check file format or paste a direct video/image URL.');
+    } finally {
+      setUploadingDealMedia(null);
+    }
+  };
+
+  const handleSaveDealMedia = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingDealMedia) return;
+    const title = (editingDealMedia.title || '').trim();
+    const rawMediaUrl = (editingDealMedia.mediaUrl || '').trim();
+    const isValidUrlOrPath = /^(https?:\/\/|\/|data:|blob:)/i.test(rawMediaUrl);
+
+    if (!title) {
+      onNotify('Please enter a title.');
+      return;
+    }
+    if (!rawMediaUrl || !isValidUrlOrPath) {
+      onNotify(
+        dealMediaSourceMode === 'upload'
+          ? 'Please upload a video or image file first (or switch to Add Link).'
+          : 'Please paste a valid video or image link starting with https:// or /'
+      );
+      return;
+    }
+
+    const existingList = configDraft.dealMediaItems || DEFAULT_DEAL_MEDIA_ITEMS;
+    const isEdit = Boolean(
+      editingDealMedia.id && existingList.some((item) => item.id === editingDealMedia.id)
+    );
+    const existingItem = existingList.find((item) => item.id === editingDealMedia.id);
+
+    const nextItem: DealMediaItem = {
+      id: editingDealMedia.id || `media-${Date.now()}`,
+      title,
+      subtitle: editingDealMedia.subtitle?.trim() || undefined,
+      mediaType: editingDealMedia.mediaType === 'video' ? 'video' : 'image',
+      mediaUrl: rawMediaUrl,
+      posterUrl:
+        editingDealMedia.mediaType === 'video'
+          ? editingDealMedia.posterUrl?.trim() || undefined
+          : undefined,
+      isVisible: editingDealMedia.isVisible !== false,
+      createdAt: existingItem?.createdAt || new Date().toISOString(),
+    };
+
+    const nextItems = isEdit
+      ? existingList.map((item) => (item.id === nextItem.id ? nextItem : item))
+      : [nextItem, ...existingList];
+
+    const nextConfig: StoreConfig = {
+      ...configDraft,
+      sections: {
+        ...configDraft.sections,
+        videoDeals: true,
+      },
+      dealMediaItems: nextItems,
+    };
+
+    setEditingDealMedia(null);
+    await persistSectionConfig(
+      nextConfig,
+      isEdit
+        ? `"${nextItem.title}" updated in Videos & Images!`
+        : `New ${nextItem.mediaType} "${nextItem.title}" published live!`
+    );
+  };
+
+  const handleToggleDealMedia = async (itemId: string) => {
+    const existingList = configDraft.dealMediaItems || DEFAULT_DEAL_MEDIA_ITEMS;
+    const nextItems = existingList.map((item) =>
+      item.id === itemId ? { ...item, isVisible: !item.isVisible } : item
+    );
+    const target = nextItems.find((item) => item.id === itemId);
+    await persistSectionConfig(
+      { ...configDraft, dealMediaItems: nextItems },
+      target?.isVisible
+        ? `"${target.title}" is now visible in Videos & Images.`
+        : `"${target?.title || 'Item'}" hidden from website.`
+    );
+  };
+
+  const handleDeleteDealMedia = async (itemId: string, title: string) => {
+    const existingList = configDraft.dealMediaItems || DEFAULT_DEAL_MEDIA_ITEMS;
+    const nextItems = existingList.filter((item) => item.id !== itemId);
+    await persistSectionConfig(
+      { ...configDraft, dealMediaItems: nextItems },
+      `"${title}" deleted from Videos & Images.`
     );
   };
 
@@ -1617,6 +1786,7 @@ export function AdminDashboardPage({
             { id: 'reviews' as const, label: `Reviews (${reviewsList.length})`, icon: <Star className="w-3.5 h-3.5" /> },
             { id: 'messages' as const, label: `Messages (${messagesList.length})`, icon: <MessageSquare className="w-3.5 h-3.5" /> },
             { id: 'blogs' as const, label: `Blogs (${blogs?.length || 4})`, icon: <BookOpen className="w-3.5 h-3.5" /> },
+            { id: 'dealsMedia' as const, label: `Videos & Images (${(configDraft.dealMediaItems || DEFAULT_DEAL_MEDIA_ITEMS).length})`, icon: <Film className="w-3.5 h-3.5" /> },
             { id: 'sections' as const, label: `Sections (${SECTION_LABELS.length + (configDraft.customSections?.length || 0)})`, icon: <LayoutGrid className="w-3.5 h-3.5" /> },
             { id: 'homepage' as const, label: 'Store Settings', icon: <Settings className="w-3.5 h-3.5" /> },
           ].map((tab) => (
@@ -3490,6 +3660,440 @@ export function AdminDashboardPage({
                   );
                 })}
               </div>
+            </div>
+          </div>
+        )}
+
+        {/* TAB 11: VIDEOS & IMAGES MANAGER */}
+        {activeTab === 'dealsMedia' && (
+          <div className="space-y-6">
+            <div className="bg-white dark:bg-[#13241b] rounded-2xl border border-gray-200 dark:border-emerald-900 p-5 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h3 className="font-display font-extrabold text-base text-[#054223] dark:text-[#facc15] flex items-center gap-2">
+                    <Film className="w-4 h-4" />
+                    <span>Videos &amp; Images Gallery</span>
+                  </h3>
+                  <p className="text-xs text-gray-500 dark:text-emerald-300/75 mt-0.5">
+                    Upload MP4/WebM videos, YouTube/Vimeo links, or images. Everything saved here appears on the homepage section and the Videos page.
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={savingSections}
+                    onClick={() =>
+                      handleToggleBuiltInSection(
+                        'videoDeals',
+                        '5B. Videos & Images Showcase',
+                        !configDraft.sections.videoDeals
+                      )
+                    }
+                    className={`px-3 py-2 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 border cursor-pointer ${
+                      configDraft.sections.videoDeals !== false
+                        ? 'border-emerald-300 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/60 text-[#074d1b] dark:text-[#facc15]'
+                        : 'border-red-200 bg-red-50 text-red-700'
+                    }`}
+                  >
+                    {configDraft.sections.videoDeals !== false ? (
+                      <>
+                        <Eye className="w-3.5 h-3.5" />
+                        <span>Section Visible</span>
+                      </>
+                    ) : (
+                      <>
+                        <EyeOff className="w-3.5 h-3.5" />
+                        <span>Section Hidden</span>
+                      </>
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDealMediaSourceMode('upload');
+                      setEditingDealMedia({
+                        title: '',
+                        subtitle: '',
+                        mediaType: 'image',
+                        mediaUrl: '',
+                        posterUrl: '',
+                        isVisible: true,
+                      });
+                    }}
+                    className="px-4 py-2 rounded-xl bg-[#074d1b] hover:bg-[#053b14] text-white text-xs font-extrabold inline-flex items-center gap-1.5 shadow-sm cursor-pointer"
+                  >
+                    <Plus className="w-4 h-4" />
+                    <span>Add Video / Image</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Add / Edit Video or Image Form */}
+              {editingDealMedia && (
+                <form
+                  onSubmit={handleSaveDealMedia}
+                  className="p-4 sm:p-5 rounded-2xl bg-[#f7fbf6] dark:bg-[#0f1f16] border-2 border-[#074d1b]/30 dark:border-emerald-700/60 space-y-4 text-xs"
+                >
+                  <div className="flex items-center justify-between gap-2 pb-2 border-b border-emerald-200/70 dark:border-emerald-800">
+                    <h4 className="font-display font-bold text-sm text-[#054223] dark:text-white">
+                      {editingDealMedia.id ? 'Edit Video / Image' : 'Add New Video or Image'}
+                    </h4>
+                    <button
+                      type="button"
+                      onClick={() => setEditingDealMedia(null)}
+                      className="text-gray-500 hover:text-gray-800 dark:hover:text-white cursor-pointer"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+
+                  {/* Step 1: Media Format (Video vs Image) & Step 2: Upload vs Add Link */}
+                  <div className="grid sm:grid-cols-2 gap-4">
+                    <div>
+                      <label className="block font-bold mb-1.5">1. Choose Format *</label>
+                      <div className="grid grid-cols-2 gap-2">
+                        {(
+                          [
+                            { value: 'image', label: 'Image', icon: <ImageIcon className="w-3.5 h-3.5" /> },
+                            { value: 'video', label: 'Video', icon: <Film className="w-3.5 h-3.5" /> },
+                          ] as const
+                        ).map((opt) => (
+                          <button
+                            key={opt.value}
+                            type="button"
+                            onClick={() =>
+                              setEditingDealMedia({
+                                ...editingDealMedia,
+                                mediaType: opt.value,
+                              })
+                            }
+                            className={`px-3 py-2.5 rounded-xl border font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
+                              (editingDealMedia.mediaType || 'image') === opt.value
+                                ? 'bg-[#074d1b] text-white border-[#074d1b] shadow-xs'
+                                : 'bg-white dark:bg-[#0c1811] text-gray-700 dark:text-gray-200 border-gray-200 dark:border-emerald-800'
+                            }`}
+                          >
+                            {opt.icon}
+                            <span>{opt.label}</span>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="block font-bold mb-1.5">2. Upload or Add Link *</label>
+                      <div className="grid grid-cols-2 gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setDealMediaSourceMode('upload')}
+                          className={`px-3 py-2.5 rounded-xl border font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
+                            dealMediaSourceMode === 'upload'
+                              ? 'bg-[#074d1b] text-white border-[#074d1b] shadow-xs'
+                              : 'bg-white dark:bg-[#0c1811] text-gray-700 dark:text-gray-200 border-gray-200 dark:border-emerald-800'
+                          }`}
+                        >
+                          <Upload className="w-3.5 h-3.5" />
+                          <span>Upload</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setDealMediaSourceMode('link')}
+                          className={`px-3 py-2.5 rounded-xl border font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
+                            dealMediaSourceMode === 'link'
+                              ? 'bg-[#074d1b] text-white border-[#074d1b] shadow-xs'
+                              : 'bg-white dark:bg-[#0c1811] text-gray-700 dark:text-gray-200 border-gray-200 dark:border-emerald-800'
+                          }`}
+                        >
+                          <Link2 className="w-3.5 h-3.5" />
+                          <span>Add Link</span>
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Active Mode Panel: Upload OR Add Link */}
+                  {dealMediaSourceMode === 'upload' ? (
+                    <div className="space-y-3">
+                      <label className="w-full px-4 py-4 rounded-xl border-2 border-dashed border-[#074d1b]/50 dark:border-emerald-600 bg-white dark:bg-[#0c1811] hover:bg-emerald-50 dark:hover:bg-emerald-950/60 font-bold text-[#074d1b] dark:text-[#facc15] flex flex-col items-center justify-center gap-1.5 cursor-pointer transition-colors">
+                        <Upload className="w-5 h-5" />
+                        <span>
+                          {uploadingDealMedia === 'media'
+                            ? 'Uploading file...'
+                            : (editingDealMedia.mediaType || 'image') === 'video'
+                              ? 'Click to Upload Video from Device (MP4 / WebM / MOV)'
+                              : 'Click to Upload Image from Device (JPG / PNG / WEBP)'}
+                        </span>
+                        <span className="text-[11px] font-normal text-gray-500 dark:text-emerald-300/70">
+                          {editingDealMedia.mediaUrl && /^(https?:\/\/|\/|data:|blob:)/i.test(editingDealMedia.mediaUrl)
+                            ? 'File uploaded and ready! Click again to replace.'
+                            : 'Select a file directly from your phone or computer'}
+                        </span>
+                        <input
+                          type="file"
+                          accept={
+                            (editingDealMedia.mediaType || 'image') === 'video'
+                              ? 'video/mp4,video/webm,video/quicktime,video/*'
+                              : 'image/*'
+                          }
+                          className="hidden"
+                          onChange={(e) => {
+                            const f = e.target.files?.[0];
+                            if (f) handleUploadDealMediaFile(f, 'media');
+                            e.currentTarget.value = '';
+                          }}
+                        />
+                      </label>
+
+                      {editingDealMedia.mediaUrl && /^(https?:\/\/|\/|data:|blob:)/i.test(editingDealMedia.mediaUrl) && (
+                        <div className="rounded-xl border border-emerald-200 dark:border-emerald-800 bg-white dark:bg-[#0c1811] p-2.5 flex items-center gap-3">
+                          {(editingDealMedia.mediaType || 'image') === 'video' ? (
+                            <video
+                              src={editingDealMedia.mediaUrl}
+                              controls
+                              playsInline
+                              className="w-28 h-16 rounded-lg object-cover bg-black shrink-0"
+                            />
+                          ) : (
+                            <img
+                              src={editingDealMedia.mediaUrl}
+                              alt="Uploaded preview"
+                              className="w-28 h-16 rounded-lg object-cover bg-gray-100 shrink-0"
+                            />
+                          )}
+                          <div className="min-w-0 flex-1">
+                            <p className="font-bold text-emerald-700 dark:text-emerald-300">
+                              Uploaded &amp; Ready
+                            </p>
+                            <p className="text-[11px] text-gray-500 truncate">
+                              {editingDealMedia.mediaUrl}
+                            </p>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  ) : (
+                    <div>
+                      <label className="block font-bold mb-1">
+                        Paste {(editingDealMedia.mediaType || 'image') === 'video' ? 'Video' : 'Image'} Link *{' '}
+                        <span className="font-normal text-gray-500">
+                          {(editingDealMedia.mediaType || 'image') === 'video'
+                            ? '(YouTube, Vimeo, or direct MP4 URL)'
+                            : '(Direct https:// image URL)'}
+                        </span>
+                      </label>
+                      <input
+                        value={editingDealMedia.mediaUrl || ''}
+                        onChange={(e) =>
+                          setEditingDealMedia({ ...editingDealMedia, mediaUrl: e.target.value })
+                        }
+                        placeholder={
+                          (editingDealMedia.mediaType || 'image') === 'video'
+                            ? 'https://youtube.com/watch?v=... or https://example.com/video.mp4'
+                            : 'https://example.com/photo.jpg'
+                        }
+                        className="w-full px-3 py-2.5 border rounded-lg bg-white dark:bg-[#0c1811] dark:border-emerald-800"
+                      />
+                    </div>
+                  )}
+
+                  {/* Title + Short Caption */}
+                  <div className="grid sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block font-bold mb-1">Title *</label>
+                      <input
+                        value={editingDealMedia.title || ''}
+                        onChange={(e) =>
+                          setEditingDealMedia({ ...editingDealMedia, title: e.target.value })
+                        }
+                        placeholder="e.g., Pure Herbs Preparation Process"
+                        className="w-full px-3 py-2 border rounded-lg bg-white dark:bg-[#0c1811] dark:border-emerald-800"
+                        required
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-bold mb-1">Short Caption (Optional)</label>
+                      <input
+                        value={editingDealMedia.subtitle || ''}
+                        onChange={(e) =>
+                          setEditingDealMedia({ ...editingDealMedia, subtitle: e.target.value })
+                        }
+                        placeholder="e.g., Inside our Lahore herbal dispensary"
+                        className="w-full px-3 py-2 border rounded-lg bg-white dark:bg-[#0c1811] dark:border-emerald-800"
+                      />
+                    </div>
+                  </div>
+
+                  {/* Optional Poster Thumbnail ONLY when mediaType === 'video' */}
+                  {(editingDealMedia.mediaType || 'image') === 'video' && (
+                    <div>
+                      <label className="block font-bold mb-1">Video Cover Thumbnail (Optional)</label>
+                      <div className="flex gap-2">
+                        <input
+                          value={editingDealMedia.posterUrl || ''}
+                          onChange={(e) =>
+                            setEditingDealMedia({ ...editingDealMedia, posterUrl: e.target.value })
+                          }
+                          placeholder="/images/hero-herbs.png"
+                          className="flex-1 px-3 py-2 border rounded-lg bg-white dark:bg-[#0c1811] dark:border-emerald-800"
+                        />
+                        <label className="px-3 py-2 rounded-lg border border-emerald-300 dark:border-emerald-800 bg-white dark:bg-[#0c1811] font-bold inline-flex items-center gap-1 cursor-pointer shrink-0">
+                          <Upload className="w-3.5 h-3.5" />
+                          <span>{uploadingDealMedia === 'poster' ? '...' : 'Upload'}</span>
+                          <input
+                            type="file"
+                            accept="image/*"
+                            className="hidden"
+                            onChange={(e) => {
+                              const f = e.target.files?.[0];
+                              if (f) handleUploadDealMediaFile(f, 'poster');
+                              e.currentTarget.value = '';
+                            }}
+                          />
+                        </label>
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="flex items-center justify-end gap-2 pt-2">
+                    <button
+                      type="button"
+                      onClick={() => setEditingDealMedia(null)}
+                      className="px-4 py-2 rounded-lg border border-gray-300 dark:border-emerald-800 font-bold cursor-pointer"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={savingSections || uploadingDealMedia !== null}
+                      className="px-5 py-2 rounded-lg bg-[#074d1b] hover:bg-[#053b14] text-white font-extrabold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                    >
+                      <Save className="w-3.5 h-3.5" />
+                      <span>{savingSections ? 'Saving...' : 'Save Live'}</span>
+                    </button>
+                  </div>
+                </form>
+              )}
+
+              {/* Existing Videos & Images Grid */}
+              {(configDraft.dealMediaItems || DEFAULT_DEAL_MEDIA_ITEMS).length === 0 ? (
+                <div className="p-8 text-center rounded-xl border border-dashed border-gray-300 dark:border-emerald-800 text-xs text-gray-500">
+                  No videos or images yet. Click &ldquo;Add Video / Image&rdquo; to upload your first one.
+                </div>
+              ) : (
+                <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                  {(configDraft.dealMediaItems || DEFAULT_DEAL_MEDIA_ITEMS).map((item) => {
+                    const effectiveUrl = /^(https?:\/\/|\/|data:|blob:)/i.test((item.mediaUrl || '').trim())
+                      ? item.mediaUrl.trim()
+                      : /^(https?:\/\/|\/|data:|blob:)/i.test((item.posterUrl || '').trim())
+                        ? (item.posterUrl || '').trim()
+                        : '';
+                    const isYouTube = /youtube\.com|youtu\.be|vimeo\.com/i.test(effectiveUrl);
+                    return (
+                      <div
+                        key={item.id}
+                        className={`rounded-xl border overflow-hidden flex flex-col justify-between text-xs ${
+                          item.isVisible !== false
+                            ? 'border-emerald-200 dark:border-emerald-800 bg-[#f9fcf8] dark:bg-[#0f1f16]'
+                            : 'border-gray-200 dark:border-emerald-950 bg-gray-50 dark:bg-[#0b1510] opacity-75'
+                        }`}
+                      >
+                        <div>
+                          <div className="relative aspect-video bg-black overflow-hidden">
+                            {item.mediaType === 'video' && !isYouTube ? (
+                              <video
+                                src={effectiveUrl}
+                                poster={item.posterUrl || undefined}
+                                controls
+                                playsInline
+                                preload="metadata"
+                                className="w-full h-full object-cover"
+                              />
+                            ) : item.mediaType === 'video' && isYouTube ? (
+                              <div className="w-full h-full flex flex-col items-center justify-center bg-[#062e18] text-white gap-1 p-3 text-center">
+                                <Play className="w-8 h-8 text-[#facc15]" />
+                                <span className="font-bold text-[11px]">External Video Link</span>
+                                <span className="text-[10px] text-emerald-200 truncate max-w-full">
+                                  {effectiveUrl}
+                                </span>
+                              </div>
+                            ) : (
+                              <img
+                                src={effectiveUrl}
+                                alt={item.title}
+                                referrerPolicy="no-referrer"
+                                className="w-full h-full object-cover"
+                              />
+                            )}
+                            <span className="absolute top-2 right-2 px-2 py-0.5 rounded bg-black/70 text-white text-[10px] font-bold uppercase">
+                              {item.mediaType}
+                            </span>
+                          </div>
+
+                          <div className="p-3 space-y-1">
+                            <div className="flex items-center justify-between gap-2">
+                              <h4 className="font-display font-extrabold text-sm text-gray-900 dark:text-white line-clamp-1">
+                                {item.title}
+                              </h4>
+                              <span
+                                className={`shrink-0 px-1.5 py-0.5 rounded text-[10px] font-bold ${
+                                  item.isVisible !== false
+                                    ? 'bg-emerald-100 text-emerald-800'
+                                    : 'bg-red-100 text-red-700'
+                                }`}
+                              >
+                                {item.isVisible !== false ? 'Live' : 'Hidden'}
+                              </span>
+                            </div>
+                            {item.subtitle && (
+                              <p className="text-[11px] text-gray-600 dark:text-gray-300 line-clamp-2">
+                                {item.subtitle}
+                              </p>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="p-3 pt-2 border-t border-gray-200/70 dark:border-emerald-900 flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              disabled={savingSections}
+                              onClick={() => handleToggleDealMedia(item.id)}
+                              className="px-2.5 py-1 rounded-lg border border-gray-300 dark:border-emerald-800 font-bold hover:bg-gray-100 dark:hover:bg-emerald-950 cursor-pointer"
+                            >
+                              {item.isVisible !== false ? 'Hide' : 'Show'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const resolvedEditUrl = /^(https?:\/\/|\/|data:|blob:)/i.test((item.mediaUrl || '').trim())
+                                  ? item.mediaUrl.trim()
+                                  : /^(https?:\/\/|\/|data:|blob:)/i.test((item.posterUrl || '').trim())
+                                    ? (item.posterUrl || '').trim()
+                                    : '';
+                                setDealMediaSourceMode(/^https?:\/\//i.test(resolvedEditUrl) ? 'link' : 'upload');
+                                setEditingDealMedia({ ...item, mediaUrl: resolvedEditUrl });
+                              }}
+                              className="px-2.5 py-1 rounded-lg border border-emerald-300 dark:border-emerald-800 text-[#074d1b] dark:text-[#facc15] font-bold inline-flex items-center gap-1 hover:bg-emerald-50 dark:hover:bg-emerald-950 cursor-pointer"
+                            >
+                              <Edit3 className="w-3 h-3" />
+                              <span>Edit</span>
+                            </button>
+                          </div>
+                          <button
+                            type="button"
+                            disabled={savingSections}
+                            onClick={() => handleDeleteDealMedia(item.id, item.title)}
+                            className="px-2.5 py-1 rounded-lg bg-red-50 dark:bg-red-950/50 text-red-600 dark:text-red-400 hover:bg-red-100 font-bold inline-flex items-center gap-1 cursor-pointer"
+                          >
+                            <Trash2 className="w-3 h-3" />
+                            <span>Delete</span>
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           </div>
         )}
