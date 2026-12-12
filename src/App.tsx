@@ -24,7 +24,6 @@ import {
   Banknote,
   ShieldCheck,
   Mic,
-  Square,
   LogIn,
   UserCheck,
 } from 'lucide-react';
@@ -107,8 +106,7 @@ import {
   RollingBadgeCount,
   ToastNoticeState,
 } from './components/FlyingProductOverlay';
-import { VoiceWaveVisualizer } from './components/VoiceWaveVisualizer';
-import { useVoiceSearch } from './hooks/useVoiceSearch';
+import { VoiceAIHologramModal } from './components/VoiceAIHologramModal';
 import { SendAnimatedButton } from './components/SendAnimatedButton';
 import {
   SearchHologramGreeting,
@@ -455,37 +453,19 @@ export default function App() {
     }
   }, [storeConfig]);
 
-  const {
-    isRecording: isHeaderVoiceRecording,
-    interimTranscript: headerVoiceTranscript,
-    voiceNote: headerVoiceNote,
-    analyser: headerVoiceAnalyser,
-    toggleRecording: toggleHeaderVoiceRecording,
-    stopRecording: stopHeaderVoiceRecording,
-  } = useVoiceSearch({
-    lang: language,
-    onTranscript: (transcript, isFinal) => {
-      setSearchQuery(transcript);
-      setIsSearchFocused(true);
-      if (isFinal && transcript.trim()) {
-        setIsSearchFocused(false);
-        openSearchPage(transcript.trim());
-      }
-    },
-  });
+  const [isHeaderVoiceAIModalOpen, setIsHeaderVoiceAIModalOpen] = useState(false);
 
   useEffect(() => {
     if (!isSearchExpanded) return;
     const handleOutsideClick = (e: MouseEvent) => {
       if (searchWrapperRef.current && !searchWrapperRef.current.contains(e.target as Node)) {
-        stopHeaderVoiceRecording();
         setIsSearchFocused(false);
         setIsSearchExpanded(false);
       }
     };
     document.addEventListener('mousedown', handleOutsideClick);
     return () => document.removeEventListener('mousedown', handleOutsideClick);
-  }, [isSearchExpanded, stopHeaderVoiceRecording]);
+  }, [isSearchExpanded]);
 
   const refreshCatalog = useCallback(async () => {
     try {
@@ -1443,14 +1423,14 @@ export default function App() {
     }, 3000);
   }, []);
 
-  const openSearchPage = (queryText: string) => {
+  const openSearchPage = (queryText: string, skipScan = false) => {
     const q = queryText.trim();
     setIsSearchFocused(false);
     if (!q) {
       goHome();
       return;
     }
-    runAfterSearchScan(q, () => {
+    const navigateToResults = () => {
       const matches = rankSearchProducts(q, catalog);
       const exactMatch = matches.find((p) => p.name.toLowerCase() === q.toLowerCase());
       if (exactMatch || matches.length === 1) {
@@ -1461,7 +1441,13 @@ export default function App() {
       setActiveSearchPageQuery(q);
       window.history.pushState(null, '', `#search/${encodeURIComponent(q)}`);
       window.scrollTo({ top: 0, behavior: 'smooth' });
-    });
+    };
+
+    if (skipScan) {
+      navigateToResults();
+    } else {
+      runAfterSearchScan(q, navigateToResults);
+    }
   };
 
   const goHome = (scrollTargetId?: string) => {
@@ -1991,16 +1977,11 @@ export default function App() {
                       }}
                       onKeyDown={(e) => {
                         if (e.key === 'Escape') {
-                          stopHeaderVoiceRecording();
                           setIsSearchFocused(false);
                           setIsSearchExpanded(false);
                         }
                       }}
-                      placeholder={
-                        isHeaderVoiceRecording
-                          ? 'Listening... speak remedy name'
-                          : t.searchPlaceholder
-                      }
+                      placeholder={t.searchPlaceholder}
                       aria-label="Search for products"
                       className="flex-1 min-w-0 bg-transparent text-[13.5px] text-gray-800 dark:text-white placeholder:text-gray-400 dark:placeholder:text-emerald-300/50 focus:outline-none"
                     />
@@ -2009,31 +1990,20 @@ export default function App() {
                       whileHover={{ scale: 1.1 }}
                       whileTap={{ scale: 0.92 }}
                       onClick={() => {
-                        setIsSearchFocused(true);
-                        toggleHeaderVoiceRecording();
+                        setIsSearchFocused(false);
+                        setIsHeaderVoiceAIModalOpen(true);
                       }}
-                      title={isHeaderVoiceRecording ? 'Stop voice recording' : 'Voice Search'}
-                      aria-label={isHeaderVoiceRecording ? 'Stop voice recording' : 'Voice Search'}
-                      className={`w-7 h-7 rounded-full flex items-center justify-center cursor-pointer shrink-0 transition-all ${
-                        isHeaderVoiceRecording
-                          ? 'bg-sky-500 text-white shadow-[0_0_14px_rgba(56,189,248,0.75)] ring-2 ring-sky-300/60'
-                          : 'bg-[#eef8eb] dark:bg-emerald-900/60 text-[#074d1b] dark:text-emerald-200 hover:bg-[#074d1b] hover:text-white'
-                      }`}
+                      title="3D Holographic Voice AI"
+                      aria-label="Open 3D Holographic Voice AI"
+                      className="w-7 h-7 rounded-full flex items-center justify-center cursor-pointer shrink-0 transition-all bg-sky-500/15 dark:bg-sky-900/50 text-sky-700 dark:text-sky-300 hover:bg-sky-500 hover:text-white border border-sky-400/35"
                     >
-                      {isHeaderVoiceRecording ? (
-                        <Square className="w-3 h-3 fill-current" />
-                      ) : (
-                        <Mic className="w-3.5 h-3.5" />
-                      )}
+                      <Mic className="w-3.5 h-3.5" />
                     </motion.button>
                     <motion.button
                       type="button"
                       whileHover={{ scale: 1.12 }}
                       whileTap={{ scale: 0.9 }}
                       onClick={() => {
-                        if (isHeaderVoiceRecording) {
-                          stopHeaderVoiceRecording();
-                        }
                         if (searchQuery.trim()) {
                           setSearchQuery('');
                           searchInputRef.current?.focus();
@@ -2052,9 +2022,9 @@ export default function App() {
               </AnimatePresence>
             </motion.form>
 
-            {/* Instant Search Dropdown & Live Symmetrical Voice Wave Recorder */}
+            {/* Instant Search Dropdown */}
             <AnimatePresence>
-            {isSearchExpanded && (isSearchFocused || isHeaderVoiceRecording) && (
+            {isSearchExpanded && isSearchFocused && (
               <motion.div
                 initial={{ opacity: 0, y: -6, scale: 0.99 }}
                 animate={{ opacity: 1, y: 0, scale: 1 }}
@@ -2062,48 +2032,6 @@ export default function App() {
                 transition={{ duration: 0.18, ease: EASE_PREMIUM }}
                 className="absolute left-0 right-0 top-full mt-2 bg-white dark:bg-[#13241b] rounded-2xl border border-gray-200 dark:border-emerald-800 shadow-xl z-50 overflow-hidden max-h-[420px] overflow-y-auto"
               >
-                {isHeaderVoiceRecording && (
-                  <div className="bg-[#030b16] border-b border-sky-500/30 p-3 space-y-2">
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-2 min-w-0">
-                        <span className="inline-flex items-center justify-center w-6 h-6 rounded-full bg-sky-500/20 text-sky-300 shrink-0">
-                          <Mic className="w-3.5 h-3.5" />
-                        </span>
-                        <div className="min-w-0">
-                          <p className="text-[11.5px] font-bold text-sky-100 truncate">
-                            {headerVoiceTranscript
-                              ? `“${headerVoiceTranscript}”`
-                              : 'Listening… speak product or symptom'}
-                          </p>
-                          {headerVoiceNote && (
-                            <p className="text-[10px] text-sky-300/75 truncate">{headerVoiceNote}</p>
-                          )}
-                        </div>
-                      </div>
-                      <button
-                        type="button"
-                        onMouseDown={(e) => e.preventDefault()}
-                        onClick={stopHeaderVoiceRecording}
-                        className="px-2.5 py-1 rounded-full bg-sky-500/20 hover:bg-sky-500/35 border border-sky-400/40 text-[10.5px] font-bold text-sky-200 cursor-pointer shrink-0 transition-colors"
-                      >
-                        Stop
-                      </button>
-                    </div>
-                    <VoiceWaveVisualizer
-                      isRecording={isHeaderVoiceRecording}
-                      analyser={headerVoiceAnalyser}
-                      height={104}
-                      barCount={88}
-                      className="border border-sky-500/20"
-                    />
-                  </div>
-                )}
-
-                {!isHeaderVoiceRecording && headerVoiceNote && (
-                  <div className="px-3 py-2 bg-sky-50 dark:bg-sky-950/40 border-b border-sky-100 dark:border-sky-900 text-[11px] text-sky-800 dark:text-sky-200">
-                    {headerVoiceNote}
-                  </div>
-                )}
 
                 {searchQuery.trim() === '' ? (
                   <div className="p-3">
@@ -2714,9 +2642,9 @@ export default function App() {
           currency={storeConfig.currency}
           lang={language}
           savedProductIds={savedProducts.map((p) => p.id)}
-          onSearchSubmit={(newQ) => {
+          onSearchSubmit={(newQ, skipScan) => {
             setSearchQuery(newQ);
-            openSearchPage(newQ);
+            openSearchPage(newQ, skipScan);
           }}
           onBackHome={() => {
             setSearchQuery('');
@@ -4214,6 +4142,22 @@ export default function App() {
           onOpenTrackOrder={() => openSitePage('track')}
         />
       )}
+
+      <VoiceAIHologramModal
+        isOpen={isHeaderVoiceAIModalOpen}
+        mode="search"
+        catalog={catalog}
+        currency={storeConfig.currency}
+        language={language}
+        cartIds={cart.map((c) => c.id.split('::')[0])}
+        onClose={() => setIsHeaderVoiceAIModalOpen(false)}
+        onSearchSubmit={(spoken) => {
+          setSearchQuery(spoken);
+          openSearchPage(spoken, true);
+        }}
+        onOpenProduct={(p) => openProductPage(p)}
+        onAddToCart={(p) => handleAddToCart(p)}
+      />
 
       <OfflineIndicator />
     </div>

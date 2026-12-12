@@ -16,7 +16,6 @@ import {
   ShoppingBag,
   SlidersHorizontal,
   Sparkles,
-  Square,
   Star,
   Truck,
   Video,
@@ -43,8 +42,7 @@ import {
   StaggerItem,
 } from './MotionPrimitives';
 import type { FlightSourceRect } from './FlyingProductOverlay';
-import { VoiceWaveVisualizer } from './VoiceWaveVisualizer';
-import { useVoiceSearch } from '../hooks/useVoiceSearch';
+import { VoiceAIHologramModal } from './VoiceAIHologramModal';
 
 export function rankSearchProducts(query: string, catalog: Product[] = ALL_PRODUCTS): Product[] {
   const q = query.trim().toLowerCase();
@@ -861,7 +859,7 @@ export function SearchResultsPage({
   currency?: 'PKR' | 'USD' | 'AED';
   lang?: StoreLanguage;
   savedProductIds: string[];
-  onSearchSubmit: (newQuery: string) => void;
+  onSearchSubmit: (newQuery: string, skipScan?: boolean) => void;
   onBackHome: () => void;
   onOpenProduct: (product: Product) => void;
   onAddToCart: (product: Product, qty?: number, variantNote?: string, sourceRect?: FlightSourceRect) => void;
@@ -882,25 +880,7 @@ export function SearchResultsPage({
   const [aiSummary, setAiSummary] = useState<string | null>(null);
   const [aiProductIds, setAiProductIds] = useState<string[] | null>(null);
   const [aiError, setAiError] = useState<string | null>(null);
-
-  const {
-    isRecording: listening,
-    interimTranscript: voiceTranscript,
-    voiceNote,
-    analyser: voiceAnalyser,
-    toggleRecording: handleVoiceSearch,
-    stopRecording: stopVoiceSearch,
-  } = useVoiceSearch({
-    lang: lang === 'ur' ? 'ur' : 'en',
-    onTranscript: (spoken, isFinal) => {
-      if (spoken.trim()) {
-        setLocalInput(spoken.trim());
-        if (isFinal) {
-          onSearchSubmit(spoken.trim());
-        }
-      }
-    },
-  });
+  const [isVoiceAIModalOpen, setIsVoiceAIModalOpen] = useState(false);
 
   useEffect(() => {
     setLocalInput(query);
@@ -1051,16 +1031,12 @@ export function SearchResultsPage({
                 />
                 <button
                   type="button"
-                  onClick={handleVoiceSearch}
-                  title={listening ? 'Stop voice recording' : 'Voice Search'}
-                  aria-label={listening ? 'Stop voice recording' : 'Voice search'}
-                  className={`absolute right-2 top-1/2 -translate-y-1/2 w-6 h-6 rounded-full flex items-center justify-center cursor-pointer transition-all ${
-                    listening
-                      ? 'bg-sky-500 text-white shadow-[0_0_12px_rgba(56,189,248,0.75)]'
-                      : 'text-gray-400 hover:text-[#074d1b] dark:hover:text-[#facc15]'
-                  }`}
+                  onClick={() => setIsVoiceAIModalOpen(true)}
+                  title="3D Holographic Voice AI"
+                  aria-label="Open 3D Holographic Voice AI"
+                  className="absolute right-2 top-1/2 -translate-y-1/2 w-6 h-6 rounded-full flex items-center justify-center cursor-pointer transition-all bg-sky-500/15 hover:bg-sky-500 text-sky-600 hover:text-white dark:text-sky-300"
                 >
-                  {listening ? <Square className="w-2.5 h-2.5 fill-current" /> : <Mic className="w-3.5 h-3.5" />}
+                  <Mic className="w-3.5 h-3.5" />
                 </button>
               </div>
               <button
@@ -1080,41 +1056,6 @@ export function SearchResultsPage({
               </button>
             </form>
           </div>
-
-          {listening && (
-            <div className="bg-[#030b16] border border-sky-500/35 rounded-2xl p-3 space-y-2 shadow-[0_12px_34px_rgba(2,132,199,0.22)]">
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2 min-w-0">
-                  <span className="inline-flex items-center justify-center w-6 h-6 rounded-full bg-sky-500/20 text-sky-300 shrink-0">
-                    <Mic className="w-3.5 h-3.5" />
-                  </span>
-                  <p className="text-xs font-bold text-sky-100 truncate">
-                    {voiceTranscript ? `“${voiceTranscript}”` : 'Listening… speak remedy or symptom'}
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={stopVoiceSearch}
-                  className="px-3 py-1 rounded-full bg-sky-500/20 hover:bg-sky-500/35 border border-sky-400/40 text-[11px] font-bold text-sky-200 cursor-pointer shrink-0 transition-colors"
-                >
-                  Stop
-                </button>
-              </div>
-              <VoiceWaveVisualizer
-                isRecording={listening}
-                analyser={voiceAnalyser}
-                height={108}
-                barCount={104}
-                className="border border-sky-500/20"
-              />
-            </div>
-          )}
-
-          {voiceNote && !listening && (
-            <p className="text-xs text-amber-800 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-800 rounded-lg px-3 py-2">
-              {voiceNote}
-            </p>
-          )}
           {aiError && (
             <div className="p-3 rounded-lg bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 text-xs text-amber-900 dark:text-amber-200 flex items-center gap-2">
               <AlertCircle className="w-4 h-4 shrink-0" />
@@ -1379,6 +1320,21 @@ export function SearchResultsPage({
           </StaggerGrid>
         )}
       </ScrollRevealSection>
+
+      <VoiceAIHologramModal
+        isOpen={isVoiceAIModalOpen}
+        mode="search"
+        catalog={catalog}
+        currency={currency}
+        language={lang}
+        onClose={() => setIsVoiceAIModalOpen(false)}
+        onSearchSubmit={(spoken) => {
+          setLocalInput(spoken);
+          onSearchSubmit(spoken, true);
+        }}
+        onOpenProduct={onOpenProduct}
+        onAddToCart={(p) => onAddToCart(p)}
+      />
     </main>
   );
 }

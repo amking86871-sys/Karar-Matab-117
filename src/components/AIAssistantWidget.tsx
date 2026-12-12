@@ -6,7 +6,6 @@ import {
   Leaf,
   Loader2,
   Mic,
-  MicOff,
   RotateCcw,
   Send,
   ShoppingCart,
@@ -18,6 +17,7 @@ import {
 import { Product, formatStorePrice } from '../data/products';
 import type { StoreLanguage } from '../i18n/translations';
 import { EASE_PREMIUM } from './MotionPrimitives';
+import { VoiceAIExchange, VoiceAIHologramModal } from './VoiceAIHologramModal';
 
 interface AssistantMessage {
   id: string;
@@ -69,7 +69,7 @@ export const AIAssistantWidget: React.FC<AIAssistantWidgetProps> = ({
   const [isOpen, setIsOpen] = useState(false);
   const [input, setInput] = useState('');
   const [isSending, setIsSending] = useState(false);
-  const [isListening, setIsListening] = useState(false);
+  const [isVoiceModalOpen, setIsVoiceModalOpen] = useState(false);
 
   const welcomeMessage: AssistantMessage = useMemo(
     () => ({
@@ -233,48 +233,27 @@ export const AIAssistantWidget: React.FC<AIAssistantWidgetProps> = ({
     }
   };
 
-  const handleVoiceInput = () => {
-    const SpeechRecognitionCtor =
-      (window as unknown as { SpeechRecognition?: new () => any; webkitSpeechRecognition?: new () => any })
-        .SpeechRecognition ||
-      (window as unknown as { webkitSpeechRecognition?: new () => any }).webkitSpeechRecognition;
-
-    if (!SpeechRecognitionCtor) return;
-
-    try {
-      const recognition = new SpeechRecognitionCtor();
-      recognition.lang = language === 'ur' ? 'ur-PK' : 'en-PK';
-      recognition.interimResults = false;
-      recognition.maxAlternatives = 1;
-
-      setIsListening(true);
-      recognition.onresult = (event: any) => {
-        const transcript = event?.results?.[0]?.[0]?.transcript || '';
-        if (transcript) {
-          setInput((prev) => (prev ? `${prev} ${transcript}` : transcript));
-        }
-        setIsListening(false);
-      };
-      recognition.onerror = () => setIsListening(false);
-      recognition.onend = () => setIsListening(false);
-      recognition.start();
-    } catch {
-      setIsListening(false);
-    }
+  const handleVoiceExchangeComplete = (exchange: VoiceAIExchange) => {
+    setMessages((prev) => [
+      ...prev.filter((m) => !m.isError),
+      {
+        id: `voice-u-${Date.now()}`,
+        role: 'user',
+        text: exchange.userText,
+      },
+      {
+        id: `voice-a-${Date.now() + 1}`,
+        role: 'assistant',
+        text: exchange.assistantText,
+        suggestedProductIds: exchange.suggestedProductIds,
+      },
+    ]);
   };
 
   const handleResetChat = () => {
     setMessages([welcomeMessage]);
     setInput('');
   };
-
-  const supportsSpeech =
-    typeof window !== 'undefined' &&
-    Boolean(
-      (window as unknown as { SpeechRecognition?: unknown; webkitSpeechRecognition?: unknown })
-        .SpeechRecognition ||
-        (window as unknown as { webkitSpeechRecognition?: unknown }).webkitSpeechRecognition
-    );
 
   return (
     <>
@@ -353,6 +332,16 @@ export const AIAssistantWidget: React.FC<AIAssistantWidgetProps> = ({
               </div>
 
               <div className="flex items-center gap-1 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setIsVoiceModalOpen(true)}
+                  title="Open 3D Holographic Voice AI"
+                  aria-label="Open 3D Holographic Voice AI"
+                  className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-sky-400/20 hover:bg-sky-400/35 border border-sky-300/45 text-sky-100 text-[10.5px] font-extrabold cursor-pointer transition-colors"
+                >
+                  <Mic className="w-3 h-3 text-sky-300" />
+                  <span>Voice AI</span>
+                </button>
                 <button
                   type="button"
                   onClick={handleResetChat}
@@ -555,22 +544,16 @@ export const AIAssistantWidget: React.FC<AIAssistantWidgetProps> = ({
                 disabled={isSending}
                 className="flex-1 min-w-0 bg-[#f4f8f4] dark:bg-[#13241b] border border-emerald-200/80 dark:border-emerald-800 rounded-xl px-3 py-2 text-[12px] text-gray-900 dark:text-white placeholder-gray-400 focus:outline-none focus:border-[#074d1b] dark:focus:border-[#facc15]"
               />
-              {supportsSpeech && (
-                <button
-                  type="button"
-                  onClick={handleVoiceInput}
-                  disabled={isSending}
-                  title={isListening ? 'Listening...' : 'Voice input'}
-                  aria-label="Voice input"
-                  className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 cursor-pointer transition-colors ${
-                    isListening
-                      ? 'bg-red-500 text-white animate-pulse'
-                      : 'bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950 dark:hover:bg-emerald-900 text-[#074d1b] dark:text-emerald-200'
-                  }`}
-                >
-                  {isListening ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
-                </button>
-              )}
+              <button
+                type="button"
+                onClick={() => setIsVoiceModalOpen(true)}
+                disabled={isSending}
+                title="Open Holographic Voice AI"
+                aria-label="Open Holographic Voice AI"
+                className="w-9 h-9 rounded-xl flex items-center justify-center shrink-0 cursor-pointer transition-colors bg-sky-50 hover:bg-sky-100 dark:bg-sky-950/60 dark:hover:bg-sky-900/70 text-sky-700 dark:text-sky-300 border border-sky-200/80 dark:border-sky-800/70"
+              >
+                <Mic className="w-4 h-4" />
+              </button>
               <button
                 type="submit"
                 disabled={isSending || !input.trim()}
@@ -583,6 +566,23 @@ export const AIAssistantWidget: React.FC<AIAssistantWidgetProps> = ({
           </motion.div>
         )}
       </AnimatePresence>
+
+      <VoiceAIHologramModal
+        isOpen={isVoiceModalOpen}
+        mode="assistant"
+        catalog={catalog}
+        currency={currency}
+        language={language}
+        cartIds={cartIds}
+        onClose={() => setIsVoiceModalOpen(false)}
+        onOpenProduct={(prod) => {
+          setIsVoiceModalOpen(false);
+          setIsOpen(false);
+          onOpenProduct(prod);
+        }}
+        onAddToCart={onAddToCart}
+        onExchangeComplete={handleVoiceExchangeComplete}
+      />
     </>
   );
 };
