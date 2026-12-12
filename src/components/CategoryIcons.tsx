@@ -59,7 +59,7 @@ export function CategoryIcon({
           {/* Lightning bolt */}
           <path d="M24.2 16.2l-3.8 6.4h3.2l-1.2 5.4 4.4-6.8h-3.2l.6-5z" strokeWidth="1.6" />
           {/* Droplet badge */}
-          <circle cx="33" cy="31.5" r="5.8" fill="#dde7df" stroke="currentColor" strokeWidth="1.8" />
+          <circle cx="33" cy="31.5" r="5.8" fill="var(--cat-badge-bg, #dde7df)" stroke="currentColor" strokeWidth="1.8" />
           <path d="M33 28.4c-1.5 1.8-2.1 3-2.1 3.9a2.1 2.1 0 0 0 4.2 0c0-.9-.6-2.1-2.1-3.9z" strokeWidth="1.5" />
         </svg>
       );

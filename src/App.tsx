@@ -228,6 +228,8 @@ export default function App() {
   const searchInputRef = useRef<HTMLInputElement>(null);
   const [megaMenuOpen, setMegaMenuOpen] = useState(false);
   const [activeCategory, setActiveCategory] = useState<string | null>(null);
+  const [hoveredCategoryIdx, setHoveredCategoryIdx] = useState<number | null>(null);
+  const [spotlightCategoryIdx, setSpotlightCategoryIdx] = useState<number>(0);
   const [activeCategoryPage, setActiveCategoryPage] = useState<string | null>(() => {
     const hash = window.location.hash;
     if (hash.startsWith('#category/')) {
@@ -1273,6 +1275,15 @@ export default function App() {
       if (found) setActiveProductPage(found);
     }
   }, [catalog, liveCategories]);
+
+  // Smooth living spotlight wave across Health Categories when idle
+  useEffect(() => {
+    if (hoveredCategoryIdx !== null || activeCategory || liveCategories.length === 0) return;
+    const timer = window.setInterval(() => {
+      setSpotlightCategoryIdx((prev) => (prev + 1) % liveCategories.length);
+    }, 2200);
+    return () => window.clearInterval(timer);
+  }, [hoveredCategoryIdx, activeCategory, liveCategories.length]);
 
   const scrollToSection = (id: string) => {
     let attempts = 0;
@@ -2946,46 +2957,192 @@ export default function App() {
 
       {/* 5. SHOP BY HEALTH CATEGORY */}
       {storeConfig.sections.categories && (
-      <ScrollRevealSection className="bg-white dark:bg-[#0e1b14] py-5">
-        <div className="max-w-[980px] mx-auto px-4">
+      <ScrollRevealSection className="relative overflow-hidden bg-white dark:bg-[#0e1b14] py-6">
+        <AmbientBotanicalBackdrop variant="soft" />
+        <div className="relative z-10 max-w-[980px] mx-auto px-4">
           <h2 className="section-heading-lines font-display font-bold text-[18px] sm:text-[20px] text-gray-900 dark:text-white text-center">
             <MaskedTextReveal>{t.shopByCategory}</MaskedTextReveal>
           </h2>
 
-          <StaggerGrid className="grid grid-cols-3 sm:grid-cols-6 gap-4 max-w-[900px] mx-auto mt-4">
-            {liveCategories.map((cat) => {
+          <StaggerGrid
+            className="grid grid-cols-3 sm:grid-cols-6 gap-4 max-w-[900px] mx-auto mt-5"
+          >
+            {liveCategories.map((cat, idx) => {
               const isActive = activeCategory === cat.name;
+              const isHovered = hoveredCategoryIdx === idx;
+              const isAutoSpotlight =
+                hoveredCategoryIdx === null && !activeCategory && spotlightCategoryIdx === idx;
+              const isHighlighted = isActive || isHovered || isAutoSpotlight;
               const resolvedIconType = cat.iconType || inferCategoryIconType(cat);
+
               return (
                 <StaggerItem key={cat.id}>
                   <motion.button
-                    whileHover={{ y: -4 }}
-                    whileTap={{ scale: 0.96 }}
+                    type="button"
+                    onMouseEnter={() => setHoveredCategoryIdx(idx)}
+                    onMouseLeave={() => setHoveredCategoryIdx((cur) => (cur === idx ? null : cur))}
+                    onFocus={() => setHoveredCategoryIdx(idx)}
+                    onBlur={() => setHoveredCategoryIdx((cur) => (cur === idx ? null : cur))}
+                    animate={{
+                      y: isHighlighted ? -7 : [0, -3, 0],
+                      scale: isHighlighted ? 1.05 : 1,
+                    }}
+                    transition={
+                      isHighlighted
+                        ? { type: 'spring', stiffness: 320, damping: 20 }
+                        : {
+                            y: {
+                              duration: 3.1,
+                              repeat: Infinity,
+                              repeatType: 'mirror',
+                              ease: 'easeInOut',
+                              delay: idx * 0.28,
+                            },
+                            scale: { duration: 0.25 },
+                          }
+                    }
+                    whileHover={{
+                      y: -11,
+                      scale: 1.09,
+                      rotate: [-0.8, 0.8, 0],
+                      transition: {
+                        y: { type: 'spring', stiffness: 420, damping: 18 },
+                        scale: { type: 'spring', stiffness: 420, damping: 18 },
+                        rotate: { duration: 0.45, ease: 'easeInOut' },
+                      },
+                    }}
+                    whileTap={{ scale: 0.92 }}
                     onClick={() => openCategoryPage(cat.name)}
-                    className="group w-full flex flex-col items-center text-center cursor-pointer"
+                    className="group w-full flex flex-col items-center text-center cursor-pointer py-1.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#074d1b] rounded-2xl"
                   >
-                    <div
-                      className={`w-[74px] h-[74px] rounded-full bg-[#dde7df] flex items-center justify-center transition-all duration-300 group-hover:scale-108 group-hover:shadow-md overflow-hidden ${
-                        isActive ? 'ring-3 ring-[#074d1b] ring-offset-2' : ''
-                      }`}
-                    >
-                      {resolvedIconType === 'herbs-img' && cat.image ? (
-                        <img
-                          src={cat.image}
-                          alt={cat.name}
-                          className="w-full h-full object-cover scale-115 transition-transform duration-300 group-hover:scale-125"
+                    <div className="relative flex items-center justify-center">
+                      {/* Pulsing Sonar Ripple Wave on Spotlight / Hover */}
+                      {isHighlighted && (
+                        <motion.span
+                          key={`cat-sonar-${cat.id}-${isHovered ? 'hover' : 'auto'}`}
+                          aria-hidden="true"
+                          initial={{ scale: 0.92, opacity: 0.58 }}
+                          animate={{ scale: 1.44, opacity: 0 }}
+                          transition={{ duration: 1.55, repeat: Infinity, ease: 'easeOut' }}
+                          className="pointer-events-none absolute inset-0 rounded-full border-2 border-[#22c55e]/70 dark:border-[#facc15]/70"
                         />
-                      ) : (
-                        <CategoryIcon type={resolvedIconType} />
                       )}
+
+                      {/* Ambient Emerald-Gold Halo */}
+                      <span
+                        aria-hidden="true"
+                        className={`pointer-events-none absolute -inset-3 rounded-full bg-[radial-gradient(circle,rgba(22,163,74,0.38),rgba(250,204,21,0.18)_55%,transparent_76%)] blur-md transition-opacity duration-400 ${
+                          isHighlighted ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
+                        }`}
+                      />
+
+                      {/* Outer Clockwise Dashed Orbital Ring */}
+                      <span
+                        aria-hidden="true"
+                        className={`pointer-events-none absolute -inset-2 rounded-full border-[1.5px] border-dashed border-[#16a34a]/80 dark:border-[#facc15]/80 transition-all duration-350 motion-reduce:animate-none ${
+                          isHighlighted
+                            ? 'opacity-100 scale-100 animate-[spin_7s_linear_infinite]'
+                            : 'opacity-0 scale-90 group-hover:opacity-100 group-hover:scale-100 group-hover:animate-[spin_7s_linear_infinite]'
+                        }`}
+                      />
+
+                      {/* Inner Counter-Clockwise Dotted Gold-Emerald Ring */}
+                      <span
+                        aria-hidden="true"
+                        className={`pointer-events-none absolute -inset-3 rounded-full border border-dotted border-[#facc15]/80 dark:border-[#4ade80]/75 transition-all duration-400 motion-reduce:animate-none ${
+                          isHighlighted
+                            ? 'opacity-90 scale-100 animate-[spin_11s_linear_infinite_reverse]'
+                            : 'opacity-0 scale-75 group-hover:opacity-90 group-hover:scale-100 group-hover:animate-[spin_11s_linear_infinite_reverse]'
+                        }`}
+                      />
+
+                      {/* Orbiting Golden Spark Particles when Highlighted */}
+                      {isHighlighted && (
+                        <motion.span
+                          aria-hidden="true"
+                          animate={{ rotate: 360 }}
+                          transition={{ duration: 4.5, repeat: Infinity, ease: 'linear' }}
+                          className="pointer-events-none absolute -inset-2.5 rounded-full motion-reduce:hidden"
+                        >
+                          <span className="absolute -top-0.5 left-1/2 -translate-x-1/2 w-2 h-2 rounded-full bg-[#facc15] shadow-[0_0_8px_#facc15]" />
+                          <span className="absolute -bottom-0.5 left-1/2 -translate-x-1/2 w-1.5 h-1.5 rounded-full bg-[#4ade80] shadow-[0_0_8px_#4ade80]" />
+                        </motion.span>
+                      )}
+
+                      {/* Category Circle Emblem */}
+                      <div
+                        className={`relative w-[76px] h-[76px] rounded-full flex items-center justify-center overflow-hidden transition-all duration-400 ease-[cubic-bezier(0.22,1,0.36,1)] [--cat-badge-bg:#dde7df] dark:[--cat-badge-bg:#193324] ${
+                          isHighlighted
+                            ? 'bg-gradient-to-br from-[#0f5a2e] via-[#072d18] to-[#021209] text-[#facc15] [--cat-badge-bg:#072d18] ring-2 ring-[#facc15] ring-offset-2 ring-offset-white dark:ring-offset-[#0e1b14] shadow-[0_16px_34px_-6px_rgba(7,77,27,0.55)] scale-105'
+                            : 'bg-[#dde7df] dark:bg-[#193324] text-[#234d36] dark:text-[#b6e6c3] shadow-2xs group-hover:bg-gradient-to-br group-hover:from-[#0f5a2e] group-hover:via-[#072d18] group-hover:to-[#021209] group-hover:text-[#facc15] group-hover:[--cat-badge-bg:#072d18] group-hover:ring-2 group-hover:ring-[#facc15]/90 group-hover:ring-offset-2 group-hover:ring-offset-white dark:group-hover:ring-offset-[#0e1b14] group-hover:shadow-[0_16px_34px_-6px_rgba(7,77,27,0.55)] group-hover:scale-108'
+                        }`}
+                      >
+                        {resolvedIconType === 'herbs-img' && cat.image ? (
+                          <img
+                            src={cat.image}
+                            alt={cat.name}
+                            className={`w-full h-full object-cover transition-transform duration-450 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                              isHighlighted
+                                ? 'scale-128 rotate-3'
+                                : 'scale-115 group-hover:scale-130 group-hover:rotate-3'
+                            }`}
+                          />
+                        ) : (
+                          <motion.div
+                            animate={
+                              isHighlighted
+                                ? { scale: [1.08, 1.18, 1.1], rotate: [0, -6, 3, 0] }
+                                : { scale: 1, rotate: 0 }
+                            }
+                            transition={
+                              isHighlighted
+                                ? { duration: 1.4, repeat: Infinity, repeatType: 'mirror', ease: 'easeInOut' }
+                                : { duration: 0.28 }
+                            }
+                            className="relative z-10 flex items-center justify-center"
+                          >
+                            <CategoryIcon
+                              type={resolvedIconType}
+                              className={`w-11 h-11 text-current transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                                isHighlighted
+                                  ? 'drop-shadow-[0_0_8px_rgba(250,204,21,0.7)]'
+                                  : 'group-hover:scale-112 group-hover:-rotate-6'
+                              }`}
+                            />
+                          </motion.div>
+                        )}
+
+                        {/* Automatic & Hover Diagonal Glass Sheen Sweep */}
+                        {isHighlighted && (
+                          <motion.span
+                            key={`cat-sheen-${cat.id}-${isHovered ? 'hover' : spotlightCategoryIdx}`}
+                            aria-hidden="true"
+                            initial={{ x: '-140%', skewX: -24 }}
+                            animate={{ x: '280%', skewX: -24 }}
+                            transition={{ duration: 0.85, ease: 'easeInOut' }}
+                            className="pointer-events-none absolute inset-y-0 w-9 bg-gradient-to-r from-transparent via-white/50 to-transparent motion-reduce:hidden"
+                          />
+                        )}
+                      </div>
                     </div>
+
                     <span
-                      className={`mt-2 text-[11.5px] font-bold leading-tight transition-colors group-hover:text-[#074d1b] dark:group-hover:text-[#facc15] ${
-                        isActive ? 'text-[#074d1b] dark:text-[#facc15] underline' : 'text-gray-900 dark:text-gray-100'
+                      className={`mt-2.5 text-[11.5px] font-bold leading-tight transition-all duration-250 ${
+                        isHighlighted
+                          ? 'text-[#074d1b] dark:text-[#facc15] -translate-y-0.5'
+                          : 'text-gray-900 dark:text-gray-100 group-hover:text-[#074d1b] dark:group-hover:text-[#facc15]'
                       }`}
                     >
                       {cat.name}
                     </span>
+                    <span
+                      aria-hidden="true"
+                      className={`mt-1 h-[2.5px] rounded-full bg-gradient-to-r from-[#16a34a] via-[#22c55e] to-[#facc15] transition-all duration-350 ${
+                        isHighlighted
+                          ? 'w-11 opacity-100 shadow-[0_0_8px_rgba(34,197,94,0.45)]'
+                          : 'w-0 opacity-0 group-hover:w-11 group-hover:opacity-100'
+                      }`}
+                    />
                   </motion.button>
                 </StaggerItem>
               );
