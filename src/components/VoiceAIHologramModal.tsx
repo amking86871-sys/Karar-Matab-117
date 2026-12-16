@@ -78,6 +78,32 @@ function buildLocalCatalogFallback(
   };
 }
 
+function unlockSpeechSynthesis(): void {
+  if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+  try {
+    window.speechSynthesis.getVoices();
+    if (window.speechSynthesis.paused) {
+      window.speechSynthesis.resume();
+    }
+  } catch {
+    // ignore browser audio unlock errors
+  }
+}
+
+const VOICE_QUICK_PROMPTS_EN = [
+  'Best joint pain oil',
+  'Pure Himalayan Shilajit',
+  'Piles & gut relief',
+  'Immunity booster',
+];
+
+const VOICE_QUICK_PROMPTS_UR = [
+  'Jodon ke dard ka oil',
+  'Pure Shilajit dikhayein',
+  'Piles aur pait ka ilaj',
+  'Taqat aur immunity',
+];
+
 export const VoiceAIHologramModal: React.FC<VoiceAIHologramModalProps> = ({
   isOpen,
   mode = 'assistant',
@@ -287,7 +313,20 @@ export const VoiceAIHologramModal: React.FC<VoiceAIHologramModalProps> = ({
     };
   }, [isOpen, startRecording, stopRecording]);
 
+  // Close with Escape / Android TV back key
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isOpen, onClose]);
+
   const handleRestartListening = () => {
+    unlockSpeechSynthesis();
     if (thinkingTimerRef.current !== null) {
       window.clearTimeout(thinkingTimerRef.current);
       thinkingTimerRef.current = null;
@@ -337,14 +376,19 @@ export const VoiceAIHologramModal: React.FC<VoiceAIHologramModalProps> = ({
 
       // Measure real-time mic / synthetic speaking energy (0 -> 1)
       let audioEnergy = 0;
-      if (currentPhase === 'listening' && analyser && freqData) {
-        analyser.getByteFrequencyData(freqData);
-        let sum = 0;
-        const sampleCount = Math.min(freqData.length, 32);
-        for (let i = 0; i < sampleCount; i++) {
-          sum += freqData[i];
+      if (currentPhase === 'listening') {
+        if (analyser && freqData) {
+          analyser.getByteFrequencyData(freqData);
+          let sum = 0;
+          const sampleCount = Math.min(freqData.length, 32);
+          for (let i = 0; i < sampleCount; i++) {
+            sum += freqData[i];
+          }
+          audioEnergy = Math.min(1, (sum / (sampleCount * 255)) * 2.4);
+        } else {
+          // Android LCDs & kiosk browsers use native SpeechRecognition without dual mic lock
+          audioEnergy = 0.2 + 0.14 * Math.abs(Math.sin(elapsed * 4.2));
         }
-        audioEnergy = Math.min(1, (sum / (sampleCount * 255)) * 2.4);
       } else if (currentPhase === 'speaking') {
         audioEnergy =
           0.35 +
@@ -720,7 +764,7 @@ export const VoiceAIHologramModal: React.FC<VoiceAIHologramModalProps> = ({
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
           transition={{ duration: 0.24, ease: EASE_PREMIUM }}
-          className="fixed inset-0 z-[115] bg-[#01050d]/92 backdrop-blur-md flex items-center justify-center p-3 sm:p-5"
+          className="fixed inset-0 z-[115] bg-[#01050d]/92 backdrop-blur-md flex items-center justify-center p-2 sm:p-5 overflow-y-auto"
           role="dialog"
           aria-modal="true"
           aria-label="Karar Matab Holographic Voice AI"
@@ -730,23 +774,23 @@ export const VoiceAIHologramModal: React.FC<VoiceAIHologramModalProps> = ({
             animate={{ opacity: 1, scale: 1, y: 0 }}
             exit={{ opacity: 0, scale: 0.95, y: 12 }}
             transition={{ duration: 0.3, ease: EASE_PREMIUM }}
-            className="relative w-full max-w-[720px] max-h-[92vh] rounded-3xl bg-[#020816] border border-sky-400/45 shadow-[0_0_80px_rgba(14,165,233,0.35)] overflow-hidden flex flex-col"
+            className="relative w-full max-w-[720px] max-h-[94vh] max-h-[94dvh] rounded-3xl bg-[#020816] border border-sky-400/45 shadow-[0_0_80px_rgba(14,165,233,0.35)] overflow-y-auto overscroll-contain flex flex-col"
           >
             {/* Top HUD Header */}
-            <div className="relative z-10 flex items-center justify-between gap-2 px-4 sm:px-5 py-3 bg-[#031024]/90 border-b border-sky-400/25">
+            <div className="relative z-10 flex items-center justify-between gap-2 px-3.5 sm:px-5 py-2.5 sm:py-3 bg-[#031024]/95 border-b border-sky-400/25 shrink-0">
               <div className="flex items-center gap-2.5 min-w-0">
-                <span className="w-8 h-8 rounded-xl bg-sky-500/20 border border-sky-400/45 text-sky-300 flex items-center justify-center shrink-0">
+                <span className="w-9 h-9 rounded-xl bg-sky-500/20 border border-sky-400/45 text-sky-300 flex items-center justify-center shrink-0">
                   <Sparkles className="w-4 h-4" />
                 </span>
                 <div className="min-w-0 leading-tight">
                   <h2 className="font-display font-extrabold text-sm sm:text-base text-white tracking-wide truncate">
                     KARAR HIKMAT VOICE AI
                   </h2>
-                  <p className="text-[10.5px] font-semibold text-sky-300/80 truncate">
+                  <p className="text-[11px] font-semibold text-sky-300/80 truncate">
                     {phase === 'listening'
                       ? isRecording
-                        ? 'Listening to your voice… speak your question or remedy'
-                        : 'Ready — tap Mic or type below'
+                        ? 'Listening to your voice… speak or tap a prompt'
+                        : 'Ready — tap Mic, Quick Prompt, or type below'
                       : phase === 'thinking'
                       ? 'Scanning Herbal Knowledge Base…'
                       : 'Voice Response Ready'}
@@ -758,6 +802,7 @@ export const VoiceAIHologramModal: React.FC<VoiceAIHologramModalProps> = ({
                 <button
                   type="button"
                   onClick={() => {
+                    unlockSpeechSynthesis();
                     const nextMuted = !isMuted;
                     setIsMuted(nextMuted);
                     if (nextMuted) {
@@ -768,7 +813,7 @@ export const VoiceAIHologramModal: React.FC<VoiceAIHologramModalProps> = ({
                   }}
                   title={isMuted ? 'Unmute AI voice' : 'Mute AI voice'}
                   aria-label={isMuted ? 'Unmute AI voice' : 'Mute AI voice'}
-                  className="w-8 h-8 rounded-xl bg-sky-500/15 hover:bg-sky-500/30 border border-sky-400/30 text-sky-200 flex items-center justify-center cursor-pointer transition-colors"
+                  className="min-w-[44px] min-h-[44px] rounded-xl bg-sky-500/15 hover:bg-sky-500/30 border border-sky-400/30 text-sky-200 flex items-center justify-center cursor-pointer transition-colors"
                 >
                   {isMuted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
                 </button>
@@ -776,7 +821,7 @@ export const VoiceAIHologramModal: React.FC<VoiceAIHologramModalProps> = ({
                   type="button"
                   onClick={onClose}
                   aria-label="Close Voice AI"
-                  className="w-8 h-8 rounded-xl bg-white/10 hover:bg-white/20 text-white flex items-center justify-center cursor-pointer transition-colors"
+                  className="min-w-[44px] min-h-[44px] rounded-xl bg-white/10 hover:bg-white/20 text-white flex items-center justify-center cursor-pointer transition-colors"
                 >
                   <X className="w-4 h-4" />
                 </button>
@@ -784,7 +829,7 @@ export const VoiceAIHologramModal: React.FC<VoiceAIHologramModalProps> = ({
             </div>
 
             {/* Center 3D Holographic Canvas Stage */}
-            <div className="relative h-[265px] sm:h-[310px] w-full bg-[#01050d] overflow-hidden shrink-0">
+            <div className="relative h-[clamp(175px,35vh,300px)] w-full bg-[#01050d] overflow-hidden shrink-0">
               <canvas
                 ref={canvasRef}
                 className="absolute inset-0 w-full h-full pointer-events-none"
@@ -827,7 +872,7 @@ export const VoiceAIHologramModal: React.FC<VoiceAIHologramModalProps> = ({
 
             {/* AI Response + Product Matches (when Speaking) */}
             {(replyText || suggestedProducts.length > 0) && (
-              <div className="px-4 sm:px-5 py-3 bg-[#041226] border-t border-sky-400/25 overflow-y-auto max-h-[195px] space-y-2.5">
+              <div className="px-3.5 sm:px-5 py-3 bg-[#041226] border-t border-sky-400/25 overflow-y-auto max-h-[195px] space-y-2.5 shrink-0">
                 {replyText && (
                   <div className="flex items-start justify-between gap-3">
                     <p className="text-xs sm:text-[13px] text-sky-50 leading-relaxed">
@@ -835,8 +880,11 @@ export const VoiceAIHologramModal: React.FC<VoiceAIHologramModalProps> = ({
                     </p>
                     <button
                       type="button"
-                      onClick={() => speakText(replyText)}
-                      className="shrink-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-sky-500/20 hover:bg-sky-500/35 border border-sky-400/40 text-[11px] font-bold text-sky-200 cursor-pointer"
+                      onClick={() => {
+                        unlockSpeechSynthesis();
+                        speakText(replyText);
+                      }}
+                      className="shrink-0 inline-flex items-center gap-1.5 min-h-[38px] px-3 py-1.5 rounded-lg bg-sky-500/20 hover:bg-sky-500/35 border border-sky-400/40 text-xs font-bold text-sky-200 cursor-pointer"
                     >
                       <Volume2 className="w-3.5 h-3.5" />
                       <span>Replay</span>
@@ -871,9 +919,10 @@ export const VoiceAIHologramModal: React.FC<VoiceAIHologramModalProps> = ({
                                 onOpenProduct(prod);
                               }}
                               title="View product"
-                              className="p-1.5 rounded-lg bg-sky-500/20 hover:bg-sky-500/35 text-sky-200 cursor-pointer"
+                              aria-label={`View ${prod.name}`}
+                              className="min-w-[38px] min-h-[38px] rounded-lg bg-sky-500/20 hover:bg-sky-500/35 text-sky-200 flex items-center justify-center cursor-pointer"
                             >
-                              <Eye className="w-3.5 h-3.5" />
+                              <Eye className="w-4 h-4" />
                             </button>
                           )}
                           {onAddToCart && (
@@ -881,9 +930,10 @@ export const VoiceAIHologramModal: React.FC<VoiceAIHologramModalProps> = ({
                               type="button"
                               onClick={() => onAddToCart(prod)}
                               title="Add to cart"
-                              className="p-1.5 rounded-lg bg-[#16a34a] hover:bg-[#15803d] text-white cursor-pointer"
+                              aria-label={`Add ${prod.name} to cart`}
+                              className="min-w-[38px] min-h-[38px] rounded-lg bg-[#16a34a] hover:bg-[#15803d] text-white flex items-center justify-center cursor-pointer"
                             >
-                              <ShoppingCart className="w-3.5 h-3.5" />
+                              <ShoppingCart className="w-4 h-4" />
                             </button>
                           )}
                         </div>
@@ -894,11 +944,30 @@ export const VoiceAIHologramModal: React.FC<VoiceAIHologramModalProps> = ({
               </div>
             )}
 
+            {/* Quick Tap Prompts for Android TVs / Touch LCD Kiosks Without Microphone */}
+            <div className="px-3.5 sm:px-5 py-2 bg-[#020c1c] border-t border-sky-400/20 flex items-center gap-1.5 overflow-x-auto shrink-0">
+              {(language === 'ur' ? VOICE_QUICK_PROMPTS_UR : VOICE_QUICK_PROMPTS_EN).map((prompt) => (
+                <button
+                  key={prompt}
+                  type="button"
+                  disabled={phase === 'thinking'}
+                  onClick={() => {
+                    unlockSpeechSynthesis();
+                    void runVoiceQuery(prompt);
+                  }}
+                  className="shrink-0 min-h-[38px] px-3 py-1.5 rounded-xl bg-sky-500/15 hover:bg-sky-500/30 active:scale-[0.97] border border-sky-400/30 text-[11px] font-bold text-sky-100 cursor-pointer transition-all disabled:opacity-45"
+                >
+                  {prompt}
+                </button>
+              ))}
+            </div>
+
             {/* Bottom Controls: Live Mic Toggle + Quick Ask Input */}
             <div className="p-3 sm:px-5 sm:py-3.5 bg-[#030e20] border-t border-sky-400/25 flex flex-wrap items-center gap-2 shrink-0">
               <button
                 type="button"
                 onClick={() => {
+                  unlockSpeechSynthesis();
                   if (isRecording) {
                     if (activeTranscript) {
                       void runVoiceQuery(activeTranscript);
@@ -909,7 +978,7 @@ export const VoiceAIHologramModal: React.FC<VoiceAIHologramModalProps> = ({
                     handleRestartListening();
                   }
                 }}
-                className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-extrabold cursor-pointer transition-all shrink-0 ${
+                className={`inline-flex items-center justify-center gap-2 min-h-[44px] px-4 py-2 rounded-xl text-xs font-extrabold cursor-pointer transition-all shrink-0 ${
                   isRecording
                     ? 'bg-sky-500 hover:bg-sky-400 text-[#020816] shadow-[0_0_24px_rgba(56,189,248,0.6)]'
                     : 'bg-sky-500/20 hover:bg-sky-500/35 border border-sky-400/45 text-sky-100'
@@ -931,6 +1000,7 @@ export const VoiceAIHologramModal: React.FC<VoiceAIHologramModalProps> = ({
               <form
                 onSubmit={(e) => {
                   e.preventDefault();
+                  unlockSpeechSynthesis();
                   if (manualInput.trim()) {
                     const q = manualInput.trim();
                     setManualInput('');
@@ -948,13 +1018,13 @@ export const VoiceAIHologramModal: React.FC<VoiceAIHologramModalProps> = ({
                       ? 'Or type remedy to scan with AI…'
                       : 'Or type question to hear AI answer…'
                   }
-                  className="flex-1 min-w-0 bg-[#07172e] border border-sky-400/30 rounded-xl px-3 py-2 text-xs text-white placeholder-sky-300/50 focus:outline-none focus:border-sky-300"
+                  className="flex-1 min-w-0 min-h-[44px] bg-[#07172e] border border-sky-400/30 rounded-xl px-3 py-2 text-xs sm:text-sm text-white placeholder-sky-300/50 focus:outline-none focus:border-sky-300"
                 />
                 <button
                   type="submit"
                   disabled={!manualInput.trim() || phase === 'thinking'}
                   aria-label="Send to Voice AI"
-                  className="w-9 h-9 rounded-xl bg-sky-500 hover:bg-sky-400 disabled:opacity-45 text-[#020816] flex items-center justify-center shrink-0 cursor-pointer transition-colors"
+                  className="min-w-[44px] min-h-[44px] rounded-xl bg-sky-500 hover:bg-sky-400 disabled:opacity-45 text-[#020816] flex items-center justify-center shrink-0 cursor-pointer transition-colors"
                 >
                   <Send className="w-4 h-4" />
                 </button>

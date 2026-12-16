@@ -291,7 +291,7 @@ export function OnlineOrderModal({
             animate={{ opacity: 1, scale: 1, y: 0 }}
             exit={{ opacity: 0, scale: 0.95, y: 10 }}
             transition={{ duration: 0.26, ease: EASE_PREMIUM }}
-            className="bg-white dark:bg-[#0e1b14] rounded-2xl max-w-md w-full overflow-hidden shadow-2xl border border-gray-200 dark:border-emerald-900 max-h-[92vh] flex flex-col"
+            className="bg-white dark:bg-[#0e1b14] rounded-2xl max-w-md w-full overflow-hidden shadow-2xl border border-gray-200 dark:border-emerald-900 max-h-[94vh] max-h-[94dvh] flex flex-col"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="bg-[#054223] text-white px-5 py-4 flex items-center justify-between shrink-0">

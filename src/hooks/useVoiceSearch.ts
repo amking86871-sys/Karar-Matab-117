@@ -88,38 +88,49 @@ export function useVoiceSearch({ lang = 'en', onTranscript }: UseVoiceSearchOpti
     setInterimTranscript('');
     setIsRecording(true);
 
-    // 1. Capture live microphone stream for real-time AnalyserNode waveform bars
-    try {
-      if (navigator.mediaDevices?.getUserMedia) {
-        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-        mediaStreamRef.current = stream;
-        const AudioCtx =
-          window.AudioContext ||
-          (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-        if (AudioCtx) {
-          const ctx = new AudioCtx();
-          const source = ctx.createMediaStreamSource(stream);
-          const node = ctx.createAnalyser();
-          node.fftSize = 128;
-          node.smoothingTimeConstant = 0.78;
-          source.connect(node);
-          audioCtxRef.current = ctx;
-          setAnalyser(node);
-        }
-      }
-    } catch {
-      // Mic permission declined or unavailable; visualizer seamlessly runs harmonic fallback
-    }
-
-    // 2. Start SpeechRecognition for live voice-to-search transcription
     const win = window as unknown as {
       SpeechRecognition?: SpeechRecognitionCtor;
       webkitSpeechRecognition?: SpeechRecognitionCtor;
     };
     const SpeechCtor = win.SpeechRecognition || win.webkitSpeechRecognition;
+    const isAndroid =
+      typeof navigator !== 'undefined' && /Android/i.test(navigator.userAgent || '');
 
+    // 1. Capture live microphone stream for real-time AnalyserNode waveform bars.
+    // On Android, holding getUserMedia simultaneously often locks the hardware mic
+    // and causes SpeechRecognition to fail with audio-capture; skip getUserMedia
+    // when SpeechRecognition is available on Android so voice transcription works reliably.
+    if (!(isAndroid && SpeechCtor)) {
+      try {
+        if (navigator.mediaDevices?.getUserMedia) {
+          const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+          mediaStreamRef.current = stream;
+          const AudioCtx =
+            window.AudioContext ||
+            (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+          if (AudioCtx) {
+            const ctx = new AudioCtx();
+            if (ctx.state === 'suspended') {
+              void ctx.resume().catch(() => {});
+            }
+            const source = ctx.createMediaStreamSource(stream);
+            const node = ctx.createAnalyser();
+            node.fftSize = 128;
+            node.smoothingTimeConstant = 0.78;
+            source.connect(node);
+            audioCtxRef.current = ctx;
+            setAnalyser(node);
+          }
+        }
+      } catch {
+        // Mic permission declined or unavailable; visualizer seamlessly runs harmonic fallback
+      }
+    }
+
+    // 2. Start SpeechRecognition for live voice-to-search transcription
     if (!SpeechCtor) {
-      setVoiceNote('Live wave active — speak or tap Stop when finished.');
+      setVoiceNote('Mic not supported on this browser — tap a quick prompt or type below.');
+      setIsRecording(false);
       return;
     }
 
@@ -151,9 +162,11 @@ export function useVoiceSearch({ lang = 'en', onTranscript }: UseVoiceSearchOpti
 
       recog.onerror = (ev) => {
         if (ev?.error === 'not-allowed' || ev?.error === 'service-not-allowed') {
-          setVoiceNote('Microphone access blocked. Allow mic permission or type your search.');
+          setVoiceNote('Microphone permission blocked — allow mic or tap a quick prompt below.');
+        } else if (ev?.error === 'audio-capture') {
+          setVoiceNote('No microphone detected on this LCD — tap a quick prompt or type below.');
         } else if (ev?.error && ev.error !== 'aborted' && ev.error !== 'no-speech') {
-          setVoiceNote('Could not transcribe speech. Try speaking closer or typing.');
+          setVoiceNote('Voice recognition unavailable — tap a quick prompt or type below.');
         }
         cleanupAudio();
         setIsRecording(false);
@@ -168,7 +181,8 @@ export function useVoiceSearch({ lang = 'en', onTranscript }: UseVoiceSearchOpti
 
       recog.start();
     } catch {
-      setVoiceNote('Could not start speech recognition in this browser.');
+      setVoiceNote('Tap Speak Again or choose a quick prompt below.');
+      setIsRecording(false);
     }
   }, [cleanupAudio, lang, stopRecording]);
 

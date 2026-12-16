@@ -162,8 +162,22 @@ export function CategoryLogoSplash({ category, onSkip }: CategoryLogoSplashProps
           ctx.fillStyle = grad;
           ctx.shadowColor = s.hue === 'violet' ? '#818cf8' : '#22c55e';
           ctx.shadowBlur = 22;
+          const rx = -s.width * 0.5;
+          const ry = -s.height * 0.5;
+          const rw = s.width;
+          const rh = s.height;
+          const rad = Math.min(s.height * 0.5, rw * 0.5, rh * 0.5);
           ctx.beginPath();
-          ctx.roundRect(-s.width * 0.5, -s.height * 0.5, s.width, s.height, s.height * 0.5);
+          ctx.moveTo(rx + rad, ry);
+          ctx.lineTo(rx + rw - rad, ry);
+          ctx.quadraticCurveTo(rx + rw, ry, rx + rw, ry + rad);
+          ctx.lineTo(rx + rw, ry + rh - rad);
+          ctx.quadraticCurveTo(rx + rw, ry + rh, rx + rw - rad, ry + rh);
+          ctx.lineTo(rx + rad, ry + rh);
+          ctx.quadraticCurveTo(rx, ry + rh, rx, ry + rh - rad);
+          ctx.lineTo(rx, ry + rad);
+          ctx.quadraticCurveTo(rx, ry, rx + rad, ry);
+          ctx.closePath();
           ctx.fill();
 
           ctx.strokeStyle = 'rgba(255, 255, 255, 0.42)';
