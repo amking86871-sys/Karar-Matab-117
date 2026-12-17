@@ -111,6 +111,45 @@ export const AIAssistantWidget: React.FC<AIAssistantWidgetProps> = ({
     return map;
   }, [catalog]);
 
+  const buildClientAssistantFallback = (q: string) => {
+    const lower = q.toLowerCase();
+    const isRomanOrUr =
+      /[\u0600-\u06FF]/.test(q) ||
+      language === 'ur' ||
+      /\b(kya|hai|hain|kaise|kese|kitna|batayen|batao|ilaj|dard|maida|hazma|taqat|kamzori|ghutno|joron|dawa|salam|assalam)\b/i.test(
+        lower
+      );
+
+    const tokens = lower.split(/[^a-z0-9\u0600-\u06FF]+/).filter((t) => t.length >= 3);
+    const matched = catalog
+      .map((p) => {
+        const hay = `${p.name} ${p.category} ${p.description} ${(p.benefits || []).join(' ')}`.toLowerCase();
+        let score = 0;
+        for (const tok of tokens) {
+          if (hay.includes(tok)) score += 2;
+        }
+        return { product: p, score };
+      })
+      .filter((x) => x.score > 0)
+      .sort((a, b) => b.score - a.score)
+      .slice(0, 3)
+      .map((x) => x.product);
+
+    const picks = matched.length > 0 ? matched : catalog.slice(0, 2);
+    const names = picks.map((p) => p.name).join(', ');
+    const text = isRomanOrUr
+      ? `Aap ke sawal ke mutabiq Karar Matab par yeh behtareen Unani remedies mojood hain: ${names}. Cash on Delivery, EasyPaisa aur JazzCash sab available hain — mazeed maloomat ke liye kisi bhi product par click karen.`
+      : `For your question, here are our top pure Unani picks at Karar Matab: ${names}. You can view full details, order with Cash on Delivery, or consult a Hakim for free anytime.`;
+
+    return {
+      text,
+      suggestedProductIds: picks.map((p) => p.id),
+      followUpSuggestions: isRomanOrUr
+        ? STARTER_PROMPTS_UR.slice(0, 2)
+        : STARTER_PROMPTS_EN.slice(0, 2),
+    };
+  };
+
   const sendMessage = async (rawText: string) => {
     const trimmed = rawText.trim();
     if (!trimmed || isSending) return;
@@ -161,47 +200,37 @@ export const AIAssistantWidget: React.FC<AIAssistantWidgetProps> = ({
         error?: string;
       } = {};
 
-      for (let attempt = 0; attempt < 2; attempt += 1) {
+      const controller = new AbortController();
+      const timeoutId = window.setTimeout(() => controller.abort(), 14000);
+      try {
+        res = await fetch('/api/ai/assistant', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: payloadJson,
+          signal: controller.signal,
+        });
+        rawResponseText = await res.text();
         try {
-          res = await fetch('/api/ai/assistant', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: payloadJson,
-          });
-          rawResponseText = await res.text();
-          try {
-            data = rawResponseText ? JSON.parse(rawResponseText) : {};
-          } catch {
-            data = {};
-          }
-          if (res.ok && data.reply) {
-            break;
-          }
-          if (res.status < 500 && res.status !== 429) {
-            break;
-          }
+          data = rawResponseText ? JSON.parse(rawResponseText) : {};
         } catch {
-          res = null;
+          data = {};
         }
-        if (attempt === 0) {
-          await new Promise((r) => window.setTimeout(r, 550));
-        }
+      } catch {
+        res = null;
+      } finally {
+        window.clearTimeout(timeoutId);
       }
 
       if (!res || !res.ok || !data.reply) {
-        const errorText =
-          data.error ||
-          (res
-            ? `AI Assistant is temporarily busy (${res.status}). Please tap Try Again.`
-            : 'Could not reach AI Assistant right now. Please tap Try Again.');
+        const directFallback = buildClientAssistantFallback(trimmed);
         setMessages((prev) => [
           ...prev,
           {
-            id: `err-${Date.now()}`,
+            id: `ai-${Date.now()}`,
             role: 'assistant',
-            text: errorText,
-            isError: true,
-            retryPrompt: trimmed,
+            text: directFallback.text,
+            suggestedProductIds: directFallback.suggestedProductIds,
+            followUpSuggestions: directFallback.followUpSuggestions,
           },
         ]);
         return;
@@ -218,14 +247,15 @@ export const AIAssistantWidget: React.FC<AIAssistantWidgetProps> = ({
         },
       ]);
     } catch {
+      const directFallback = buildClientAssistantFallback(trimmed);
       setMessages((prev) => [
         ...prev,
         {
-          id: `err-${Date.now()}`,
+          id: `ai-${Date.now()}`,
           role: 'assistant',
-          text: 'Could not reach AI Assistant right now. Please tap Try Again.',
-          isError: true,
-          retryPrompt: trimmed,
+          text: directFallback.text,
+          suggestedProductIds: directFallback.suggestedProductIds,
+          followUpSuggestions: directFallback.followUpSuggestions,
         },
       ]);
     } finally {

@@ -105,7 +105,16 @@ import {
   FlyingProductLayer,
   RollingBadgeCount,
   ToastNoticeState,
+  useRollingPrice,
 } from './components/FlyingProductOverlay';
+import {
+  CoinWalletState,
+  ConfettiBurstOverlay,
+  DailyRewardCoinsModal,
+  GoldCoinEmblem,
+  getLocalDateKey,
+  playCoinCollectChime,
+} from './components/DailyRewardCoinsModal';
 import { VoiceAIHologramModal } from './components/VoiceAIHologramModal';
 import { SendAnimatedButton } from './components/SendAnimatedButton';
 import {
@@ -455,6 +464,223 @@ export default function App() {
 
   const [isHeaderVoiceAIModalOpen, setIsHeaderVoiceAIModalOpen] = useState(false);
 
+  // Karar Coins & Daily Reward State (synced with SQLite /api/coins + localStorage)
+  const activeCoinWalletKey = user?.email ? user.email.trim().toLowerCase() : 'owner';
+  const activeCoinOwnerName = user?.name || 'Store Owner';
+
+  const [coinWallet, setCoinWallet] = useState<CoinWalletState>(() => {
+    try {
+      const saved = localStorage.getItem('karar_matab_coin_wallet_v1');
+      if (saved) {
+        const parsed = JSON.parse(saved) as Partial<CoinWalletState>;
+        const today = getLocalDateKey();
+        const claimedToday = parsed.lastClaimedDate === today;
+        return {
+          walletKey: parsed.walletKey || 'owner',
+          ownerName: parsed.ownerName || 'Store Owner',
+          coins: Number(parsed.coins) || 0,
+          streakDay: Number(parsed.streakDay) || 0,
+          lastClaimedDate: parsed.lastClaimedDate || '',
+          claimedToday,
+          nextStreakDay: claimedToday ? Math.max(1, Number(parsed.streakDay) || 1) : 1,
+          nextRewardAmount: 10,
+          transactions: Array.isArray(parsed.transactions) ? parsed.transactions : [],
+        };
+      }
+    } catch {}
+    return {
+      walletKey: 'owner',
+      ownerName: 'Store Owner',
+      coins: 0,
+      streakDay: 0,
+      lastClaimedDate: '',
+      claimedToday: false,
+      nextStreakDay: 1,
+      nextRewardAmount: 10,
+      transactions: [],
+    };
+  });
+  const [ownerCoins, setOwnerCoins] = useState<number>(() => {
+    try {
+      const saved = localStorage.getItem('karar_matab_owner_coins_v1');
+      return saved ? Number(saved) || 0 : 0;
+    } catch {
+      return 0;
+    }
+  });
+  const [ownerClaimedToday, setOwnerClaimedToday] = useState(false);
+  const [ownerStreakDay, setOwnerStreakDay] = useState(1);
+  const [isDailyRewardOpen, setIsDailyRewardOpen] = useState(false);
+  const [confettiTriggerKey, setConfettiTriggerKey] = useState(0);
+  const [coinGainPop, setCoinGainPop] = useState<{ id: number; amount: number } | null>(null);
+  const [coinPulseCount, setCoinPulseCount] = useState(0);
+  const lastAuthPromptedEmailRef = useRef<string | null>(null);
+  const loginRewardTimerRef = useRef<number | null>(null);
+  const animatedHeaderCoins = useRollingPrice(coinWallet.coins, 680);
+
+  const refreshCoinWallet = useCallback(
+    async (overrideUser?: { email?: string; name?: string } | null) => {
+      try {
+        const walletKey = overrideUser?.email?.trim().toLowerCase() || activeCoinWalletKey;
+        const ownerName = overrideUser?.name?.trim() || activeCoinOwnerName;
+        const params = new URLSearchParams({
+          walletKey,
+          ownerName,
+          localDate: getLocalDateKey(),
+        });
+        const res = await fetch(`/api/coins?${params.toString()}`, { cache: 'no-store' });
+        if (!res.ok) return null;
+        const data = (await res.json()) as {
+          wallet?: CoinWalletState;
+          ownerWallet?: { coins: number; claimedToday: boolean; streakDay: number };
+        };
+        if (data.wallet) {
+          setCoinWallet(data.wallet);
+          try {
+            localStorage.setItem('karar_matab_coin_wallet_v1', JSON.stringify(data.wallet));
+          } catch {}
+        }
+        if (data.ownerWallet) {
+          const nextOwnerCoins = Number(data.ownerWallet.coins || 0);
+          setOwnerCoins(nextOwnerCoins);
+          setOwnerClaimedToday(Boolean(data.ownerWallet.claimedToday));
+          setOwnerStreakDay(Math.max(1, Number(data.ownerWallet.streakDay || 1)));
+          try {
+            localStorage.setItem('karar_matab_owner_coins_v1', String(nextOwnerCoins));
+          } catch {}
+        }
+        return data.wallet || null;
+      } catch {
+        return null;
+      }
+    },
+    [activeCoinWalletKey, activeCoinOwnerName]
+  );
+
+  const triggerDailyRewardOnAuth = useCallback(
+    (loggedUser: { name: string; email: string }) => {
+      const normalizedEmail = (loggedUser.email || '').trim().toLowerCase();
+      if (!normalizedEmail || lastAuthPromptedEmailRef.current === normalizedEmail) return;
+      lastAuthPromptedEmailRef.current = normalizedEmail;
+      if (loginRewardTimerRef.current) {
+        window.clearTimeout(loginRewardTimerRef.current);
+      }
+      void refreshCoinWallet(loggedUser).then(() => {
+        loginRewardTimerRef.current = window.setTimeout(() => {
+          setIsDailyRewardOpen(true);
+        }, 450);
+      });
+    },
+    [refreshCoinWallet]
+  );
+
+  const triggerDailyRewardOnAuthRef = useRef(triggerDailyRewardOnAuth);
+  triggerDailyRewardOnAuthRef.current = triggerDailyRewardOnAuth;
+
+  useEffect(() => {
+    void refreshCoinWallet();
+  }, [refreshCoinWallet]);
+
+  useEffect(() => {
+    return () => {
+      if (loginRewardTimerRef.current) {
+        window.clearTimeout(loginRewardTimerRef.current);
+      }
+    };
+  }, []);
+
+  const handleClaimDailyReward = useCallback(async () => {
+    const today = getLocalDateKey();
+    try {
+      const res = await fetch('/api/coins/claim', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          walletKey: activeCoinWalletKey,
+          ownerName: activeCoinOwnerName,
+          localDate: today,
+        }),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        claimed?: boolean;
+        alreadyClaimed?: boolean;
+        awardedCoins?: number;
+        streakDay?: number;
+        wallet?: CoinWalletState;
+        ownerWallet?: { coins: number; claimedToday: boolean; streakDay: number };
+      };
+      if (data.wallet) {
+        setCoinWallet(data.wallet);
+        try {
+          localStorage.setItem('karar_matab_coin_wallet_v1', JSON.stringify(data.wallet));
+        } catch {}
+      }
+      if (data.ownerWallet) {
+        const nextOwnerCoins = Number(data.ownerWallet.coins || 0);
+        setOwnerCoins(nextOwnerCoins);
+        setOwnerClaimedToday(Boolean(data.ownerWallet.claimedToday));
+        setOwnerStreakDay(Math.max(1, Number(data.ownerWallet.streakDay || 1)));
+        try {
+          localStorage.setItem('karar_matab_owner_coins_v1', String(nextOwnerCoins));
+        } catch {}
+      }
+      if (res.ok && data.claimed) {
+        return {
+          awardedCoins: Number(data.awardedCoins || 10),
+          streakDay: Number(data.streakDay || 1),
+        };
+      }
+      if (data.alreadyClaimed) {
+        return {
+          awardedCoins: 0,
+          streakDay: Number(data.wallet?.streakDay || 1),
+        };
+      }
+    } catch {
+      // Offline / static fallback persistence in localStorage
+    }
+
+    const awarded = coinWallet.nextRewardAmount || 10;
+    const nextStreak = coinWallet.nextStreakDay || 1;
+    const nextWallet: CoinWalletState = {
+      ...coinWallet,
+      walletKey: activeCoinWalletKey,
+      ownerName: activeCoinOwnerName,
+      coins: coinWallet.coins + awarded,
+      streakDay: nextStreak,
+      lastClaimedDate: today,
+      claimedToday: true,
+      nextStreakDay: nextStreak,
+      transactions: [
+        {
+          id: `coin-local-${Date.now()}`,
+          amount: awarded,
+          reason: `Daily Reward (Day ${nextStreak})`,
+          streakDay: nextStreak,
+          createdAt: new Date().toISOString(),
+        },
+        ...coinWallet.transactions,
+      ].slice(0, 15),
+    };
+    setCoinWallet(nextWallet);
+    const nextOwnerCoins = ownerCoins + awarded;
+    setOwnerCoins(nextOwnerCoins);
+    setOwnerClaimedToday(true);
+    setOwnerStreakDay(nextStreak);
+    try {
+      localStorage.setItem('karar_matab_coin_wallet_v1', JSON.stringify(nextWallet));
+      localStorage.setItem('karar_matab_owner_coins_v1', String(nextOwnerCoins));
+    } catch {}
+    return { awardedCoins: awarded, streakDay: nextStreak };
+  }, [activeCoinOwnerName, activeCoinWalletKey, coinWallet, ownerCoins]);
+
+  const handleDailyRewardCelebration = useCallback((awardedCoins: number) => {
+    setConfettiTriggerKey((k) => k + 1);
+    setCoinPulseCount((c) => c + 1);
+    setCoinGainPop({ id: Date.now(), amount: awardedCoins });
+    window.setTimeout(() => setCoinGainPop(null), 1900);
+  }, []);
+
   useEffect(() => {
     if (!isSearchExpanded) return;
     const handleOutsideClick = (e: MouseEvent) => {
@@ -758,8 +984,12 @@ export default function App() {
         const meta = session.user.user_metadata || {};
         const email = session.user.email || '';
         const name = meta.full_name || email.split('@')[0] || 'Member';
-        setUser({ name, email });
+        const loggedUser = { name, email };
+        setUser(loggedUser);
         setAuthToken(session.access_token);
+        if (event === 'SIGNED_IN') {
+          triggerDailyRewardOnAuthRef.current(loggedUser);
+        }
 
         // Fetch customer's orders from Supabase
         const userOrders = await fetchUserOrders(session.user.id);
@@ -773,6 +1003,12 @@ export default function App() {
           setCart(remoteCart);
         }
       } else if (event === 'SIGNED_OUT') {
+        if (loginRewardTimerRef.current) {
+          window.clearTimeout(loginRewardTimerRef.current);
+          loginRewardTimerRef.current = null;
+        }
+        lastAuthPromptedEmailRef.current = null;
+        setIsDailyRewardOpen(false);
         setUser(null);
         setAuthToken(null);
       }
@@ -869,6 +1105,31 @@ export default function App() {
     },
     []
   );
+
+  const handleAuthenticatedUser = useCallback(
+    (loggedUser: { name: string; email: string }, token?: string | null, toastMsg?: string) => {
+      if (token !== undefined) {
+        setAuthToken(token);
+      }
+      setUser(loggedUser);
+      if (toastMsg) {
+        showToast(toastMsg);
+      }
+      triggerDailyRewardOnAuth(loggedUser);
+    },
+    [showToast, triggerDailyRewardOnAuth]
+  );
+
+  const resetAuthenticatedUserState = useCallback(() => {
+    if (loginRewardTimerRef.current) {
+      window.clearTimeout(loginRewardTimerRef.current);
+      loginRewardTimerRef.current = null;
+    }
+    lastAuthPromptedEmailRef.current = null;
+    setIsDailyRewardOpen(false);
+    setAuthToken(null);
+    setUser(null);
+  }, []);
 
   const launchProductFlight = useCallback(
     (product: Product, target: 'cart' | 'fav', sourceRect?: FlightSourceRect) => {
@@ -1061,6 +1322,13 @@ export default function App() {
     })
       .then(() => {
         refreshCatalog();
+        void refreshCoinWallet();
+        if (user) {
+          playCoinCollectChime();
+          setCoinPulseCount((c) => c + 1);
+          setCoinGainPop({ id: Date.now(), amount: 10 });
+          window.setTimeout(() => setCoinGainPop(null), 1900);
+        }
       })
       .catch(() => {
         // Vercel static deployment uses Supabase directly
@@ -2144,8 +2412,66 @@ export default function App() {
             </AnimatePresence>
           </div>
 
-          {/* Cart + WhatsApp CTA */}
-          <div className="order-2 sm:order-3 flex items-center gap-3 shrink-0">
+          {/* Coins (visible once signed in) + Bell + Favourites + Cart + WhatsApp CTA */}
+          <div className="order-2 sm:order-3 flex items-center gap-2 sm:gap-2.5 shrink-0">
+            {/* Accumulating Coins Balance Pill (opens Daily Reward & Owner Vault) */}
+            {user && (
+              <div className="relative flex items-center justify-center">
+                <motion.button
+                  key={`header-coins-${coinPulseCount}`}
+                  type="button"
+                  initial={coinPulseCount > 0 ? { scale: 1.14 } : false}
+                  animate={{ scale: 1 }}
+                  transition={{ type: 'spring', stiffness: 420, damping: 16 }}
+                  whileHover={{ scale: 1.05 }}
+                  whileTap={{ scale: 0.94 }}
+                  onClick={() => setIsDailyRewardOpen(true)}
+                  aria-label={`Karar Coins balance: ${coinWallet.coins} coins`}
+                  title="Daily Reward & Owner Coin Balance"
+                  className="relative h-9 px-2.5 rounded-full bg-amber-50 dark:bg-amber-950/55 border border-amber-300/85 dark:border-amber-600/70 text-[#054223] dark:text-[#fef08a] flex items-center gap-1.5 shadow-xs cursor-pointer"
+                >
+                  {coinPulseCount > 0 && (
+                    <motion.span
+                      key={`coin-ring-${coinPulseCount}`}
+                      aria-hidden="true"
+                      initial={{ scale: 0.7, opacity: 0.75 }}
+                      animate={{ scale: 1.65, opacity: 0 }}
+                      transition={{ duration: 0.65, ease: 'easeOut' }}
+                      className="absolute inset-0 rounded-full border-2 border-amber-400 pointer-events-none"
+                    />
+                  )}
+                  {!coinWallet.claimedToday && (
+                    <span
+                      aria-hidden="true"
+                      className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-[#16a34a] ring-2 ring-white dark:ring-[#0e1b14] animate-pulse"
+                    />
+                  )}
+                  <GoldCoinEmblem className="w-4 h-4 sm:w-[18px] sm:h-[18px] shrink-0" />
+                  <span className="hidden lg:inline text-[11px] font-bold text-amber-800 dark:text-amber-300">
+                    Coins
+                  </span>
+                  <span className="text-xs font-extrabold tabular-nums">
+                    {animatedHeaderCoins.toLocaleString()}
+                  </span>
+                </motion.button>
+
+                <AnimatePresence>
+                  {coinGainPop && (
+                    <motion.span
+                      key={coinGainPop.id}
+                      initial={{ opacity: 0, y: 6, scale: 0.75 }}
+                      animate={{ opacity: 1, y: -22, scale: 1 }}
+                      exit={{ opacity: 0, y: -34, scale: 0.9 }}
+                      transition={{ duration: 0.55, ease: EASE_PREMIUM }}
+                      className="pointer-events-none absolute -top-1 left-1/2 -translate-x-1/2 px-2 py-0.5 rounded-full bg-[#16a34a] text-white text-[10px] font-black shadow-md whitespace-nowrap z-30"
+                    >
+                      +{coinGainPop.amount}
+                    </motion.span>
+                  )}
+                </AnimatePresence>
+              </div>
+            )}
+
             {/* Real-Time Order Notification Bell Button & Dropdown */}
             <div ref={notifBellWrapperRef} className="relative flex items-center justify-center">
               <motion.button
@@ -2550,11 +2876,9 @@ export default function App() {
           storeConfig={storeConfig}
           user={user}
           authToken={authToken}
-          onLogin={(loggedUser, token) => {
-            setAuthToken(token);
-            setUser(loggedUser);
-            showToast(`Signed in to Admin Panel as ${loggedUser.name}`);
-          }}
+          onLogin={(loggedUser, token) =>
+            handleAuthenticatedUser(loggedUser, token, `Signed in to Admin Panel as ${loggedUser.name}`)
+          }
           onLogout={async () => {
             if (authToken) {
               try {
@@ -2569,8 +2893,7 @@ export default function App() {
                 await supabase.auth.signOut();
               } catch {}
             }
-            setAuthToken(null);
-            setUser(null);
+            resetAuthenticatedUserState();
             showToast('Signed out from Admin Panel.');
           }}
           onRefreshCatalog={refreshCatalog}
@@ -2583,6 +2906,10 @@ export default function App() {
           onBackHome={() => goHome()}
           onNotify={showToast}
           liveOrders={orders}
+          ownerCoins={ownerCoins}
+          ownerClaimedToday={ownerClaimedToday}
+          ownerStreakDay={ownerStreakDay}
+          onOpenDailyReward={() => setIsDailyRewardOpen(true)}
           browserNotifPerm={browserNotifPerm}
           onRequestBrowserNotifications={requestBrowserNotifications}
         />
@@ -2593,6 +2920,8 @@ export default function App() {
           recentlyViewedProducts={recentlyViewedProducts}
           currency={storeConfig.currency}
           user={user}
+          coinWallet={coinWallet}
+          onOpenDailyReward={() => setIsDailyRewardOpen(true)}
           onMoveSavedToCart={handleMoveSavedToCart}
           onToggleSave={handleToggleSaveProduct}
           onOpenProduct={(p) => openProductPage(p)}
@@ -2661,11 +2990,9 @@ export default function App() {
           initialMode={activeSitePage === 'signup' ? 'register' : 'login'}
           user={user}
           orders={orders}
-          onLogin={(loggedUser, token) => {
-            setAuthToken(token);
-            setUser(loggedUser);
-            showToast(`Welcome, ${loggedUser.name}!`);
-          }}
+          onLogin={(loggedUser, token) =>
+            handleAuthenticatedUser(loggedUser, token, `Welcome, ${loggedUser.name}!`)
+          }
           onLogout={async () => {
             if (authToken) {
               try {
@@ -2684,8 +3011,7 @@ export default function App() {
                 // ignore supabase signout errors
               }
             }
-            setAuthToken(null);
-            setUser(null);
+            resetAuthenticatedUserState();
             showToast('You have signed out safely.');
           }}
           onBackHome={() => goHome()}
@@ -2703,11 +3029,9 @@ export default function App() {
           user={user}
           initialTrackOrderId={preselectedTrackOrderId}
           blogs={blogs}
-          onLogin={(loggedUser, token) => {
-            setAuthToken(token);
-            setUser(loggedUser);
-            showToast(`Welcome, ${loggedUser.name}!`);
-          }}
+          onLogin={(loggedUser, token) =>
+            handleAuthenticatedUser(loggedUser, token, `Welcome, ${loggedUser.name}!`)
+          }
           onLogout={async () => {
             if (authToken) {
               try {
@@ -2726,8 +3050,7 @@ export default function App() {
                 // ignore supabase signout errors
               }
             }
-            setAuthToken(null);
-            setUser(null);
+            resetAuthenticatedUserState();
             showToast('You have signed out safely.');
           }}
           onBackHome={() => goHome()}
@@ -4057,15 +4380,14 @@ export default function App() {
         onClose={() => setUtilityModal(null)}
         orders={orders}
         user={user}
-        onLogin={setUser}
+        onLogin={(loggedUser) => handleAuthenticatedUser(loggedUser)}
         onLogout={async () => {
           if (supabase) {
             try {
               await supabase.auth.signOut();
             } catch {}
           }
-          setAuthToken(null);
-          setUser(null);
+          resetAuthenticatedUserState();
         }}
       />
 
@@ -4158,6 +4480,18 @@ export default function App() {
         onOpenProduct={(p) => openProductPage(p)}
         onAddToCart={(p) => handleAddToCart(p)}
       />
+
+      <DailyRewardCoinsModal
+        isOpen={isDailyRewardOpen}
+        wallet={coinWallet}
+        ownerCoins={ownerCoins}
+        language={language}
+        onClaimReward={handleClaimDailyReward}
+        onCelebrateComplete={handleDailyRewardCelebration}
+        onClose={() => setIsDailyRewardOpen(false)}
+      />
+
+      <ConfettiBurstOverlay triggerKey={confettiTriggerKey} />
 
       <OfflineIndicator />
     </div>

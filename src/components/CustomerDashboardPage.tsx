@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import { Product, formatStorePrice } from '../data/products';
 import { PlacedOrder } from './StoreModals';
+import { CoinWalletState, GoldCoinEmblem } from './DailyRewardCoinsModal';
 import { supabase } from '../lib/supabase';
 import { updateProfile } from '../lib/supabaseService';
 
@@ -38,6 +39,8 @@ export function CustomerDashboardPage({
   recentlyViewedProducts,
   currency,
   user,
+  coinWallet,
+  onOpenDailyReward,
   onMoveSavedToCart,
   onToggleSave,
   onOpenProduct,
@@ -51,6 +54,8 @@ export function CustomerDashboardPage({
   recentlyViewedProducts: Product[];
   currency: 'PKR' | 'USD' | 'AED';
   user?: { name: string; email: string } | null;
+  coinWallet?: CoinWalletState;
+  onOpenDailyReward?: () => void;
   onMoveSavedToCart: (p: Product) => void;
   onToggleSave: (p: Product) => void;
   onOpenProduct: (p: Product) => void;
@@ -209,6 +214,33 @@ export function CustomerDashboardPage({
       </div>
 
       <div className="max-w-[980px] mx-auto px-4 pt-6 space-y-6">
+        {coinWallet && (
+          <div className="bg-gradient-to-r from-[#fefce8] via-white to-[#f4fbf4] dark:from-[#13241b] dark:via-[#0e1b14] dark:to-[#1a2914] rounded-2xl border border-amber-300/80 dark:border-amber-700/60 p-4 sm:p-5 flex flex-wrap items-center justify-between gap-4 shadow-2xs">
+            <div className="flex items-center gap-3.5 min-w-0">
+              <GoldCoinEmblem className="w-11 h-11 shrink-0 drop-shadow-xs" />
+              <div className="min-w-0">
+                <p className="text-[11px] font-extrabold uppercase tracking-wider text-amber-800 dark:text-amber-300">
+                  Karar Coins Wallet · Day {Math.max(1, coinWallet.streakDay || coinWallet.nextStreakDay)}/7 Streak
+                </p>
+                <p className="font-display font-black text-2xl text-[#054223] dark:text-white tabular-nums">
+                  {coinWallet.coins.toLocaleString()}{' '}
+                  <span className="text-sm font-bold text-amber-700 dark:text-amber-300">Coins</span>
+                </p>
+              </div>
+            </div>
+            {onOpenDailyReward && (
+              <button
+                type="button"
+                onClick={onOpenDailyReward}
+                className="min-h-[42px] px-4 py-2 rounded-xl bg-gradient-to-r from-[#054223] via-[#074d1b] to-[#16a34a] hover:brightness-110 text-white text-xs font-extrabold inline-flex items-center gap-2 shadow-sm cursor-pointer transition-all"
+              >
+                <GoldCoinEmblem className="w-4 h-4 shrink-0" />
+                <span>{coinWallet.claimedToday ? 'View Coin Vault' : `Claim Daily +${coinWallet.nextRewardAmount} Coins`}</span>
+              </button>
+            )}
+          </div>
+        )}
+
         {/* TAB 1: ORDERS */}
         {tab === 'orders' && (
           <div className="space-y-3">

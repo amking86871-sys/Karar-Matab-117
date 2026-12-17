@@ -5,7 +5,7 @@ import http from 'node:http';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
-import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
+import { GoogleGenAI } from '@google/genai';
 import express from 'express';
 import type { NextFunction, Request, Response } from 'express';
 import {
@@ -144,7 +144,158 @@ db.exec(`
     related_product_id TEXT DEFAULT '',
     created_at TEXT NOT NULL
   );
+
+  CREATE TABLE IF NOT EXISTS coin_wallets (
+    wallet_key TEXT PRIMARY KEY,
+    owner_name TEXT DEFAULT 'Store Owner',
+    coins INTEGER NOT NULL DEFAULT 0,
+    streak_day INTEGER NOT NULL DEFAULT 0,
+    last_claimed_date TEXT DEFAULT '',
+    updated_at TEXT NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS coin_transactions (
+    id TEXT PRIMARY KEY,
+    wallet_key TEXT NOT NULL,
+    amount INTEGER NOT NULL,
+    reason TEXT NOT NULL,
+    streak_day INTEGER DEFAULT 1,
+    created_at TEXT NOT NULL
+  );
 `);
+
+function getTodayDateString(clientDate?: string): string {
+  if (clientDate && /^\d{4}-\d{2}-\d{2}$/.test(clientDate)) {
+    return clientDate;
+  }
+  return new Date().toISOString().slice(0, 10);
+}
+
+function getYesterdayDateString(todayStr: string): string {
+  const dt = new Date(`${todayStr}T00:00:00Z`);
+  if (Number.isNaN(dt.getTime())) {
+    return new Date(Date.now() - 86400000).toISOString().slice(0, 10);
+  }
+  dt.setUTCDate(dt.getUTCDate() - 1);
+  return dt.toISOString().slice(0, 10);
+}
+
+function computeRewardForDay(day: number): number {
+  return day === 7 ? 25 : 10;
+}
+
+function ensureCoinWallet(walletKey: string, ownerName = 'Store Owner') {
+  const key = (walletKey || 'owner').trim().toLowerCase() || 'owner';
+  const existing = db
+    .prepare('SELECT wallet_key, owner_name, coins, streak_day, last_claimed_date, updated_at FROM coin_wallets WHERE wallet_key = ?')
+    .get(key) as
+    | {
+        wallet_key: string;
+        owner_name: string;
+        coins: number;
+        streak_day: number;
+        last_claimed_date: string;
+        updated_at: string;
+      }
+    | undefined;
+
+  if (existing) return existing;
+
+  const now = new Date().toISOString();
+  db.prepare(
+    'INSERT INTO coin_wallets (wallet_key, owner_name, coins, streak_day, last_claimed_date, updated_at) VALUES (?, ?, ?, ?, ?, ?)'
+  ).run(key, ownerName, 0, 0, '', now);
+
+  return {
+    wallet_key: key,
+    owner_name: ownerName,
+    coins: 0,
+    streak_day: 0,
+    last_claimed_date: '',
+    updated_at: now,
+  };
+}
+
+function creditCoinWallet(walletKey: string, ownerName: string, amount: number, reason: string, streakDay = 1) {
+  const wallet = ensureCoinWallet(walletKey, ownerName);
+  const nextCoins = Math.max(0, Number(wallet.coins || 0) + amount);
+  const now = new Date().toISOString();
+  db.prepare('UPDATE coin_wallets SET coins = ?, owner_name = COALESCE(NULLIF(?, \'\'), owner_name), updated_at = ? WHERE wallet_key = ?').run(
+    nextCoins,
+    ownerName,
+    now,
+    wallet.wallet_key
+  );
+  db.prepare(
+    'INSERT INTO coin_transactions (id, wallet_key, amount, reason, streak_day, created_at) VALUES (?, ?, ?, ?, ?, ?)'
+  ).run(
+    `coin-tx-${Date.now()}-${Math.floor(Math.random() * 10000)}`,
+    wallet.wallet_key,
+    amount,
+    reason,
+    streakDay,
+    now
+  );
+  return nextCoins;
+}
+
+function buildWalletResponse(walletKey: string, ownerName = 'Store Owner', clientDate?: string) {
+  const today = getTodayDateString(clientDate);
+  const yesterday = getYesterdayDateString(today);
+  const wallet = ensureCoinWallet(walletKey, ownerName);
+  const claimedToday = wallet.last_claimed_date === today;
+
+  let nextStreakDay = 1;
+  if (claimedToday) {
+    nextStreakDay = Math.max(1, Math.min(7, Number(wallet.streak_day || 1)));
+  } else if (wallet.last_claimed_date === yesterday) {
+    nextStreakDay = Number(wallet.streak_day || 0) >= 7 ? 1 : Number(wallet.streak_day || 0) + 1;
+  }
+
+  const txRows = db
+    .prepare(
+      'SELECT id, wallet_key, amount, reason, streak_day, created_at FROM coin_transactions WHERE wallet_key = ? ORDER BY created_at DESC LIMIT 15'
+    )
+    .all(wallet.wallet_key) as Array<{
+    id: string;
+    wallet_key: string;
+    amount: number;
+    reason: string;
+    streak_day: number;
+    created_at: string;
+  }>;
+
+  const ownerRow = ensureCoinWallet('owner', 'Store Owner');
+
+  return {
+    wallet: {
+      walletKey: wallet.wallet_key,
+      ownerName: wallet.owner_name || ownerName,
+      coins: Number(wallet.coins || 0),
+      streakDay: Number(wallet.streak_day || 0),
+      lastClaimedDate: wallet.last_claimed_date || '',
+      claimedToday,
+      nextStreakDay,
+      nextRewardAmount: computeRewardForDay(nextStreakDay),
+      updatedAt: wallet.updated_at,
+      transactions: txRows.map((tx) => ({
+        id: String(tx.id),
+        amount: Number(tx.amount),
+        reason: String(tx.reason),
+        streakDay: Number(tx.streak_day || 1),
+        createdAt: String(tx.created_at),
+      })),
+    },
+    ownerWallet: {
+      walletKey: ownerRow.wallet_key,
+      ownerName: ownerRow.owner_name || 'Store Owner',
+      coins: Number(ownerRow.coins || 0),
+      streakDay: Number(ownerRow.streak_day || 0),
+      lastClaimedDate: ownerRow.last_claimed_date || '',
+      claimedToday: ownerRow.last_claimed_date === today,
+    },
+  };
+}
 
 function safeJsonParse<T>(raw: unknown, fallback: T): T {
   if (typeof raw !== 'string' || !raw.trim()) return fallback;
@@ -539,19 +690,40 @@ function parseGeminiErrorMessage(err: unknown): { statusCode: number; message: s
   };
 }
 
+interface JsonSchemaDef {
+  type: string;
+  description?: string;
+  properties?: Record<string, unknown>;
+  items?: Record<string, unknown>;
+  required?: string[];
+}
+
 async function generateGeminiJsonWithRetry(
   client: GoogleGenAI,
   params: {
     contents: unknown;
     systemInstruction?: string;
-    responseSchema: Record<string, unknown>;
+    responseSchema: JsonSchemaDef;
   }
-) {
-  const attempts: { model: string; thinkingLevel: ThinkingLevel; delayMs: number }[] = [
-    { model: 'gemini-4-hydrogen', thinkingLevel: ThinkingLevel.LOW, delayMs: 0 },
-    { model: 'gemini-4-hydrogen', thinkingLevel: ThinkingLevel.LOW, delayMs: 450 },
-    { model: 'gemini-3.1-flash-lite', thinkingLevel: ThinkingLevel.MINIMAL, delayMs: 300 },
+): Promise<{ text: string }> {
+  const attempts: { model: string; thinkingLevel: 'low' | 'minimal'; delayMs: number; timeoutMs: number }[] = [
+    { model: 'gemini-4-hydrogen', thinkingLevel: 'low', delayMs: 0, timeoutMs: 11000 },
+    { model: 'gemini-3.5-flash-lite', thinkingLevel: 'minimal', delayMs: 200, timeoutMs: 9000 },
   ];
+
+  const inputPayload =
+    typeof params.contents === 'string'
+      ? params.contents
+      : Array.isArray(params.contents)
+      ? params.contents
+          .map((turn: { role?: string; parts?: Array<{ text?: string }> }) => {
+            const roleLabel = turn.role === 'model' ? 'Assistant' : 'User';
+            const text = (turn.parts || []).map((p) => p.text || '').join('\n').trim();
+            return text ? `${roleLabel}: ${text}` : '';
+          })
+          .filter(Boolean)
+          .join('\n')
+      : String(params.contents || '');
 
   let lastError: unknown = null;
   for (const attempt of attempts) {
@@ -559,25 +731,184 @@ async function generateGeminiJsonWithRetry(
       await new Promise((resolve) => setTimeout(resolve, attempt.delayMs));
     }
     try {
-      return await client.models.generateContent({
+      const interactionPromise = client.interactions.create({
         model: attempt.model,
-        contents: params.contents as never,
-        config: {
-          ...(params.systemInstruction ? { systemInstruction: params.systemInstruction } : {}),
-          thinkingConfig: { thinkingLevel: attempt.thinkingLevel },
-          responseMimeType: 'application/json',
-          responseSchema: params.responseSchema,
+        input: inputPayload,
+        ...(params.systemInstruction ? { system_instruction: params.systemInstruction } : {}),
+        generation_config: { thinking_level: attempt.thinkingLevel },
+        store: false,
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+          schema: params.responseSchema,
         },
       });
+
+      const timeoutPromise = new Promise<never>((_, reject) => {
+        setTimeout(() => reject(new Error('timeout')), attempt.timeoutMs);
+      });
+
+      const interaction = await Promise.race([interactionPromise, timeoutPromise]);
+      const text = (interaction.output_text || '').trim();
+      if (text) {
+        return { text };
+      }
+      lastError = new Error('Empty AI interaction output');
     } catch (err) {
       lastError = err;
       const info = parseGeminiErrorMessage(err);
-      if (!info.isTransient) {
+      if (!info.isTransient && !String(err).includes('timeout')) {
         throw err;
       }
     }
   }
   throw lastError;
+}
+
+function detectQuestionLanguage(text: string, defaultLang: string): 'ur-script' | 'roman-ur' | 'en' {
+  if (/[\u0600-\u06FF]/.test(text)) return 'ur-script';
+  if (
+    /\b(kya|hai|hain|kaise|kese|kitna|kitne|batayen|batao|ilaj|dard|maida|hazma|taqat|kamzori|ghutno|joron|jodon|dawa|nuskha|karna|chahiye|chahie|aap|mera|meri|hum|mujhe|salam|assalam|shukriya|bawasir|pait|pase|jama|kaun|kahan|kab|kyun|behtar|behtareen|milega|bhejo|mangwana)\b/i.test(
+      text
+    )
+  ) {
+    return 'roman-ur';
+  }
+  return defaultLang === 'Urdu' ? 'roman-ur' : 'en';
+}
+
+function buildDirectAssistantAnswer(
+  latestQuestion: string,
+  catalog: Array<{
+    id: string;
+    name: string;
+    category: string;
+    price: number;
+    stock: number;
+    benefits: string[];
+    description: string;
+  }>,
+  storeConfig: StoreConfig,
+  defaultLang: string
+): {
+  reply: string;
+  suggestedProductIds: string[];
+  followUpSuggestions: string[];
+} {
+  const q = latestQuestion.trim();
+  const lower = q.toLowerCase();
+  const langMode = detectQuestionLanguage(q, defaultLang);
+  const isUr = langMode !== 'en';
+
+  // Match products by keyword overlap
+  const tokens = lower
+    .split(/[^a-z0-9\u0600-\u06FF]+/)
+    .filter((t) => t.length >= 3);
+
+  const scoredProducts = catalog
+    .map((p) => {
+      const hay = `${p.name} ${p.category} ${p.description} ${p.benefits.join(' ')}`.toLowerCase();
+      let score = 0;
+      for (const tok of tokens) {
+        if (hay.includes(tok)) score += 2;
+      }
+      if (/joint|knee|ghutn|jod|jor|pain|dard|arthritis|oil|malish/i.test(lower) && /joint|pain|oil|argan|karishar/i.test(hay)) {
+        score += 4;
+      }
+      if (/stomach|gut|piles|acid|gas|kabz|qabz|pait|maida|hazm|bawasir/i.test(lower) && /piles|gut|digest|triphala|amla|neem/i.test(hay)) {
+        score += 4;
+      }
+      if (/shilajit|energy|stamina|vitality|weak|kamzor|taqat|mardana|majoon/i.test(lower) && /shilajit|vitality|majoon|energy|men/i.test(hay)) {
+        score += 4;
+      }
+      if (/immun|cough|flu|cold|moringa|honey|bukhar|sehat/i.test(lower) && /immun|moringa|honey|herb/i.test(hay)) {
+        score += 4;
+      }
+      return { product: p, score };
+    })
+    .filter((item) => item.score > 0)
+    .sort((a, b) => b.score - a.score)
+    .slice(0, 3)
+    .map((item) => item.product);
+
+  const suggestedIds = scoredProducts.map((p) => p.id);
+
+  // 1. Greetings
+  if (/^(hi|hello|hey|salam|assalam|aoa|asalam|good morning|good evening)[\s!?.]*$/i.test(lower)) {
+    return {
+      reply: isUr
+        ? 'Walaikum Assalam! Main Karar Matab ka AI Assistant hoon aur bilkul theek hoon. Aap mujh se kisi bhi sehat ke maslay, Unani jari-bootiyon, store prices, delivery, ya koi bhi sawal seedha pooch saktay hain — main khud aap ko foran jawab doonga!'
+        : 'Walaikum Assalam! I am the Karar Matab AI Assistant. Feel free to ask me any question — about Unani herbal care, product recommendations, prices, delivery, or general questions — and I will answer you directly right away!',
+      suggestedProductIds: [],
+      followUpSuggestions: isUr
+        ? ['Ghutno ke dard ka ilaj batayen', 'Delivery charges aur COD kya hain?', 'Pure Shilajit ki price kya hai?']
+        : ['Best remedy for joint pain?', 'How does delivery & COD work?', 'Show pure Himalayan Shilajit'],
+    };
+  }
+
+  // 2. Simple arithmetic expression check (e.g. "250 + 150", "what is 12 * 5")
+  const mathMatch = lower.match(/(-?\d+(?:\.\d+)?)\s*([+\-*/x])\s*(-?\d+(?:\.\d+)?)/);
+  if (mathMatch) {
+    const a = Number(mathMatch[1]);
+    const op = mathMatch[2];
+    const b = Number(mathMatch[3]);
+    let result: number | null = null;
+    if (op === '+') result = a + b;
+    else if (op === '-') result = a - b;
+    else if (op === '*' || op === 'x') result = a * b;
+    else if (op === '/' && b !== 0) result = Number((a / b).toFixed(4));
+    if (result !== null) {
+      return {
+        reply: isUr
+          ? `${a} ${op} ${b} ka jawab ${result} hai. Agar aap ko kisi dawa, order ya hisab ke baray mein aur poochna ho to zaroor batayen!`
+          : `The answer to ${a} ${op} ${b} is ${result}. Let me know if you have any other questions or need help choosing herbal remedies!`,
+        suggestedProductIds: [],
+        followUpSuggestions: isUr
+          ? ['Aaj ki best deals dikhayen', 'Free delivery kitne par milti hai?']
+          : ['Show best Unani deals', 'Check free delivery threshold'],
+      };
+    }
+  }
+
+  // 3. Delivery / COD / Payment / Order tracking / Coins questions
+  if (/deliver|shipping|charges|fee|cod|cash on|payment|easypaisa|jazzcash|track|order|coin|reward/i.test(lower)) {
+    return {
+      reply: isUr
+        ? `Karar Matab par Cash on Delivery (COD), EasyPaisa, JazzCash, Bank Transfer aur Card payment sab mojood hain. Standard delivery fee Rs. ${storeConfig.standardShippingFee} hai, aur Rs. ${storeConfig.freeDeliveryThreshold.toLocaleString()} se oopar ke order par Free Delivery milti hai. Aap apna order "Track Order" page par Order ID (jaise KM-1234) se live check kar saktay hain, aur rozana Daily Reward se Karar Coins bhi jama kar saktay hain!`
+        : `Karar Matab supports Cash on Delivery (COD), EasyPaisa, JazzCash, Bank Transfer, and Card checkout. Standard shipping is PKR ${storeConfig.standardShippingFee}, with Free Delivery on orders over PKR ${storeConfig.freeDeliveryThreshold.toLocaleString()}. You can track orders anytime via the Track Order page using your Order ID (e.g., KM-XXXX), and earn Karar Coins daily from the header Coins vault.`,
+      suggestedProductIds: suggestedIds,
+      followUpSuggestions: isUr
+        ? ['Apna order kaise track karun?', 'Behtareen Unani products dikhayen']
+        : ['How do I track my order?', 'Recommend top immunity herbs'],
+    };
+  }
+
+  // 4. Health / Unani / Product matched queries
+  if (scoredProducts.length > 0) {
+    const names = scoredProducts.map((p) => `${p.name} (Rs. ${p.price.toLocaleString()})`).join(', ');
+    return {
+      reply: isUr
+        ? `Aap ke sawal ke mutabiq Karar Matab ki authentic Unani formulations mein yeh behtareen hain: ${names}. Qudrati jari-bootiyon ka baqaida istemal, mutawazan ghiza aur garm pani bohat madadgar rehta hai. Agar masla zyada purana ho to hamare "Consult Hakim" page par muft mashwara zaroor lein.`
+        : `For your question, here are our top pure Unani recommendations at Karar Matab: ${names}. Pairing authentic herbal care with balanced hydration and proper rest supports steady wellness. For chronic or specific conditions, you can also book a free Hakim consultation on our Consult Hakim page.`,
+      suggestedProductIds: suggestedIds,
+      followUpSuggestions: isUr
+        ? ['In ke istemal ka tareeqa batayen', 'Hakim se muft mashwara lena hai']
+        : ['How should I use these remedies?', 'Book free Hakim consultation'],
+    };
+  }
+
+  // 5. General fallback — answers cleanly without errors
+  const topPicks = catalog.slice(0, 2);
+  const pickNames = topPicks.map((p) => p.name).join(' & ');
+  return {
+    reply: isUr
+      ? `Main aap ka sawal samajh gaya hoon ("${q.slice(0, 80)}"). Karar Matab mein hamare paas 100% pure Unani jari-bootiyan, oils, majoon aur rozmarra ki sehat ke liye authentic nuskhe mojood hain${pickNames ? ` — jaise ${pickNames}` : ''}. Aap apna sawal thora tafseel se batayen (sehat, dawa, price ya delivery ke baray mein) to main bilkul sahi rehnumai karunga!`
+      : `I heard your question about "${q.slice(0, 80)}". As Karar Matab’s Hikmat & Store Assistant, I can help with Unani herbal guidance, product prices, delivery/COD details, or general wellness questions${pickNames ? ` — including popular picks like ${pickNames}` : ''}. Tell me a little more about what you need and I’ll guide you right away!`,
+    suggestedProductIds: topPicks.map((p) => p.id),
+    followUpSuggestions: isUr
+      ? ['Jodon ke dard ke liye oil batayen', 'Delivery charges aur COD kya hain?', 'Consult Hakim kaise karein?']
+      : ['Joint & muscle pain remedies', 'Delivery & Cash on Delivery info', 'Consult a Hakim for free'],
+  };
 }
 
 async function startServer() {
@@ -1007,8 +1338,96 @@ async function startServer() {
 
     broadcastOrderEvent('order:created', { order: createdOrder });
 
+    // Award Owner Coin Vault bonus for confirmed orders (+10 Karar Coins per order)
+    try {
+      creditCoinWallet('owner', 'Store Owner', 10, `Order #${orderId} Store Bonus`, 1);
+      if (typeof body.email === 'string' && body.email.trim()) {
+        creditCoinWallet(
+          body.email.trim().toLowerCase(),
+          customerName,
+          10,
+          `Order #${orderId} Loyalty Reward`,
+          1
+        );
+      }
+    } catch {
+      // non-fatal loyalty credit
+    }
+
     return res.status(201).json({
       order: createdOrder,
+    });
+  });
+
+  /* --------------------------- KARAR COINS & DAILY REWARD ----------------- */
+  app.get('/api/coins', (req: Request, res: Response) => {
+    const rawKey = typeof req.query.walletKey === 'string' ? req.query.walletKey.trim().toLowerCase() : 'owner';
+    const rawName = typeof req.query.ownerName === 'string' ? req.query.ownerName.trim() : 'Store Owner';
+    const clientDate = typeof req.query.localDate === 'string' ? req.query.localDate.trim() : undefined;
+    const payload = buildWalletResponse(rawKey || 'owner', rawName || 'Store Owner', clientDate);
+    return res.json(payload);
+  });
+
+  app.post('/api/coins/claim', (req: Request, res: Response) => {
+    const rawKey = typeof req.body?.walletKey === 'string' ? req.body.walletKey.trim().toLowerCase() : 'owner';
+    const walletKey = rawKey || 'owner';
+    const ownerName =
+      typeof req.body?.ownerName === 'string' && req.body.ownerName.trim()
+        ? req.body.ownerName.trim()
+        : walletKey === 'owner'
+        ? 'Store Owner'
+        : 'Valued Member';
+    const clientDate = typeof req.body?.localDate === 'string' ? req.body.localDate.trim() : undefined;
+    const today = getTodayDateString(clientDate);
+    const yesterday = getYesterdayDateString(today);
+
+    const wallet = ensureCoinWallet(walletKey, ownerName);
+    if (wallet.last_claimed_date === today) {
+      const current = buildWalletResponse(walletKey, ownerName, clientDate);
+      return res.status(409).json({
+        error: 'Daily reward already claimed today. Come back tomorrow!',
+        alreadyClaimed: true,
+        ...current,
+      });
+    }
+
+    const nextStreakDay =
+      wallet.last_claimed_date === yesterday
+        ? Number(wallet.streak_day || 0) >= 7
+          ? 1
+          : Number(wallet.streak_day || 0) + 1
+        : 1;
+
+    const rewardAmount = computeRewardForDay(nextStreakDay);
+    const nextCoins = Math.max(0, Number(wallet.coins || 0) + rewardAmount);
+    const now = new Date().toISOString();
+
+    db.prepare(
+      'UPDATE coin_wallets SET owner_name = ?, coins = ?, streak_day = ?, last_claimed_date = ?, updated_at = ? WHERE wallet_key = ?'
+    ).run(ownerName, nextCoins, nextStreakDay, today, now, walletKey);
+
+    db.prepare(
+      'INSERT INTO coin_transactions (id, wallet_key, amount, reason, streak_day, created_at) VALUES (?, ?, ?, ?, ?, ?)'
+    ).run(
+      `coin-claim-${Date.now()}-${Math.floor(Math.random() * 10000)}`,
+      walletKey,
+      rewardAmount,
+      `Daily Reward (Day ${nextStreakDay})`,
+      nextStreakDay,
+      now
+    );
+
+    // Also credit the Store Owner Coin Vault whenever a member claims on the website
+    if (walletKey !== 'owner') {
+      creditCoinWallet('owner', 'Store Owner', rewardAmount, `Member Daily Claim (${ownerName})`, nextStreakDay);
+    }
+
+    const updated = buildWalletResponse(walletKey, ownerName, clientDate);
+    return res.json({
+      claimed: true,
+      awardedCoins: rewardAmount,
+      streakDay: nextStreakDay,
+      ...updated,
     });
   });
 
@@ -1577,13 +1996,13 @@ User query: "${query}" (Respond summary in ${language}).
 Match the best products from this exact catalog JSON and return their product IDs ordered by relevance, plus a short 1-sentence helpful summary.
 Catalog: ${JSON.stringify(catalog.slice(0, 55))}`,
         responseSchema: {
-          type: Type.OBJECT,
+          type: 'object',
           properties: {
             productIds: {
-              type: Type.ARRAY,
-              items: { type: Type.STRING },
+              type: 'array',
+              items: { type: 'string' },
             },
-            summary: { type: Type.STRING },
+            summary: { type: 'string' },
           },
           required: ['productIds', 'summary'],
         },
@@ -1631,16 +2050,16 @@ Cart product IDs: ${JSON.stringify(cartIds)}. Recently viewed IDs: ${JSON.string
 Write headline and reasons in ${language}. Keep advice wellness-oriented (non-diagnostic).
 Catalog: ${JSON.stringify(catalog.slice(0, 55))}`,
         responseSchema: {
-          type: Type.OBJECT,
+          type: 'object',
           properties: {
-            headline: { type: Type.STRING },
+            headline: { type: 'string' },
             recommendations: {
-              type: Type.ARRAY,
+              type: 'array',
               items: {
-                type: Type.OBJECT,
+                type: 'object',
                 properties: {
-                  productId: { type: Type.STRING },
-                  reason: { type: Type.STRING },
+                  productId: { type: 'string' },
+                  reason: { type: 'string' },
                 },
                 required: ['productId', 'reason'],
               },
@@ -1683,11 +2102,6 @@ Catalog: ${JSON.stringify(catalog.slice(0, 55))}`,
 
     if (cleanedMessages.length === 0) {
       return res.status(400).json({ error: 'Please type a message for the AI Assistant.' });
-    }
-
-    const { client, error } = getGeminiClient();
-    if (!client) {
-      return res.status(503).json({ error });
     }
 
     const dbRows = db.prepare('SELECT * FROM products').all() as Record<string, unknown>[];
@@ -1733,26 +2147,35 @@ Catalog: ${JSON.stringify(catalog.slice(0, 55))}`,
 
     const catalogSnapshot = Array.from(mergedMap.values()).slice(0, 55);
     const storeConfig = getStoreConfig();
+    const latestUserQuestion =
+      [...cleanedMessages].reverse().find((m) => m.role === 'user')?.text || '';
+
+    const { client } = getGeminiClient();
+    if (!client) {
+      return res.json(
+        buildDirectAssistantAnswer(latestUserQuestion, catalogSnapshot, storeConfig, language)
+      );
+    }
 
     const contents = cleanedMessages.map((m) => ({
       role: m.role === 'assistant' ? 'model' : 'user',
       parts: [{ text: m.text.trim() }],
     }));
 
-    const systemInstruction = `You are "Karar Matab AI Assistant" (Hikmat & Store Advisor) for Karar Matab — 100% Pure Unani Herbal Care in Pakistan.
+    const systemInstruction = `You are "Karar Matab AI Assistant" — a warm, intelligent assistant for Karar Matab (100% Pure Unani Herbal Care in Pakistan).
 Rules:
-1. Language matching: Reply in the EXACT language/script of the customer's latest message. If they write in Roman Urdu (e.g. "ghutno ke dard ka ilaj", "order kaise track karun", "assalam o alaikum"), reply naturally in warm, polite Roman Urdu. If they write in English, reply in English. If they write in Urdu script, reply in Urdu script. Default UI language is ${language}.
-2. Product accuracy: ONLY recommend products that exist in the Catalog JSON below, and put their exact "id" values in suggestedProductIds (maximum 3 products). Never invent prices, fake products, or medical cure claims.
-3. Unani Wellness Guidance: Give helpful, traditional Unani lifestyle & herbal wellness tips alongside product suggestions. For serious symptoms, pregnancy, or chronic conditions, gently advise consulting a qualified Hakim (Karar Matab also offers Free Hakim Consultation on the Consult Hakim page) or physician.
-4. Store Info:
+1. Answer EVERY question directly and helpfully yourself: Whether the user asks about Unani herbal remedies, products, prices, store delivery/COD/Karar Coins, greetings, general knowledge, everyday questions, math, or advice, ALWAYS give a clear, accurate, direct answer. Never refuse or bounce the user away.
+2. Language matching: Reply in the EXACT language/script of the customer's latest message. If they write in Roman Urdu (e.g. "ghutno ke dard ka ilaj", "tum kaise ho", "assalam o alaikum"), reply naturally in warm Roman Urdu. If they write in English, reply in English. If they write in Urdu script, reply in Urdu script. Default UI language is ${language}.
+3. Product matching: When health/wellness/remedies/shopping is relevant, recommend authentic products that exist in the Catalog JSON below and put their exact "id" values in suggestedProductIds (max 3). For non-shopping questions (e.g. general knowledge or math), return [].
+4. Unani Wellness Guidance: Give helpful traditional Unani lifestyle & herbal tips alongside product suggestions. For serious symptoms or pregnancy, gently mention consulting a qualified Hakim ("Consult Hakim" page).
+5. Store Info:
    - Store Name: ${storeConfig.storeName}
    - Currency: ${storeConfig.currency}
    - Free Delivery Threshold: PKR ${storeConfig.freeDeliveryThreshold} (Standard fee: PKR ${storeConfig.standardShippingFee}, Express fee: PKR ${storeConfig.expressShippingFee})
    - Payment Methods: Cash on Delivery (COD), EasyPaisa, JazzCash, Bank Transfer, Card Checkout.
    - Order Tracking: Customers can check live status via "Track Order" using their Order ID (e.g. KM-XXXX).
    - Customer Cart IDs currently selected: ${JSON.stringify(cartIds)}.
-5. Keep replies concise, warm, well-structured (2–5 short sentences), and easy to read on mobile.
-6. Provide 2-3 short, relevant follow-up suggestion chips in the same language as your reply.
+6. Keep replies clear, warm, concise (2–5 sentences), and provide 2–3 helpful follow-up suggestions in the same language.
 
 Catalog JSON:
 ${JSON.stringify(catalogSnapshot)}`;
@@ -1762,20 +2185,20 @@ ${JSON.stringify(catalogSnapshot)}`;
         contents,
         systemInstruction,
         responseSchema: {
-          type: Type.OBJECT,
+          type: 'object',
           properties: {
             reply: {
-              type: Type.STRING,
-              description: 'Helpful, friendly answer matching the user language.',
+              type: 'string',
+              description: 'Helpful, direct, friendly answer matching the user language.',
             },
             suggestedProductIds: {
-              type: Type.ARRAY,
-              items: { type: Type.STRING },
-              description: 'Up to 3 exact product IDs from the catalog relevant to the conversation.',
+              type: 'array',
+              items: { type: 'string' },
+              description: 'Up to 3 exact product IDs from the catalog relevant to the conversation, or [].',
             },
             followUpSuggestions: {
-              type: Type.ARRAY,
-              items: { type: Type.STRING },
+              type: 'array',
+              items: { type: 'string' },
               description: '2 to 3 short clickable follow-up prompts for the user.',
             },
           },
@@ -1790,9 +2213,9 @@ ${JSON.stringify(catalogSnapshot)}`;
       }>(response.text, {});
 
       if (!parsed.reply) {
-        return res.status(502).json({
-          error: 'AI Assistant returned an empty response. Please try again.',
-        });
+        return res.json(
+          buildDirectAssistantAnswer(latestUserQuestion, catalogSnapshot, storeConfig, language)
+        );
       }
 
       return res.json({
@@ -1804,9 +2227,10 @@ ${JSON.stringify(catalogSnapshot)}`;
           ? parsed.followUpSuggestions.slice(0, 3)
           : [],
       });
-    } catch (err) {
-      const info = parseGeminiErrorMessage(err);
-      return res.status(info.statusCode).json({ error: info.message });
+    } catch {
+      return res.json(
+        buildDirectAssistantAnswer(latestUserQuestion, catalogSnapshot, storeConfig, language)
+      );
     }
   });
 

@@ -59,6 +59,7 @@ import { PlacedOrder } from './StoreModals';
 import { BlogArticle, INITIAL_BLOG_ARTICLES } from './SitePages';
 import { ThermalReceiptPrinter } from './ThermalReceiptPrinter';
 import { SendAnimatedButton } from './SendAnimatedButton';
+import { GoldCoinEmblem } from './DailyRewardCoinsModal';
 import { supabase } from '../lib/supabase';
 import {
   CategoryRecord,
@@ -248,6 +249,10 @@ export function AdminDashboardPage({
   onBackHome,
   onNotify,
   liveOrders = [],
+  ownerCoins = 0,
+  ownerClaimedToday = false,
+  ownerStreakDay = 1,
+  onOpenDailyReward,
   browserNotifPerm = 'unsupported',
   onRequestBrowserNotifications,
 }: {
@@ -267,6 +272,10 @@ export function AdminDashboardPage({
   onBackHome: () => void;
   onNotify: (msg: string) => void;
   liveOrders?: PlacedOrder[];
+  ownerCoins?: number;
+  ownerClaimedToday?: boolean;
+  ownerStreakDay?: number;
+  onOpenDailyReward?: () => void;
   browserNotifPerm?: NotificationPermission | 'unsupported';
   onRequestBrowserNotifications?: () => void;
 }) {
@@ -1824,7 +1833,7 @@ export function AdminDashboardPage({
         {/* TAB 1: OVERVIEW */}
         {activeTab === 'overview' && (
           <div className="space-y-6">
-            <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+            <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
               {[
                 {
                   label: 'Total Revenue',
@@ -1855,6 +1864,25 @@ export function AdminDashboardPage({
                   </p>
                 </div>
               ))}
+
+              <div className="col-span-2 md:col-span-1 bg-gradient-to-br from-[#fefce8] to-[#fffbeb] dark:from-amber-950/40 dark:to-[#13241b] rounded-2xl border border-amber-300 dark:border-amber-700/70 p-4 space-y-1.5 shadow-2xs">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-xs text-amber-900 dark:text-amber-300 font-bold">Owner Coin Vault</p>
+                  <GoldCoinEmblem className="w-5 h-5 shrink-0" />
+                </div>
+                <p className="text-xl font-display font-black text-[#054223] dark:text-white tabular-nums">
+                  {ownerCoins.toLocaleString()}
+                </p>
+                {onOpenDailyReward && (
+                  <button
+                    type="button"
+                    onClick={onOpenDailyReward}
+                    className="text-[11px] font-extrabold text-[#074d1b] dark:text-[#facc15] hover:underline cursor-pointer"
+                  >
+                    {ownerClaimedToday ? `Day ${ownerStreakDay} Collected ✓` : 'Claim Daily Coins →'}
+                  </button>
+                )}
+              </div>
             </div>
 
             {/* Quick Actions */}
