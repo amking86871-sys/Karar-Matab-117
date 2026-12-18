@@ -169,19 +169,20 @@ export const AIAssistantWidget: React.FC<AIAssistantWidgetProps> = ({
     try {
       const conversationPayload = nextMessages
         .filter((m) => m.id !== 'welcome')
+        .slice(-6)
         .map((m) => ({
           role: m.role,
           text: m.text,
         }));
 
-      const lightweightCatalog = catalog.slice(0, 55).map((p) => ({
+      const lightweightCatalog = catalog.slice(0, 20).map((p) => ({
         id: p.id,
         name: p.name,
         category: p.category,
         price: p.price,
         stock: p.stock ?? 25,
-        benefits: (p.benefits || []).slice(0, 3),
-        description: (p.shortDescription || p.description || '').slice(0, 90),
+        benefits: (p.benefits || []).slice(0, 2),
+        description: (p.shortDescription || p.description || '').slice(0, 65),
       }));
 
       const payloadJson = JSON.stringify({
@@ -201,7 +202,7 @@ export const AIAssistantWidget: React.FC<AIAssistantWidgetProps> = ({
       } = {};
 
       const controller = new AbortController();
-      const timeoutId = window.setTimeout(() => controller.abort(), 14000);
+      const timeoutId = window.setTimeout(() => controller.abort(), 8000);
       try {
         res = await fetch('/api/ai/assistant', {
           method: 'POST',

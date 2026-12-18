@@ -200,19 +200,21 @@ export const VoiceAIHologramModal: React.FC<VoiceAIHologramModalProps> = ({
           queryLockRef.current = false;
           onClose();
           onSearchSubmit(q);
-        }, 1650);
+        }, 380);
         return;
       }
 
+      const controller = new AbortController();
+      const timeoutId = window.setTimeout(() => controller.abort(), 8000);
       try {
-        const lightweightCatalog = catalog.slice(0, 55).map((p) => ({
+        const lightweightCatalog = catalog.slice(0, 20).map((p) => ({
           id: p.id,
           name: p.name,
           category: p.category,
           price: p.price,
           stock: p.stock ?? 25,
-          benefits: (p.benefits || []).slice(0, 3),
-          description: (p.shortDescription || p.description || '').slice(0, 90),
+          benefits: (p.benefits || []).slice(0, 2),
+          description: (p.shortDescription || p.description || '').slice(0, 65),
         }));
 
         const res = await fetch('/api/ai/assistant', {
@@ -224,6 +226,7 @@ export const VoiceAIHologramModal: React.FC<VoiceAIHologramModalProps> = ({
             cartIds,
             catalog: lightweightCatalog,
           }),
+          signal: controller.signal,
         });
 
         const data = (await res.json().catch(() => ({}))) as {
@@ -231,38 +234,33 @@ export const VoiceAIHologramModal: React.FC<VoiceAIHologramModalProps> = ({
           suggestedProductIds?: string[];
         };
 
-        let exchange: VoiceAIExchange;
-        if (res.ok && data.reply) {
-          exchange = {
-            userText: q,
-            assistantText: data.reply,
-            suggestedProductIds: Array.isArray(data.suggestedProductIds)
-              ? data.suggestedProductIds
-              : [],
-          };
-        } else {
-          exchange = buildLocalCatalogFallback(q, catalog, language);
-        }
+        const exchange: VoiceAIExchange =
+          res.ok && data.reply
+            ? {
+                userText: q,
+                assistantText: data.reply,
+                suggestedProductIds: Array.isArray(data.suggestedProductIds)
+                  ? data.suggestedProductIds
+                  : [],
+              }
+            : buildLocalCatalogFallback(q, catalog, language);
 
-        // Let the 3D Globe / Optical Iris phase shine briefly for smooth visual pacing
-        thinkingTimerRef.current = window.setTimeout(() => {
-          setReplyText(exchange.assistantText);
-          setSuggestedIds(exchange.suggestedProductIds);
-          setPhase('speaking');
-          speakText(exchange.assistantText);
-          onExchangeComplete?.(exchange);
-          queryLockRef.current = false;
-        }, 950);
+        setReplyText(exchange.assistantText);
+        setSuggestedIds(exchange.suggestedProductIds);
+        setPhase('speaking');
+        speakText(exchange.assistantText);
+        onExchangeComplete?.(exchange);
+        queryLockRef.current = false;
       } catch {
         const fallback = buildLocalCatalogFallback(q, catalog, language);
-        thinkingTimerRef.current = window.setTimeout(() => {
-          setReplyText(fallback.assistantText);
-          setSuggestedIds(fallback.suggestedProductIds);
-          setPhase('speaking');
-          speakText(fallback.assistantText);
-          onExchangeComplete?.(fallback);
-          queryLockRef.current = false;
-        }, 850);
+        setReplyText(fallback.assistantText);
+        setSuggestedIds(fallback.suggestedProductIds);
+        setPhase('speaking');
+        speakText(fallback.assistantText);
+        onExchangeComplete?.(fallback);
+        queryLockRef.current = false;
+      } finally {
+        window.clearTimeout(timeoutId);
       }
     },
     [

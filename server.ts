@@ -704,12 +704,16 @@ async function generateGeminiJsonWithRetry(
     contents: unknown;
     systemInstruction?: string;
     responseSchema: JsonSchemaDef;
+    fastMode?: boolean;
   }
 ): Promise<{ text: string }> {
-  const attempts: { model: string; thinkingLevel: 'low' | 'minimal'; delayMs: number; timeoutMs: number }[] = [
-    { model: 'gemini-4-hydrogen', thinkingLevel: 'low', delayMs: 0, timeoutMs: 11000 },
-    { model: 'gemini-3.5-flash-lite', thinkingLevel: 'minimal', delayMs: 200, timeoutMs: 9000 },
-  ];
+  const attempts: { model: string; thinkingLevel: 'low' | 'minimal'; delayMs: number; timeoutMs: number }[] =
+    params.fastMode
+      ? [{ model: 'gemini-3.5-flash-lite', thinkingLevel: 'minimal', delayMs: 0, timeoutMs: 3200 }]
+      : [
+          { model: 'gemini-3.5-flash-lite', thinkingLevel: 'minimal', delayMs: 0, timeoutMs: 4500 },
+          { model: 'gemini-4-hydrogen', thinkingLevel: 'low', delayMs: 120, timeoutMs: 6000 },
+        ];
 
   const inputPayload =
     typeof params.contents === 'string'
@@ -2098,7 +2102,7 @@ Catalog: ${JSON.stringify(catalog.slice(0, 55))}`,
           typeof (m as { text?: string }).text === 'string' &&
           (m as { text: string }).text.trim().length > 0
       )
-      .slice(-12);
+      .slice(-6);
 
     if (cleanedMessages.length === 0) {
       return res.status(400).json({ error: 'Please type a message for the AI Assistant.' });
@@ -2126,12 +2130,12 @@ Catalog: ${JSON.stringify(catalog.slice(0, 55))}`,
         category: p.category,
         price: p.price,
         stock: p.stock ?? 25,
-        benefits: (p.benefits || []).slice(0, 3),
-        description: (p.shortDescription || p.description || '').slice(0, 90),
+        benefits: (p.benefits || []).slice(0, 2),
+        description: (p.shortDescription || p.description || '').slice(0, 65),
       });
     }
 
-    for (const item of clientCatalog.slice(0, 60)) {
+    for (const item of clientCatalog.slice(0, 25)) {
       if (item && typeof item.id === 'string' && typeof item.name === 'string') {
         mergedMap.set(item.id, {
           id: item.id,
@@ -2139,16 +2143,38 @@ Catalog: ${JSON.stringify(catalog.slice(0, 55))}`,
           category: String(item.category || 'Unani Herbal'),
           price: Number(item.price) || 0,
           stock: item.stock != null ? Number(item.stock) : 25,
-          benefits: Array.isArray(item.benefits) ? item.benefits.slice(0, 3) : [],
-          description: String(item.description || '').slice(0, 90),
+          benefits: Array.isArray(item.benefits) ? item.benefits.slice(0, 2) : [],
+          description: String(item.description || '').slice(0, 65),
         });
       }
     }
 
-    const catalogSnapshot = Array.from(mergedMap.values()).slice(0, 55);
+    const catalogSnapshot = Array.from(mergedMap.values());
     const storeConfig = getStoreConfig();
     const latestUserQuestion =
       [...cleanedMessages].reverse().find((m) => m.role === 'user')?.text || '';
+
+    const queryLower = latestUserQuestion.toLowerCase();
+    const queryTokens = queryLower
+      .split(/[^a-z0-9\u0600-\u06FF]+/)
+      .filter((t) => t.length >= 3);
+    const prioritizedCatalog = catalogSnapshot
+      .map((p, index) => {
+        const hay = `${p.name} ${p.category} ${p.description} ${p.benefits.join(' ')}`.toLowerCase();
+        let score = index < 4 ? 1 : 0;
+        for (const tok of queryTokens) {
+          if (hay.includes(tok)) score += 3;
+        }
+        return { p, score };
+      })
+      .sort((a, b) => b.score - a.score)
+      .slice(0, 6)
+      .map(({ p }) => ({
+        id: p.id,
+        name: p.name,
+        category: p.category,
+        price: p.price,
+      }));
 
     const { client } = getGeminiClient();
     if (!client) {
@@ -2162,28 +2188,22 @@ Catalog: ${JSON.stringify(catalog.slice(0, 55))}`,
       parts: [{ text: m.text.trim() }],
     }));
 
-    const systemInstruction = `You are "Karar Matab AI Assistant" — a warm, intelligent assistant for Karar Matab (100% Pure Unani Herbal Care in Pakistan).
+    const systemInstruction = `You are "Karar Matab AI Assistant" for Karar Matab (100% Pure Unani Herbal Care, Pakistan).
 Rules:
-1. Answer EVERY question directly and helpfully yourself: Whether the user asks about Unani herbal remedies, products, prices, store delivery/COD/Karar Coins, greetings, general knowledge, everyday questions, math, or advice, ALWAYS give a clear, accurate, direct answer. Never refuse or bounce the user away.
-2. Language matching: Reply in the EXACT language/script of the customer's latest message. If they write in Roman Urdu (e.g. "ghutno ke dard ka ilaj", "tum kaise ho", "assalam o alaikum"), reply naturally in warm Roman Urdu. If they write in English, reply in English. If they write in Urdu script, reply in Urdu script. Default UI language is ${language}.
-3. Product matching: When health/wellness/remedies/shopping is relevant, recommend authentic products that exist in the Catalog JSON below and put their exact "id" values in suggestedProductIds (max 3). For non-shopping questions (e.g. general knowledge or math), return [].
-4. Unani Wellness Guidance: Give helpful traditional Unani lifestyle & herbal tips alongside product suggestions. For serious symptoms or pregnancy, gently mention consulting a qualified Hakim ("Consult Hakim" page).
-5. Store Info:
-   - Store Name: ${storeConfig.storeName}
-   - Currency: ${storeConfig.currency}
-   - Free Delivery Threshold: PKR ${storeConfig.freeDeliveryThreshold} (Standard fee: PKR ${storeConfig.standardShippingFee}, Express fee: PKR ${storeConfig.expressShippingFee})
-   - Payment Methods: Cash on Delivery (COD), EasyPaisa, JazzCash, Bank Transfer, Card Checkout.
-   - Order Tracking: Customers can check live status via "Track Order" using their Order ID (e.g. KM-XXXX).
-   - Customer Cart IDs currently selected: ${JSON.stringify(cartIds)}.
-6. Keep replies clear, warm, concise (2–5 sentences), and provide 2–3 helpful follow-up suggestions in the same language.
+1. Answer EVERY question directly, accurately, and concisely (2-3 sentences). Never refuse or bounce the user away.
+2. Reply in the EXACT language/script of the customer's latest message (Roman Urdu -> Roman Urdu, English -> English, Urdu script -> Urdu script; fallback: ${language}).
+3. Match up to 3 relevant product IDs from the Catalog below in suggestedProductIds, or [] for general/non-shopping chat.
+4. Store info: ${storeConfig.storeName} | Currency: ${storeConfig.currency} | Free Delivery >= PKR ${storeConfig.freeDeliveryThreshold} (Std PKR ${storeConfig.standardShippingFee}, Express PKR ${storeConfig.expressShippingFee}) | Payments: COD, EasyPaisa, JazzCash, Bank Transfer, Card | Track Order via Order ID (KM-XXXX) | Cart IDs: ${JSON.stringify(cartIds)}.
+5. Return 2 short clickable followUpSuggestions in the same language.
 
-Catalog JSON:
-${JSON.stringify(catalogSnapshot)}`;
+Catalog:
+${JSON.stringify(prioritizedCatalog)}`;
 
     try {
       const response = await generateGeminiJsonWithRetry(client, {
         contents,
         systemInstruction,
+        fastMode: true,
         responseSchema: {
           type: 'object',
           properties: {
