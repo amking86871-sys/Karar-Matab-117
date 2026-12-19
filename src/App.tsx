@@ -130,6 +130,14 @@ import {
 } from './components/PullChainLampModal';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { OfflineIndicator } from './components/OfflineIndicator';
+import { UpdateAvailableModal } from './components/UpdateAvailableModal';
+import { UpdatesPage } from './components/UpdatesPage';
+import { usePWAUpdate } from './hooks/usePWAUpdate';
+import {
+  getActivePushSubscription,
+  subscribeUserToPush,
+  unsubscribeUserFromPush,
+} from './lib/pushClient';
 import { MobileQRSection } from './components/MobileQRSection';
 import { AIAssistantWidget } from './components/AIAssistantWidget';
 import {
@@ -275,6 +283,18 @@ export default function App() {
   const [activeCustomerPage, setActiveCustomerPage] = useState<boolean>(
     () => window.location.hash === '#page/customer'
   );
+  const [activeUpdatesPage, setActiveUpdatesPage] = useState<boolean>(() => {
+    const hash = window.location.hash;
+    const path = window.location.pathname;
+    return (
+      hash === '#updates' ||
+      hash === '#page/updates' ||
+      path === '/updates' ||
+      path.endsWith('/updates')
+    );
+  });
+  const [isPushSubscribed, setIsPushSubscribed] = useState<boolean>(false);
+  const pwaUpdate = usePWAUpdate();
   const [activeProductPage, setActiveProductPage] = useState<Product | null>(() => {
     const hash = window.location.hash;
     if (hash.startsWith('#product/')) {
@@ -1400,9 +1420,24 @@ export default function App() {
         setActiveSitePage(null);
         setActiveAdminPage(false);
         setActiveCustomerPage(false);
+        setActiveUpdatesPage(false);
         setActiveProductPage(null);
         setActiveSearchPageQuery(null);
         setActivePaymentPage(true);
+      } else if (
+        hash === '#updates' ||
+        hash === '#page/updates' ||
+        path === '/updates' ||
+        path.endsWith('/updates')
+      ) {
+        setActivePaymentPage(false);
+        setActiveCategoryPage(null);
+        setActiveSitePage(null);
+        setActiveAdminPage(false);
+        setActiveCustomerPage(false);
+        setActiveProductPage(null);
+        setActiveSearchPageQuery(null);
+        setActiveUpdatesPage(true);
       } else if (
         hash === '#page/admin' ||
         hash === '#page/adman' ||
@@ -1488,6 +1523,7 @@ export default function App() {
         setActiveSitePage(null);
         setActiveAdminPage(false);
         setActiveCustomerPage(false);
+        setActiveUpdatesPage(false);
         setActiveProductPage(null);
         setActiveSearchPageQuery(null);
       }
@@ -1503,12 +1539,21 @@ export default function App() {
   useEffect(() => {
     document.title = activeAdminPage
       ? 'Admin Portal | Karar Matab'
+      : activeUpdatesPage
+      ? 'App Updates & Releases | Karar Matab'
       : activeSitePage === 'signup'
       ? 'Sign Up | Karar Matab'
       : activeSitePage === 'login'
       ? 'Login | Karar Matab'
       : 'Karar Matab | Authentic Unani & Herbal Remedies Online';
-  }, [activeAdminPage, activeSitePage]);
+  }, [activeAdminPage, activeUpdatesPage, activeSitePage]);
+
+  // Sync active Web Push subscription status on load
+  useEffect(() => {
+    void getActivePushSubscription().then((sub) => {
+      setIsPushSubscribed(Boolean(sub));
+    });
+  }, []);
 
   // Keep deep-linked category & product views synced when live Supabase data loads or updates
   useEffect(() => {
@@ -1557,6 +1602,7 @@ export default function App() {
     setActiveSitePage(null);
     setActiveAdminPage(false);
     setActiveCustomerPage(false);
+    setActiveUpdatesPage(false);
     setActiveProductPage(null);
     setActiveSearchPageQuery(null);
   };
@@ -1660,6 +1706,70 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
+  const openUpdatesPage = () => {
+    setSearchQuery('');
+    clearRouteFlags();
+    setActiveUpdatesPage(true);
+    window.history.pushState(null, '', '/updates');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleNavigateNotificationUrl = (rawUrl?: string) => {
+    const target = (rawUrl || '/updates').trim();
+    if (!target || target === '/updates' || target === '#updates' || target === '#page/updates') {
+      openUpdatesPage();
+      return;
+    }
+    if (target === '/' || target === '#home') {
+      goHome();
+      return;
+    }
+    if (target.startsWith('/#page/') || target.startsWith('#page/')) {
+      const pageId = target.replace(/^\/?#page\//, '') as SitePageId;
+      if (VALID_SITE_PAGES.includes(pageId)) {
+        openSitePage(pageId);
+        return;
+      }
+    }
+    if (target.startsWith('/') && !target.startsWith('//')) {
+      window.location.assign(target);
+      return;
+    }
+    try {
+      const parsed = new URL(target);
+      if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+        window.location.assign(parsed.href);
+        return;
+      }
+    } catch {
+      // fallback safely
+    }
+    openUpdatesPage();
+  };
+
+  const handleTogglePushSubscribe = async () => {
+    if (isPushSubscribed) {
+      const res = await unsubscribeUserFromPush();
+      if (res.ok) {
+        setIsPushSubscribed(false);
+        showToast('Push notifications disabled on this device.');
+      } else {
+        showToast(res.error || 'Could not disable push notifications.');
+      }
+      return;
+    }
+    const res = await subscribeUserToPush({
+      userEmail: user?.email,
+    });
+    if (res.ok) {
+      setIsPushSubscribed(true);
+      setBrowserNotifPerm('granted');
+      showToast('Push notifications enabled! You will get alerts for every new update.');
+    } else {
+      showToast(res.error || 'Could not enable push notifications.');
+    }
+  };
+
   const openProductPage = (product: Product) => {
     setIsSearchFocused(false);
     clearRouteFlags();
@@ -1724,11 +1834,14 @@ export default function App() {
     if (
       path === '/admin' ||
       path === '/adman' ||
+      path === '/updates' ||
       path.endsWith('/admin') ||
       path.endsWith('/adman') ||
+      path.endsWith('/updates') ||
       window.location.hash === '#payment' ||
       window.location.hash === '#admin' ||
       window.location.hash === '#adman' ||
+      window.location.hash === '#updates' ||
       window.location.hash.startsWith('#category/') ||
       window.location.hash.startsWith('#page/') ||
       window.location.hash.startsWith('#product/') ||
@@ -2490,7 +2603,8 @@ export default function App() {
                 </span>
 
                 {(() => {
-                  const unreadCount = orderNotifications.filter((n) => !n.read).length;
+                  const unreadPushCount = pwaUpdate.livePushAlerts.filter((a) => !a.read).length;
+                  const unreadCount = orderNotifications.filter((n) => !n.read).length + unreadPushCount;
                   return unreadCount > 0 ? (
                     <motion.span
                       key={unreadCount}
@@ -2513,6 +2627,22 @@ export default function App() {
               <OrderNotificationDropdown
                 isOpen={isNotifOpen}
                 notifications={orderNotifications}
+                appUpdates={pwaUpdate.updatesHistory.map((u) => ({
+                  id: u.id,
+                  version: u.version,
+                  title: u.title,
+                  description: u.description,
+                  targetUrl: u.targetUrl,
+                  publishedAt: u.publishedAt,
+                }))}
+                unreadUpdatesCount={
+                  pwaUpdate.livePushAlerts.filter((a) => !a.read).length +
+                  (pwaUpdate.updateAvailable ? 1 : 0)
+                }
+                isPushSubscribed={isPushSubscribed}
+                onTogglePushSubscribe={() => void handleTogglePushSubscribe()}
+                onOpenUpdatesPage={(url) => handleNavigateNotificationUrl(url)}
+                onMarkUpdatesRead={pwaUpdate.markAllPushAlertsRead}
                 currency={storeConfig.currency}
                 browserPerm={browserNotifPerm}
                 onRequestBrowserPerm={requestBrowserNotifications}
@@ -2912,6 +3042,20 @@ export default function App() {
           onOpenDailyReward={() => setIsDailyRewardOpen(true)}
           browserNotifPerm={browserNotifPerm}
           onRequestBrowserNotifications={requestBrowserNotifications}
+          onOpenPublicUpdates={openUpdatesPage}
+        />
+      ) : activeUpdatesPage ? (
+        <UpdatesPage
+          currentVersion={pwaUpdate.currentVersion}
+          updates={pwaUpdate.updatesHistory}
+          updateAvailable={pwaUpdate.updateAvailable}
+          isUpdating={pwaUpdate.isUpdating}
+          userEmail={user?.email}
+          onCheckForUpdate={pwaUpdate.checkForUpdate}
+          onApplyUpdate={() => void pwaUpdate.applyUpdate()}
+          onNavigateUrl={(url) => handleNavigateNotificationUrl(url)}
+          onBackHome={() => goHome()}
+          onNotify={showToast}
         />
       ) : activeCustomerPage ? (
         <CustomerDashboardPage
@@ -4107,6 +4251,11 @@ export default function App() {
                   Track Order
                 </button>
               </li>
+              <li>
+                <button onClick={openUpdatesPage} className="hover:text-[#facc15] cursor-pointer">
+                  App Updates
+                </button>
+              </li>
             </ul>
           </div>
 
@@ -4492,6 +4641,16 @@ export default function App() {
       />
 
       <ConfettiBurstOverlay triggerKey={confettiTriggerKey} />
+
+      <UpdateAvailableModal
+        isOpen={pwaUpdate.updateAvailable}
+        latestUpdate={pwaUpdate.latestUpdate}
+        candidateVersion={pwaUpdate.candidateVersion}
+        currentVersion={pwaUpdate.currentVersion}
+        isUpdating={pwaUpdate.isUpdating}
+        onUpdateNow={() => void pwaUpdate.applyUpdate()}
+        onLater={pwaUpdate.dismissUpdate}
+      />
 
       <OfflineIndicator />
     </div>

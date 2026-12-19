@@ -2,17 +2,44 @@ import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import fs from 'fs';
 import path from 'path';
-import {defineConfig} from 'vite';
-import {VitePWA} from 'vite-plugin-pwa';
+import { defineConfig } from 'vite';
+import { VitePWA } from 'vite-plugin-pwa';
+
+function readAppVersion(): string {
+  if (process.env.VITE_APP_VERSION && process.env.VITE_APP_VERSION.trim()) {
+    return process.env.VITE_APP_VERSION.trim();
+  }
+  try {
+    const pkgPath = path.resolve(__dirname, 'package.json');
+    const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf-8')) as { version?: string };
+    if (pkg.version && pkg.version !== '0.0.0') {
+      return pkg.version;
+    }
+  } catch {
+    // ignore read failure
+  }
+  return '1.0.0';
+}
 
 export default defineConfig(() => {
+  const appVersion = readAppVersion();
+  const buildTime = new Date().toISOString();
+
   return {
     envPrefix: ['VITE_', 'NEXT_PUBLIC_'],
+    define: {
+      __APP_VERSION__: JSON.stringify(appVersion),
+      __APP_BUILD_TIME__: JSON.stringify(buildTime),
+    },
     plugins: [
       react(),
       tailwindcss(),
       VitePWA({
-        registerType: 'autoUpdate',
+        strategies: 'injectManifest',
+        srcDir: 'src',
+        filename: 'sw.ts',
+        registerType: 'prompt',
+        injectRegister: false,
         includeAssets: [
           'favicon.ico',
           'favicon-round.png',
@@ -21,6 +48,7 @@ export default defineConfig(() => {
           'pwa-192x192.png',
           'pwa-512x512.png',
           'pwa-maskable-512x512.png',
+          'version.json',
         ],
         manifest: {
           id: '/',
@@ -56,41 +84,9 @@ export default defineConfig(() => {
             },
           ],
         },
-        workbox: {
+        injectManifest: {
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
           maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
-          navigateFallback: '/index.html',
-          navigateFallbackDenylist: [/^\/api\//, /^\/uploads\//],
-          runtimeCaching: [
-            {
-              urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,
-              handler: 'CacheFirst',
-              options: {
-                cacheName: 'google-fonts-cache',
-                expiration: {
-                  maxEntries: 10,
-                  maxAgeSeconds: 60 * 60 * 24 * 365,
-                },
-                cacheableResponse: {
-                  statuses: [0, 200],
-                },
-              },
-            },
-            {
-              urlPattern: /^https:\/\/fonts\.gstatic\.com\/.*/i,
-              handler: 'CacheFirst',
-              options: {
-                cacheName: 'gstatic-fonts-cache',
-                expiration: {
-                  maxEntries: 10,
-                  maxAgeSeconds: 60 * 60 * 24 * 365,
-                },
-                cacheableResponse: {
-                  statuses: [0, 200],
-                },
-              },
-            },
-          ],
         },
         devOptions: {
           enabled: true,
@@ -98,6 +94,39 @@ export default defineConfig(() => {
           navigateFallback: 'index.html',
         },
       }),
+      // Generates version.json for automatic new-build detection across installed PWAs
+      {
+        name: 'emit-pwa-version-json',
+        buildStart() {
+          const payload = JSON.stringify(
+            {
+              version: appVersion,
+              buildTime,
+              appName: 'Karar Matab',
+            },
+            null,
+            2
+          );
+          const publicDir = path.resolve(__dirname, 'public');
+          fs.mkdirSync(publicDir, { recursive: true });
+          fs.writeFileSync(path.join(publicDir, 'version.json'), payload, 'utf-8');
+        },
+        closeBundle(error?: Error): void {
+          if (error) return;
+          const distDir = path.resolve(__dirname, 'dist');
+          if (!fs.existsSync(distDir)) return;
+          const payload = JSON.stringify(
+            {
+              version: appVersion,
+              buildTime,
+              appName: 'Karar Matab',
+            },
+            null,
+            2
+          );
+          fs.writeFileSync(path.join(distDir, 'version.json'), payload, 'utf-8');
+        },
+      },
       // Copies src/assets into dist/ so root-relative URLs like
       // "/src/assets/images/..." (e.g. generate_image output) still resolve
       // in production builds. Do not remove.
@@ -112,7 +141,7 @@ export default defineConfig(() => {
           const srcAssets = path.resolve(__dirname, 'src/assets');
           const distAssets = path.resolve(distDir, 'src/assets');
           if (fs.existsSync(distDir) && fs.existsSync(srcAssets)) {
-            fs.cpSync(srcAssets, distAssets, {recursive: true, force: true});
+            fs.cpSync(srcAssets, distAssets, { recursive: true, force: true });
           }
         },
       },

@@ -6,8 +6,10 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import { GoogleGenAI } from '@google/genai';
+import { createClient } from '@supabase/supabase-js';
 import express from 'express';
 import type { NextFunction, Request, Response } from 'express';
+import * as webpush from 'web-push';
 import {
   ALL_PRODUCTS,
   CUSTOMER_REVIEWS_SEED,
@@ -162,7 +164,240 @@ db.exec(`
     streak_day INTEGER DEFAULT 1,
     created_at TEXT NOT NULL
   );
+
+  CREATE TABLE IF NOT EXISTS app_updates (
+    id TEXT PRIMARY KEY,
+    version TEXT NOT NULL,
+    title TEXT NOT NULL,
+    description TEXT NOT NULL,
+    release_notes TEXT DEFAULT '',
+    target_url TEXT NOT NULL DEFAULT '/updates',
+    is_published INTEGER NOT NULL DEFAULT 1,
+    push_sent_count INTEGER NOT NULL DEFAULT 0,
+    push_failed_count INTEGER NOT NULL DEFAULT 0,
+    published_by TEXT DEFAULT '',
+    published_at TEXT NOT NULL,
+    created_at TEXT NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS push_subscriptions (
+    id TEXT PRIMARY KEY,
+    endpoint TEXT UNIQUE NOT NULL,
+    p256dh TEXT NOT NULL,
+    auth TEXT NOT NULL,
+    user_id TEXT DEFAULT '',
+    user_email TEXT DEFAULT '',
+    device_label TEXT DEFAULT 'Web Browser',
+    user_agent TEXT DEFAULT '',
+    is_active INTEGER NOT NULL DEFAULT 1,
+    last_notified_at TEXT DEFAULT '',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
 `);
+
+// Seed baseline release v1.0.0 if app_updates is empty
+(() => {
+  const cnt = db.prepare('SELECT COUNT(*) as cnt FROM app_updates').get() as { cnt: number };
+  if (cnt.cnt === 0) {
+    const now = new Date().toISOString();
+    db.prepare(
+      `INSERT INTO app_updates (id, version, title, description, release_notes, target_url, is_published, push_sent_count, push_failed_count, published_by, published_at, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, 1, 0, 0, ?, ?, ?)`
+    ).run(
+      'upd-seed-1-0-0',
+      '1.0.0',
+      'Karar Matab App Launch & PWA Support',
+      'Install Karar Matab directly on Android, Windows PC, and iOS devices with automatic updates and instant push alerts.',
+      '- Full Progressive Web App (PWA) install support\n- Automatic update detection with Update Now popup\n- Real-time Web Push notification alerts\n- Public /updates release notes page',
+      '/updates',
+      'Karar Matab Team',
+      now,
+      now
+    );
+  }
+})();
+
+interface VapidConfig {
+  publicKey: string;
+  privateKey: string;
+  subject: string;
+  mode: 'env' | 'generated-server-fallback';
+}
+
+function getVapidConfig(): VapidConfig {
+  const envPublic = process.env.VAPID_PUBLIC_KEY?.trim() || '';
+  const envPrivate = process.env.VAPID_PRIVATE_KEY?.trim() || '';
+  const envSubject = process.env.VAPID_SUBJECT?.trim() || 'mailto:info@kararmatab.com';
+
+  if (envPublic && envPrivate) {
+    return {
+      publicKey: envPublic,
+      privateKey: envPrivate,
+      subject: envSubject,
+      mode: 'env',
+    };
+  }
+
+  const row = db
+    .prepare('SELECT value_json FROM store_settings WHERE key = ?')
+    .get('vapid_keys') as { value_json: string } | undefined;
+  const saved = safeJsonParse<{ publicKey?: string; privateKey?: string; subject?: string }>(
+    row?.value_json,
+    {}
+  );
+  if (saved.publicKey && saved.privateKey) {
+    return {
+      publicKey: saved.publicKey,
+      privateKey: saved.privateKey,
+      subject: saved.subject || envSubject,
+      mode: 'generated-server-fallback',
+    };
+  }
+
+  const generated = webpush.generateVAPIDKeys();
+  db.prepare(
+    'INSERT INTO store_settings (key, value_json) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json'
+  ).run(
+    'vapid_keys',
+    JSON.stringify({
+      publicKey: generated.publicKey,
+      privateKey: generated.privateKey,
+      subject: envSubject,
+    })
+  );
+  return {
+    publicKey: generated.publicKey,
+    privateKey: generated.privateKey,
+    subject: envSubject,
+    mode: 'generated-server-fallback',
+  };
+}
+
+function getSupabaseAdminClient() {
+  const url = (process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || '').trim();
+  const serviceKey = (process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
+  if (!url || !serviceKey) return null;
+  return createClient(url, serviceKey, {
+    auth: { persistSession: false, autoRefreshToken: false },
+  });
+}
+
+function isSafeRelativeOrHttpUrl(raw: unknown): string {
+  if (typeof raw !== 'string' || !raw.trim()) return '/updates';
+  const trimmed = raw.trim();
+  if (trimmed.startsWith('/') && !trimmed.startsWith('//')) return trimmed;
+  if (trimmed.startsWith('#')) return `/${trimmed}`;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') return parsed.href;
+  } catch {
+    // invalid url
+  }
+  return '/updates';
+}
+
+function isSafePushEndpoint(raw: unknown): boolean {
+  if (typeof raw !== 'string' || raw.length < 16 || raw.length > 2048) return false;
+  try {
+    const parsed = new URL(raw);
+    if (parsed.protocol !== 'https:') return false;
+    const host = parsed.hostname.toLowerCase();
+    if (
+      host === 'localhost' ||
+      host.startsWith('127.') ||
+      host.startsWith('10.') ||
+      host.startsWith('192.168.') ||
+      host.startsWith('169.254.') ||
+      host === '::1' ||
+      /^172\.(1[6-9]|2\d|3[0-1])\./.test(host)
+    ) {
+      return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function mapAppUpdateRow(row: Record<string, unknown>) {
+  return {
+    id: String(row.id || ''),
+    version: String(row.version || '1.0.0'),
+    title: String(row.title || ''),
+    description: String(row.description || ''),
+    releaseNotes: String(row.release_notes || ''),
+    targetUrl: String(row.target_url || '/updates'),
+    isPublished: Boolean(row.is_published ?? true),
+    pushSentCount: Number(row.push_sent_count || 0),
+    pushFailedCount: Number(row.push_failed_count || 0),
+    publishedBy: String(row.published_by || 'Karar Matab'),
+    publishedAt: String(row.published_at || row.created_at || new Date().toISOString()),
+    createdAt: String(row.created_at || new Date().toISOString()),
+  };
+}
+
+async function verifyAdminBearer(req: Request): Promise<{ email: string; name: string } | null> {
+  const header = req.headers.authorization;
+  const token = header && header.startsWith('Bearer ') ? header.slice('Bearer '.length).trim() : '';
+  if (!token) return null;
+
+  // 1. Check local signed session JWT
+  const localVerified = verifySessionToken(token);
+  if (localVerified && localVerified.role === 'admin') {
+    return { email: localVerified.email, name: localVerified.name };
+  }
+
+  // 2. Check Supabase Auth JWT if configured
+  const supaUrl = (process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || '').trim();
+  const supaKey = (
+    process.env.SUPABASE_PUBLISHABLE_KEY ||
+    process.env.VITE_SUPABASE_PUBLISHABLE_KEY ||
+    process.env.VITE_SUPABASE_ANON_KEY ||
+    ''
+  ).trim();
+  if (supaUrl && supaKey) {
+    try {
+      const resp = await fetch(`${supaUrl.replace(/\/$/, '')}/auth/v1/user`, {
+        headers: {
+          Authorization: `Bearer ${token}`,
+          apikey: supaKey,
+        },
+      });
+      if (resp.ok) {
+        const userJson = (await resp.json()) as {
+          email?: string;
+          user_metadata?: { full_name?: string };
+        };
+        const userEmail = (userJson.email || '').trim().toLowerCase();
+        const allowedAdmins = new Set(
+          [
+            process.env.ADMIN_EMAIL?.trim().toLowerCase() || '',
+            'mushahidrafiqe744@gmail.com',
+          ].filter(Boolean)
+        );
+        if (userEmail && allowedAdmins.has(userEmail)) {
+          return {
+            email: userEmail,
+            name: userJson.user_metadata?.full_name || userEmail.split('@')[0],
+          };
+        }
+      }
+    } catch {
+      // ignore remote verification failure
+    }
+  }
+  return null;
+}
+
+async function requireAdminStrict(req: Request, res: Response, next: NextFunction) {
+  const admin = await verifyAdminBearer(req);
+  if (!admin) {
+    return res.status(401).json({ error: 'Admin authentication required for this action.' });
+  }
+  (req as Request & { adminUser?: { email: string; name: string } }).adminUser = admin;
+  next();
+}
 
 function getTodayDateString(clientDate?: string): string {
   if (clientDate && /^\d{4}-\d{2}-\d{2}$/.test(clientDate)) {
@@ -2252,6 +2487,439 @@ ${JSON.stringify(prioritizedCatalog)}`;
         buildDirectAssistantAnswer(latestUserQuestion, catalogSnapshot, storeConfig, language)
       );
     }
+  });
+
+  /* ---------------- PWA UPDATES & WEB PUSH NOTIFICATION ROUTES ------------ */
+  app.get('/api/push/public-key', (_req: Request, res: Response) => {
+    const vapid = getVapidConfig();
+    return res.json({
+      publicKey: vapid.publicKey,
+      configuredViaEnv: vapid.mode === 'env',
+    });
+  });
+
+  app.post('/api/push/subscribe', async (req: Request, res: Response) => {
+    const endpoint = typeof req.body?.endpoint === 'string' ? req.body.endpoint.trim() : '';
+    const p256dh = typeof req.body?.keys?.p256dh === 'string' ? req.body.keys.p256dh.trim() : '';
+    const auth = typeof req.body?.keys?.auth === 'string' ? req.body.keys.auth.trim() : '';
+    const userEmail = typeof req.body?.userEmail === 'string' ? req.body.userEmail.trim().slice(0, 180) : '';
+    const userId = typeof req.body?.userId === 'string' ? req.body.userId.trim().slice(0, 80) : '';
+    const deviceLabel =
+      typeof req.body?.deviceLabel === 'string' && req.body.deviceLabel.trim()
+        ? req.body.deviceLabel.trim().slice(0, 80)
+        : 'Web Browser';
+    const userAgent =
+      typeof req.body?.userAgent === 'string' ? req.body.userAgent.trim().slice(0, 300) : '';
+
+    if (!isSafePushEndpoint(endpoint) || p256dh.length < 20 || auth.length < 8) {
+      return res.status(400).json({ error: 'Invalid push subscription payload.' });
+    }
+
+    const now = new Date().toISOString();
+    const id = `sub-${crypto.randomBytes(8).toString('hex')}`;
+
+    db.prepare(
+      `INSERT INTO push_subscriptions (id, endpoint, p256dh, auth, user_id, user_email, device_label, user_agent, is_active, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
+       ON CONFLICT(endpoint) DO UPDATE SET
+         p256dh = excluded.p256dh,
+         auth = excluded.auth,
+         user_id = CASE WHEN excluded.user_id <> '' THEN excluded.user_id ELSE push_subscriptions.user_id END,
+         user_email = CASE WHEN excluded.user_email <> '' THEN excluded.user_email ELSE push_subscriptions.user_email END,
+         device_label = excluded.device_label,
+         user_agent = excluded.user_agent,
+         is_active = 1,
+         updated_at = excluded.updated_at`
+    ).run(id, endpoint, p256dh, auth, userId, userEmail, deviceLabel, userAgent, now, now);
+
+    const supaAdmin = getSupabaseAdminClient();
+    if (supaAdmin) {
+      try {
+        await supaAdmin.from('push_subscriptions').upsert(
+          {
+            endpoint,
+            p256dh,
+            auth,
+            user_email: userEmail,
+            device_label: deviceLabel,
+            user_agent: userAgent,
+            is_active: true,
+            updated_at: now,
+          },
+          { onConflict: 'endpoint' }
+        );
+      } catch {
+        // Keep SQLite success even if Supabase table isn't migrated yet
+      }
+    }
+
+    return res.status(201).json({ ok: true, deviceLabel });
+  });
+
+  app.post('/api/push/unsubscribe', async (req: Request, res: Response) => {
+    const endpoint = typeof req.body?.endpoint === 'string' ? req.body.endpoint.trim() : '';
+    if (!endpoint) {
+      return res.status(400).json({ error: 'Endpoint is required.' });
+    }
+    const now = new Date().toISOString();
+    db.prepare('UPDATE push_subscriptions SET is_active = 0, updated_at = ? WHERE endpoint = ?').run(
+      now,
+      endpoint
+    );
+
+    const supaAdmin = getSupabaseAdminClient();
+    if (supaAdmin) {
+      try {
+        await supaAdmin
+          .from('push_subscriptions')
+          .update({ is_active: false, updated_at: now })
+          .eq('endpoint', endpoint);
+      } catch {
+        // ignore if not migrated yet
+      }
+    }
+
+    return res.json({ ok: true });
+  });
+
+  app.get('/api/updates', async (_req: Request, res: Response) => {
+    const supaAdmin = getSupabaseAdminClient();
+    if (supaAdmin) {
+      try {
+        const { data, error } = await supaAdmin
+          .from('app_updates')
+          .select('*')
+          .eq('is_published', true)
+          .order('published_at', { ascending: false })
+          .limit(40);
+        if (!error && Array.isArray(data) && data.length > 0) {
+          return res.json({ updates: data.map((r) => mapAppUpdateRow(r as Record<string, unknown>)) });
+        }
+      } catch {
+        // fallback to SQLite
+      }
+    }
+
+    const rows = db
+      .prepare('SELECT * FROM app_updates WHERE is_published = 1 ORDER BY published_at DESC LIMIT 40')
+      .all() as Record<string, unknown>[];
+    return res.json({ updates: rows.map(mapAppUpdateRow) });
+  });
+
+  app.get('/api/updates/latest', async (_req: Request, res: Response) => {
+    const supaAdmin = getSupabaseAdminClient();
+    if (supaAdmin) {
+      try {
+        const { data, error } = await supaAdmin
+          .from('app_updates')
+          .select('*')
+          .eq('is_published', true)
+          .order('published_at', { ascending: false })
+          .limit(1);
+        if (!error && Array.isArray(data) && data.length > 0) {
+          return res.json({ latest: mapAppUpdateRow(data[0] as Record<string, unknown>) });
+        }
+      } catch {
+        // fallback to SQLite
+      }
+    }
+
+    const row = db
+      .prepare('SELECT * FROM app_updates WHERE is_published = 1 ORDER BY published_at DESC LIMIT 1')
+      .get() as Record<string, unknown> | undefined;
+    return res.json({ latest: row ? mapAppUpdateRow(row) : null });
+  });
+
+  app.get('/api/admin/updates', requireAdminStrict, async (_req: Request, res: Response) => {
+    const supaAdmin = getSupabaseAdminClient();
+    if (supaAdmin) {
+      try {
+        const { data, error } = await supaAdmin
+          .from('app_updates')
+          .select('*')
+          .order('published_at', { ascending: false })
+          .limit(60);
+        if (!error && Array.isArray(data) && data.length > 0) {
+          return res.json({ updates: data.map((r) => mapAppUpdateRow(r as Record<string, unknown>)) });
+        }
+      } catch {
+        // fallback to SQLite
+      }
+    }
+    const rows = db
+      .prepare('SELECT * FROM app_updates ORDER BY published_at DESC LIMIT 60')
+      .all() as Record<string, unknown>[];
+    return res.json({ updates: rows.map(mapAppUpdateRow) });
+  });
+
+  app.get('/api/admin/push/stats', requireAdminStrict, async (_req: Request, res: Response) => {
+    const vapid = getVapidConfig();
+    const supaAdmin = getSupabaseAdminClient();
+
+    let subRows = db
+      .prepare(
+        'SELECT id, endpoint, device_label, user_email, is_active, created_at, last_notified_at FROM push_subscriptions WHERE is_active = 1 ORDER BY created_at DESC LIMIT 100'
+      )
+      .all() as Array<{
+      id: string;
+      endpoint: string;
+      device_label: string;
+      user_email: string;
+      is_active: number;
+      created_at: string;
+      last_notified_at: string;
+    }>;
+
+    if (supaAdmin) {
+      try {
+        const { data, error } = await supaAdmin
+          .from('push_subscriptions')
+          .select('id, endpoint, device_label, user_email, is_active, created_at, last_notified_at')
+          .eq('is_active', true)
+          .order('created_at', { ascending: false })
+          .limit(100);
+        if (!error && Array.isArray(data) && data.length > 0) {
+          subRows = data.map((d) => ({
+            id: String(d.id),
+            endpoint: String(d.endpoint || ''),
+            device_label: String(d.device_label || 'Web Browser'),
+            user_email: String(d.user_email || ''),
+            is_active: d.is_active ? 1 : 0,
+            created_at: String(d.created_at || ''),
+            last_notified_at: String(d.last_notified_at || ''),
+          }));
+        }
+      } catch {
+        // fallback to SQLite
+      }
+    }
+
+    return res.json({
+      totalActiveSubscribers: subRows.length,
+      vapidConfigured: Boolean(vapid.publicKey && vapid.privateKey),
+      vapidMode: vapid.mode,
+      supabaseAdminSync: Boolean(supaAdmin),
+      subscribers: subRows.map((s) => {
+        let host = 'push-service';
+        try {
+          host = new URL(s.endpoint).hostname;
+        } catch {
+          // ignore
+        }
+        return {
+          id: s.id,
+          deviceLabel: s.device_label || 'Web Browser',
+          endpointHost: host,
+          userEmail: s.user_email || '',
+          isActive: Boolean(s.is_active),
+          createdAt: s.created_at,
+          lastNotifiedAt: s.last_notified_at || null,
+        };
+      }),
+    });
+  });
+
+  app.post('/api/admin/updates', requireAdminStrict, async (req: Request, res: Response) => {
+    const adminUser = (req as Request & { adminUser?: { email: string; name: string } }).adminUser;
+    const title = typeof req.body?.title === 'string' ? req.body.title.trim() : '';
+    const version = typeof req.body?.version === 'string' ? req.body.version.trim().replace(/^v/i, '') : '';
+    const description = typeof req.body?.description === 'string' ? req.body.description.trim() : '';
+    const releaseNotes = typeof req.body?.releaseNotes === 'string' ? req.body.releaseNotes.trim() : '';
+    const targetUrl = isSafeRelativeOrHttpUrl(req.body?.targetUrl);
+
+    if (!title || title.length > 160) {
+      return res.status(400).json({ error: 'Please provide a clear update title (max 160 chars).' });
+    }
+    if (!version || version.length > 40) {
+      return res.status(400).json({ error: 'Please provide a valid version number (e.g. 1.2.0).' });
+    }
+    if (!description || description.length > 600) {
+      return res.status(400).json({ error: 'Please provide a short description (max 600 chars).' });
+    }
+
+    const now = new Date().toISOString();
+    const updateId = crypto.randomUUID();
+    const publishedBy = adminUser?.name || adminUser?.email || 'Admin';
+
+    // Gather all active push subscriptions from SQLite + Supabase
+    const subMap = new Map<
+      string,
+      { endpoint: string; p256dh: string; auth: string }
+    >();
+
+    const localSubs = db
+      .prepare('SELECT endpoint, p256dh, auth FROM push_subscriptions WHERE is_active = 1')
+      .all() as Array<{ endpoint: string; p256dh: string; auth: string }>;
+    for (const s of localSubs) {
+      if (isSafePushEndpoint(s.endpoint) && s.p256dh && s.auth) {
+        subMap.set(s.endpoint, { endpoint: s.endpoint, p256dh: s.p256dh, auth: s.auth });
+      }
+    }
+
+    const supaAdmin = getSupabaseAdminClient();
+    if (supaAdmin) {
+      try {
+        const { data } = await supaAdmin
+          .from('push_subscriptions')
+          .select('endpoint, p256dh, auth')
+          .eq('is_active', true);
+        if (Array.isArray(data)) {
+          for (const s of data) {
+            const ep = String(s.endpoint || '');
+            const p256dh = String(s.p256dh || '');
+            const auth = String(s.auth || '');
+            if (isSafePushEndpoint(ep) && p256dh && auth) {
+              subMap.set(ep, { endpoint: ep, p256dh, auth });
+            }
+          }
+        }
+      } catch {
+        // ignore if table not migrated yet
+      }
+    }
+
+    const vapid = getVapidConfig();
+    webpush.setVapidDetails(vapid.subject, vapid.publicKey, vapid.privateKey);
+
+    const payloadJson = JSON.stringify({
+      title: `🎉 ${title} (v${version})`,
+      body: description,
+      url: targetUrl,
+      version,
+      updateId,
+      icon: '/pwa-192x192.png',
+      badge: '/pwa-192x192.png',
+      tag: `karar-update-${version}`,
+    });
+
+    let sent = 0;
+    let failed = 0;
+    let removed = 0;
+    const expiredEndpoints: string[] = [];
+    const notifiedEndpoints: string[] = [];
+
+    const activeSubs = Array.from(subMap.values());
+    await Promise.allSettled(
+      activeSubs.map(async (sub) => {
+        try {
+          await webpush.sendNotification(
+            {
+              endpoint: sub.endpoint,
+              keys: { p256dh: sub.p256dh, auth: sub.auth },
+            },
+            payloadJson,
+            { TTL: 60 * 60 * 24 }
+          );
+          sent += 1;
+          notifiedEndpoints.push(sub.endpoint);
+        } catch (err: unknown) {
+          const statusCode =
+            err && typeof err === 'object' && 'statusCode' in err
+              ? Number((err as { statusCode?: number }).statusCode)
+              : 0;
+          if (statusCode === 404 || statusCode === 410) {
+            removed += 1;
+            expiredEndpoints.push(sub.endpoint);
+          } else {
+            failed += 1;
+          }
+        }
+      })
+    );
+
+    for (const ep of expiredEndpoints) {
+      db.prepare('DELETE FROM push_subscriptions WHERE endpoint = ?').run(ep);
+    }
+    for (const ep of notifiedEndpoints) {
+      db.prepare('UPDATE push_subscriptions SET last_notified_at = ? WHERE endpoint = ?').run(
+        now,
+        ep
+      );
+    }
+
+    db.prepare(
+      `INSERT INTO app_updates (id, version, title, description, release_notes, target_url, is_published, push_sent_count, push_failed_count, published_by, published_at, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?)`
+    ).run(
+      updateId,
+      version,
+      title,
+      description,
+      releaseNotes,
+      targetUrl,
+      sent,
+      failed,
+      publishedBy,
+      now,
+      now
+    );
+
+    if (supaAdmin) {
+      try {
+        await supaAdmin.from('app_updates').insert({
+          id: updateId,
+          version,
+          title,
+          description,
+          release_notes: releaseNotes,
+          target_url: targetUrl,
+          is_published: true,
+          push_sent_count: sent,
+          push_failed_count: failed,
+          published_by: publishedBy,
+          published_at: now,
+          created_at: now,
+        });
+        if (expiredEndpoints.length > 0) {
+          await supaAdmin.from('push_subscriptions').delete().in('endpoint', expiredEndpoints);
+        }
+      } catch {
+        // Keep local DB success even if Supabase isn't migrated yet
+      }
+    }
+
+    const updateRecord = {
+      id: updateId,
+      version,
+      title,
+      description,
+      releaseNotes,
+      targetUrl,
+      isPublished: true,
+      pushSentCount: sent,
+      pushFailedCount: failed,
+      publishedBy,
+      publishedAt: now,
+      createdAt: now,
+    };
+
+    return res.status(201).json({
+      ok: true,
+      update: updateRecord,
+      pushDelivery: {
+        sent,
+        failed,
+        removed,
+        total: activeSubs.length,
+      },
+    });
+  });
+
+  app.delete('/api/admin/updates/:id', requireAdminStrict, async (req: Request, res: Response) => {
+    const id = String(req.params.id || '').trim();
+    if (!id) {
+      return res.status(400).json({ error: 'Update ID is required.' });
+    }
+    db.prepare('DELETE FROM app_updates WHERE id = ?').run(id);
+    const supaAdmin = getSupabaseAdminClient();
+    if (supaAdmin) {
+      try {
+        await supaAdmin.from('app_updates').delete().eq('id', id);
+      } catch {
+        // ignore
+      }
+    }
+    return res.json({ ok: true });
   });
 
   const httpServer = http.createServer(app);

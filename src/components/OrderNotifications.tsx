@@ -184,9 +184,24 @@ export const OrderLiveAlertBanner: React.FC<{
   );
 };
 
+export interface DropdownUpdateItem {
+  id: string;
+  version: string;
+  title: string;
+  description: string;
+  targetUrl: string;
+  publishedAt: string;
+}
+
 export const OrderNotificationDropdown: React.FC<{
   isOpen: boolean;
   notifications: OrderNotificationItem[];
+  appUpdates?: DropdownUpdateItem[];
+  unreadUpdatesCount?: number;
+  isPushSubscribed?: boolean;
+  onTogglePushSubscribe?: () => void;
+  onOpenUpdatesPage?: (targetUrl?: string) => void;
+  onMarkUpdatesRead?: () => void;
   currency: 'PKR' | 'USD' | 'AED';
   browserPerm: NotificationPermission | 'unsupported';
   onRequestBrowserPerm: () => void;
@@ -197,6 +212,12 @@ export const OrderNotificationDropdown: React.FC<{
 }> = ({
   isOpen,
   notifications,
+  appUpdates = [],
+  unreadUpdatesCount = 0,
+  isPushSubscribed = false,
+  onTogglePushSubscribe,
+  onOpenUpdatesPage,
+  onMarkUpdatesRead,
   currency,
   browserPerm,
   onRequestBrowserPerm,
@@ -205,6 +226,8 @@ export const OrderNotificationDropdown: React.FC<{
   onOpenAdminOrders,
   onClose,
 }) => {
+  const [dropdownTab, setDropdownTab] = React.useState<'orders' | 'updates'>('orders');
+
   return (
     <AnimatePresence>
       {isOpen && (
@@ -213,17 +236,17 @@ export const OrderNotificationDropdown: React.FC<{
           animate={{ opacity: 1, y: 0, scale: 1 }}
           exit={{ opacity: 0, y: -4, scale: 0.96 }}
           transition={{ duration: 0.22, ease: EASE_PREMIUM }}
-          className="absolute right-0 top-full mt-2 w-[310px] sm:w-[340px] bg-white dark:bg-[#0e1b14] rounded-2xl border border-gray-200 dark:border-emerald-800 shadow-2xl overflow-hidden z-50 text-left"
+          className="absolute right-0 top-full mt-2 w-[315px] sm:w-[350px] bg-white dark:bg-[#0e1b14] rounded-2xl border border-gray-200 dark:border-emerald-800 shadow-2xl overflow-hidden z-50 text-left"
         >
           <div className="px-3.5 py-2.5 bg-[#f4fbf1] dark:bg-[#13241b] border-b border-emerald-100 dark:border-emerald-900 flex items-center justify-between gap-2">
             <div className="flex items-center gap-1.5">
               <BellRing className="w-4 h-4 text-[#074d1b] dark:text-[#facc15]" />
               <span className="text-xs font-extrabold text-gray-900 dark:text-white">
-                Live Order Notifications
+                Notifications &amp; Updates
               </span>
             </div>
             <div className="flex items-center gap-2">
-              {notifications.some((n) => !n.read) && (
+              {dropdownTab === 'orders' && notifications.some((n) => !n.read) && (
                 <button
                   type="button"
                   onClick={onMarkAllRead}
@@ -231,6 +254,16 @@ export const OrderNotificationDropdown: React.FC<{
                 >
                   <CheckCheck className="w-3 h-3" />
                   <span>Mark read</span>
+                </button>
+              )}
+              {dropdownTab === 'updates' && unreadUpdatesCount > 0 && onMarkUpdatesRead && (
+                <button
+                  type="button"
+                  onClick={onMarkUpdatesRead}
+                  className="inline-flex items-center gap-1 text-[10.5px] font-bold text-[#074d1b] dark:text-[#facc15] hover:underline cursor-pointer"
+                >
+                  <CheckCheck className="w-3 h-3" />
+                  <span>Clear badge</span>
                 </button>
               )}
               <button
@@ -244,98 +277,216 @@ export const OrderNotificationDropdown: React.FC<{
             </div>
           </div>
 
-          {browserPerm === 'default' && (
-            <div className="px-3.5 py-2 bg-amber-50 dark:bg-amber-950/40 border-b border-amber-200/80 dark:border-amber-900/60 flex items-center justify-between gap-2">
-              <span className="text-[10.5px] font-semibold text-amber-900 dark:text-amber-200">
-                Get instant desktop &amp; phone alerts for new orders
-              </span>
-              <button
-                type="button"
-                onClick={onRequestBrowserPerm}
-                className="px-2 py-1 rounded-md bg-[#074d1b] text-white text-[10px] font-bold shrink-0 cursor-pointer hover:bg-[#054223]"
-              >
-                Enable Alerts
-              </button>
-            </div>
-          )}
-
-          <div className="max-h-[290px] overflow-y-auto divide-y divide-gray-100 dark:divide-emerald-950">
-            {notifications.length === 0 ? (
-              <div className="px-4 py-7 text-center space-y-1.5">
-                <Bell className="w-7 h-7 text-emerald-700/40 dark:text-emerald-300/30 mx-auto" />
-                <p className="text-xs font-bold text-gray-700 dark:text-gray-200">
-                  Real-time alerts active
-                </p>
-                <p className="text-[11px] text-gray-500 dark:text-emerald-200/70">
-                  New orders and live status updates will appear here instantly.
-                </p>
-              </div>
-            ) : (
-              notifications.slice(0, 12).map((item) => (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => {
-                    onClose();
-                    onSelectOrder(item.orderId);
-                  }}
-                  className={`w-full px-3.5 py-2.5 flex items-start gap-2.5 text-left hover:bg-[#f7fbf5] dark:hover:bg-[#13241b] transition-colors cursor-pointer ${
-                    !item.read ? 'bg-emerald-50/60 dark:bg-emerald-950/35' : ''
-                  }`}
-                >
-                  <div
-                    className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 mt-0.5 ${
-                      item.type === 'created'
-                        ? 'bg-[#074d1b] text-[#facc15]'
-                        : 'bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300'
-                    }`}
-                  >
-                    {item.type === 'created' ? (
-                      <ShoppingBag className="w-4 h-4" />
-                    ) : (
-                      <Truck className="w-4 h-4" />
-                    )}
-                  </div>
-                  <div className="flex-1 min-w-0">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-[11.5px] font-extrabold text-gray-900 dark:text-white truncate">
-                        #{item.orderId} · {item.type === 'created' ? 'New Order' : item.status}
-                      </span>
-                      {!item.read && (
-                        <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0" />
-                      )}
-                    </div>
-                    <p className="text-[11px] text-gray-600 dark:text-emerald-200/80 truncate">
-                      {item.customerName} ({item.city}) — {formatStorePrice(item.total, currency)}
-                    </p>
-                    <p className="text-[10px] text-gray-400 dark:text-emerald-400/60 mt-0.5">
-                      {new Date(item.createdAt).toLocaleTimeString([], {
-                        hour: '2-digit',
-                        minute: '2-digit',
-                      })}{' '}
-                      · {item.paymentMethod}
-                    </p>
-                  </div>
-                </button>
-              ))
-            )}
-          </div>
-
-          <div className="px-3.5 py-2 bg-gray-50 dark:bg-[#09150f] border-t border-gray-100 dark:border-emerald-950 flex items-center justify-between text-[11px]">
+          {/* Orders / App Updates Tab Switcher */}
+          <div className="px-3 pt-2 pb-1.5 bg-[#f4fbf1]/60 dark:bg-[#0c1811] border-b border-emerald-100/80 dark:border-emerald-950 grid grid-cols-2 gap-1.5">
+            <button
+              type="button"
+              onClick={() => setDropdownTab('orders')}
+              className={`py-1.5 px-2 rounded-lg text-[11px] font-bold transition-colors cursor-pointer ${
+                dropdownTab === 'orders'
+                  ? 'bg-[#054223] text-[#facc15]'
+                  : 'text-gray-600 dark:text-emerald-200 hover:bg-emerald-50 dark:hover:bg-emerald-950'
+              }`}
+            >
+              Orders ({notifications.filter((n) => !n.read).length})
+            </button>
             <button
               type="button"
               onClick={() => {
-                onClose();
-                onOpenAdminOrders();
+                setDropdownTab('updates');
+                onMarkUpdatesRead?.();
               }}
-              className="font-bold text-[#074d1b] dark:text-[#facc15] hover:underline cursor-pointer"
+              className={`py-1.5 px-2 rounded-lg text-[11px] font-bold transition-colors cursor-pointer inline-flex items-center justify-center gap-1 ${
+                dropdownTab === 'updates'
+                  ? 'bg-[#054223] text-[#facc15]'
+                  : 'text-gray-600 dark:text-emerald-200 hover:bg-emerald-50 dark:hover:bg-emerald-950'
+              }`}
             >
-              Open Admin Orders →
+              <span>App Updates</span>
+              {unreadUpdatesCount > 0 && (
+                <span className="px-1.5 py-0.5 rounded-full bg-rose-500 text-white text-[9px] leading-none">
+                  {unreadUpdatesCount}
+                </span>
+              )}
             </button>
-            <span className="text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">
-              ● Live Sync
-            </span>
           </div>
+
+          {dropdownTab === 'orders' ? (
+            <>
+              {browserPerm === 'default' && (
+                <div className="px-3.5 py-2 bg-amber-50 dark:bg-amber-950/40 border-b border-amber-200/80 dark:border-amber-900/60 flex items-center justify-between gap-2">
+                  <span className="text-[10.5px] font-semibold text-amber-900 dark:text-amber-200">
+                    Get instant desktop &amp; phone alerts for new orders
+                  </span>
+                  <button
+                    type="button"
+                    onClick={onRequestBrowserPerm}
+                    className="px-2 py-1 rounded-md bg-[#074d1b] text-white text-[10px] font-bold shrink-0 cursor-pointer hover:bg-[#054223]"
+                  >
+                    Enable Alerts
+                  </button>
+                </div>
+              )}
+
+              <div className="max-h-[290px] overflow-y-auto divide-y divide-gray-100 dark:divide-emerald-950">
+                {notifications.length === 0 ? (
+                  <div className="px-4 py-7 text-center space-y-1.5">
+                    <Bell className="w-7 h-7 text-emerald-700/40 dark:text-emerald-300/30 mx-auto" />
+                    <p className="text-xs font-bold text-gray-700 dark:text-gray-200">
+                      Real-time alerts active
+                    </p>
+                    <p className="text-[11px] text-gray-500 dark:text-emerald-200/70">
+                      New orders and live status updates will appear here instantly.
+                    </p>
+                  </div>
+                ) : (
+                  notifications.slice(0, 12).map((item) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => {
+                        onClose();
+                        onSelectOrder(item.orderId);
+                      }}
+                      className={`w-full px-3.5 py-2.5 flex items-start gap-2.5 text-left hover:bg-[#f7fbf5] dark:hover:bg-[#13241b] transition-colors cursor-pointer ${
+                        !item.read ? 'bg-emerald-50/60 dark:bg-emerald-950/35' : ''
+                      }`}
+                    >
+                      <div
+                        className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 mt-0.5 ${
+                          item.type === 'created'
+                            ? 'bg-[#074d1b] text-[#facc15]'
+                            : 'bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300'
+                        }`}
+                      >
+                        {item.type === 'created' ? (
+                          <ShoppingBag className="w-4 h-4" />
+                        ) : (
+                          <Truck className="w-4 h-4" />
+                        )}
+                      </div>
+                      <div className="flex-1 min-w-0">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[11.5px] font-extrabold text-gray-900 dark:text-white truncate">
+                            #{item.orderId} · {item.type === 'created' ? 'New Order' : item.status}
+                          </span>
+                          {!item.read && (
+                            <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0" />
+                          )}
+                        </div>
+                        <p className="text-[11px] text-gray-600 dark:text-emerald-200/80 truncate">
+                          {item.customerName} ({item.city}) — {formatStorePrice(item.total, currency)}
+                        </p>
+                        <p className="text-[10px] text-gray-400 dark:text-emerald-400/60 mt-0.5">
+                          {new Date(item.createdAt).toLocaleTimeString([], {
+                            hour: '2-digit',
+                            minute: '2-digit',
+                          })}{' '}
+                          · {item.paymentMethod}
+                        </p>
+                      </div>
+                    </button>
+                  ))
+                )}
+              </div>
+
+              <div className="px-3.5 py-2 bg-gray-50 dark:bg-[#09150f] border-t border-gray-100 dark:border-emerald-950 flex items-center justify-between text-[11px]">
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onOpenAdminOrders();
+                  }}
+                  className="font-bold text-[#074d1b] dark:text-[#facc15] hover:underline cursor-pointer"
+                >
+                  Open Admin Orders →
+                </button>
+                <span className="text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">
+                  ● Live Sync
+                </span>
+              </div>
+            </>
+          ) : (
+            <>
+              {onTogglePushSubscribe && (
+                <div className="px-3.5 py-2.5 bg-emerald-50/80 dark:bg-emerald-950/40 border-b border-emerald-100 dark:border-emerald-900 flex items-center justify-between gap-2">
+                  <span className="text-[10.5px] font-semibold text-emerald-950 dark:text-emerald-100">
+                    {isPushSubscribed
+                      ? 'Push alerts are ON for this device'
+                      : 'Get push alerts for new updates'}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={onTogglePushSubscribe}
+                    className={`px-2.5 py-1 rounded-md text-[10px] font-extrabold shrink-0 cursor-pointer ${
+                      isPushSubscribed
+                        ? 'bg-white dark:bg-[#13241b] border border-emerald-300 text-emerald-800 dark:text-emerald-200'
+                        : 'bg-[#054223] text-[#facc15] hover:bg-[#07582d]'
+                    }`}
+                  >
+                    {isPushSubscribed ? 'Turn Off' : 'Enable Push'}
+                  </button>
+                </div>
+              )}
+
+              <div className="max-h-[290px] overflow-y-auto divide-y divide-gray-100 dark:divide-emerald-950">
+                {appUpdates.length === 0 ? (
+                  <div className="px-4 py-7 text-center space-y-1.5">
+                    <Bell className="w-7 h-7 text-emerald-700/40 dark:text-emerald-300/30 mx-auto" />
+                    <p className="text-xs font-bold text-gray-700 dark:text-gray-200">
+                      No updates yet
+                    </p>
+                    <p className="text-[11px] text-gray-500 dark:text-emerald-200/70">
+                      Published app updates and announcements will appear here.
+                    </p>
+                  </div>
+                ) : (
+                  appUpdates.slice(0, 10).map((upd) => (
+                    <button
+                      key={upd.id}
+                      type="button"
+                      onClick={() => {
+                        onClose();
+                        onOpenUpdatesPage?.(upd.targetUrl || '/updates');
+                      }}
+                      className="w-full px-3.5 py-2.5 flex items-start gap-2.5 text-left hover:bg-[#f7fbf5] dark:hover:bg-[#13241b] transition-colors cursor-pointer"
+                    >
+                      <div className="px-1.5 py-1 rounded-lg bg-[#054223] text-[#facc15] text-[9.5px] font-mono font-extrabold shrink-0 mt-0.5">
+                        v{upd.version}
+                      </div>
+                      <div className="flex-1 min-w-0">
+                        <p className="text-[11.5px] font-extrabold text-gray-900 dark:text-white truncate">
+                          {upd.title}
+                        </p>
+                        <p className="text-[11px] text-gray-600 dark:text-emerald-200/80 line-clamp-2">
+                          {upd.description}
+                        </p>
+                        <p className="text-[10px] text-gray-400 dark:text-emerald-400/60 mt-0.5">
+                          {new Date(upd.publishedAt).toLocaleDateString()}
+                        </p>
+                      </div>
+                    </button>
+                  ))
+                )}
+              </div>
+
+              <div className="px-3.5 py-2 bg-gray-50 dark:bg-[#09150f] border-t border-gray-100 dark:border-emerald-950 flex items-center justify-between text-[11px]">
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onOpenUpdatesPage?.('/updates');
+                  }}
+                  className="font-bold text-[#074d1b] dark:text-[#facc15] hover:underline cursor-pointer"
+                >
+                  View All Updates →
+                </button>
+                <span className="text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">
+                  ● PWA Ready
+                </span>
+              </div>
+            </>
+          )}
         </motion.div>
       )}
     </AnimatePresence>
