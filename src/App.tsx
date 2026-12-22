@@ -3288,18 +3288,51 @@ export default function App() {
                   initialDelayMs={heroInitialDelayMs}
                 />
                 <motion.div
-                  initial={{ scale: 0.8, opacity: 0 }}
-                  animate={{ scale: [1, 1.04, 1], opacity: 1 }}
+                  initial={{ y: -160, opacity: 0, rotate: -18, scale: 0.92 }}
+                  animate={{ y: 0, opacity: 1, rotate: 0, scale: 1 }}
+                  exit={{ y: 24, opacity: 0, scale: 0.92, transition: { duration: 0.25, ease: 'easeIn' } }}
                   transition={{
-                    opacity: { duration: 0.45, delay: 0.16 },
-                    scale: { duration: 3.5, repeat: Infinity, ease: 'easeInOut' },
+                    y: {
+                      type: 'spring',
+                      stiffness: 200,
+                      damping: 16,
+                      mass: 0.9,
+                      delay: heroInitialDelayMs / 1000 + 0.12,
+                    },
+                    rotate: {
+                      type: 'spring',
+                      stiffness: 160,
+                      damping: 15,
+                      delay: heroInitialDelayMs / 1000 + 0.12,
+                    },
+                    scale: {
+                      duration: 0.5,
+                      delay: heroInitialDelayMs / 1000 + 0.12,
+                      ease: EASE_PREMIUM,
+                    },
+                    opacity: {
+                      duration: 0.28,
+                      delay: heroInitialDelayMs / 1000 + 0.12,
+                    },
                   }}
                 >
-                  <ScallopedDiscountBadge
-                    topText={currentSlide.badgeTop}
-                    mainText={currentSlide.badgeMain}
-                    bottomText={currentSlide.badgeBottom}
-                  />
+                  <motion.div
+                    animate={{ scale: [1, 1.04, 1] }}
+                    transition={{
+                      scale: {
+                        duration: 3.5,
+                        repeat: Infinity,
+                        ease: 'easeInOut',
+                        delay: heroInitialDelayMs / 1000 + 0.85,
+                      },
+                    }}
+                  >
+                    <ScallopedDiscountBadge
+                      topText={currentSlide.badgeTop}
+                      mainText={currentSlide.badgeMain}
+                      bottomText={currentSlide.badgeBottom}
+                    />
+                  </motion.div>
                 </motion.div>
               </div>
 
