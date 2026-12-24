@@ -301,24 +301,16 @@ export const AIAssistantWidget: React.FC<AIAssistantWidgetProps> = ({
             transition={{ duration: 0.25, ease: EASE_PREMIUM }}
             onClick={() => setIsOpen(true)}
             aria-label="Open Karar Matab AI Assistant"
-            className="fixed bottom-5 right-4 sm:right-5 z-[75] flex items-center gap-2.5 pl-3.5 pr-4 py-2.5 rounded-full bg-gradient-to-r from-[#054223] to-[#0a6335] text-white shadow-[0_12px_32px_rgba(5,66,35,0.4)] border border-[#facc15]/60 cursor-pointer group"
+            title="AI Assistant"
+            className="fixed bottom-5 right-4 sm:right-5 z-[75] w-12 h-12 rounded-full bg-gradient-to-br from-[#054223] to-[#0a6335] text-white shadow-[0_12px_32px_rgba(5,66,35,0.45)] border-2 border-[#facc15]/80 flex items-center justify-center cursor-pointer group"
           >
-            <span className="relative flex h-9 w-9 items-center justify-center rounded-full bg-white p-1 ring-2 ring-[#facc15] shadow-xs">
+            <span className="relative flex h-9 w-9 items-center justify-center rounded-full bg-white p-1 shadow-xs">
               <img
                 src="/images/logo-leaf.png"
-                alt="Karar Matab Logo"
+                alt="Karar Matab AI Assistant"
                 className="w-full h-full object-contain"
               />
               <span className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-emerald-400 ring-2 ring-[#054223]" />
-            </span>
-            <span className="flex flex-col items-start text-left leading-tight">
-              <span className="text-[12px] font-extrabold tracking-tight text-white flex items-center gap-1">
-                <span>AI Assistant</span>
-                <Sparkles className="w-3 h-3 text-[#facc15]" />
-              </span>
-              <span className="text-[9.5px] font-semibold text-emerald-100/85 hidden sm:inline">
-                Hikmat &amp; Store Guide
-              </span>
             </span>
           </motion.button>
         )}

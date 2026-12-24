@@ -66,7 +66,7 @@ function safeEqual(a: string, b: string): boolean {
   return crypto.timingSafeEqual(bufA, bufB);
 }
 
-function sanitizeImageUrl(raw: unknown, fallback = '/images/best-1.png'): string {
+function sanitizeImageUrl(raw: unknown, fallback = '/src/assets/images/best_pure_shilajit_1798115738409.jpg'): string {
   if (typeof raw !== 'string') return fallback;
   const trimmed = raw.trim();
   if (!trimmed) return fallback;
@@ -569,7 +569,7 @@ export function registerWooCommerceRoutes(app: Express, deps: WooCommerceDeps) {
           .map((img) => sanitizeImageUrl(img?.src, ''))
           .filter(Boolean)
       : [];
-    const primaryImg = images[0] || '/images/best-1.png';
+    const primaryImg = images[0] || '/src/assets/images/best_pure_shilajit_1798115738409.jpg';
 
     const priceNum = Number(wcProd.sale_price || wcProd.price || wcProd.regular_price || 0);
     const regularNum = Number(wcProd.regular_price || wcProd.price || priceNum);
@@ -1192,8 +1192,8 @@ export function registerWooCommerceRoutes(app: Express, deps: WooCommerceDeps) {
           rating: 4.8,
           reviewCount: 0,
           badge: salePrice > 0 ? 'Sale' : isFeatured ? 'Featured' : undefined,
-          image: images[0] || '/images/best-1.png',
-          gallery: images.length > 0 ? images : ['/images/best-1.png'],
+          image: images[0] || '/src/assets/images/best_pure_shilajit_1798115738409.jpg',
+          gallery: images.length > 0 ? images : ['/src/assets/images/best_pure_shilajit_1798115738409.jpg'],
           shortDescription: stripHtmlTags(col(r, 'short description')),
           description: stripHtmlTags(col(r, 'description')) || stripHtmlTags(col(r, 'short description')) || name,
           sizes,

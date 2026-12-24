@@ -115,7 +115,7 @@ export function DealMediaShowcase({
       id="media-videos-gallery"
       className="relative overflow-hidden bg-gradient-to-b from-[#f8fbf7] via-[#ffffff] to-[#f4faf3] dark:from-[#0d1c13] dark:via-[#0b1710] dark:to-[#0d1e14] py-7 border-b border-emerald-100/80 dark:border-emerald-900/60"
     >
-      <div className="w-full px-4 sm:px-6 lg:px-8 xl:px-10">
+      <div className="max-w-[980px] mx-auto px-4">
         {/* Section Header */}
         <div className="flex flex-wrap items-end justify-between gap-3 mb-4">
           <div>

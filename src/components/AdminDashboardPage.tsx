@@ -638,11 +638,11 @@ export function AdminDashboardPage({
       rating: editingProduct.rating ?? 4.8,
       reviewCount: editingProduct.reviewCount ?? 0,
       badge: editingProduct.badge?.trim() || undefined,
-      image: editingProduct.image?.trim() || '/images/best-1.png',
+      image: editingProduct.image?.trim() || '/src/assets/images/best_pure_shilajit_1798115738409.jpg',
       gallery:
         editingProduct.gallery && editingProduct.gallery.length > 0
           ? editingProduct.gallery
-          : [editingProduct.image?.trim() || '/images/best-1.png'],
+          : [editingProduct.image?.trim() || '/src/assets/images/best_pure_shilajit_1798115738409.jpg'],
       shortDescription: editingProduct.shortDescription,
       description: editingProduct.description?.trim() || editingProduct.name.trim(),
       specifications: editingProduct.specifications || [],
@@ -1736,7 +1736,7 @@ export function AdminDashboardPage({
     <main className="flex-1 min-h-screen bg-[#f5f7f5] dark:bg-[#0b1610] pb-10">
       {/* Top Bar */}
       <div className="bg-[#043c22] text-white py-5 border-b border-emerald-900">
-        <div className="w-full px-4 sm:px-6 lg:px-8 xl:px-10 flex flex-wrap items-center justify-between gap-4">
+        <div className="max-w-[1100px] mx-auto px-4 flex flex-wrap items-center justify-between gap-4">
           <div>
             <p className="text-[11px] font-bold uppercase tracking-wider text-[#facc15]">
               Store Operations · {adminUser.email}
@@ -1790,7 +1790,7 @@ export function AdminDashboardPage({
 
       {/* 10 Navigation Tabs */}
       <div className="bg-white dark:bg-[#102017] border-b border-gray-200 dark:border-emerald-900 sticky top-0 z-30 shadow-2xs">
-        <div className="w-full px-4 sm:px-6 lg:px-8 xl:px-10 flex flex-wrap gap-1.5 py-2 overflow-x-auto">
+        <div className="max-w-[1100px] mx-auto px-4 flex flex-wrap gap-1.5 py-2 overflow-x-auto">
           {[
             { id: 'overview' as const, label: 'Overview', icon: <BarChart3 className="w-3.5 h-3.5" /> },
             { id: 'products' as const, label: `Products (${catalog.length})`, icon: <Package className="w-3.5 h-3.5" /> },
@@ -1825,7 +1825,7 @@ export function AdminDashboardPage({
         </div>
       </div>
 
-      <div className="w-full px-4 sm:px-6 lg:px-8 xl:px-10 pt-6 space-y-6">
+      <div className="max-w-[1100px] mx-auto px-4 pt-6 space-y-6">
         {adminErrorBanner && (
           <div className="p-3.5 rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 text-xs text-red-700 dark:text-red-300 flex items-center justify-between gap-2 font-medium">
             <span>{adminErrorBanner}</span>
@@ -1909,7 +1909,7 @@ export function AdminDashboardPage({
                       lowStockThreshold: 5,
                       section: 'flash-grid',
                       price: 999,
-                      image: '/images/best-1.png',
+                      image: '/src/assets/images/best_pure_shilajit_1798115738409.jpg',
                     });
                     setActiveTab('products');
                   }}
@@ -2019,7 +2019,7 @@ export function AdminDashboardPage({
                       lowStockThreshold: 5,
                       section: 'flash-grid',
                       price: 999,
-                      image: '/images/best-1.png',
+                      image: '/src/assets/images/best_pure_shilajit_1798115738409.jpg',
                     })
                   }
                   className="px-3 py-1.5 rounded-lg bg-[#074d1b] text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
@@ -2290,7 +2290,7 @@ export function AdminDashboardPage({
                           required
                           value={editingProduct.image || ''}
                           onChange={(e) => setEditingProduct({ ...editingProduct, image: e.target.value })}
-                          placeholder="/images/best-1.png or https://..."
+                          placeholder="/src/assets/images/best_pure_shilajit_1798115738409.jpg or https://..."
                           className="flex-1 min-w-[200px] px-3 py-2 border rounded-lg dark:bg-[#0c1811] dark:border-emerald-800"
                         />
                         <label className="px-3 py-2 rounded-lg bg-[#eef8eb] text-[#074d1b] border border-[#b5dcb0] font-bold cursor-pointer inline-flex items-center gap-1.5">

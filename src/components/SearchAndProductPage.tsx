@@ -214,7 +214,7 @@ export function ProductDetailPage({
     <main className="flex-1 bg-white dark:bg-[#0b1610]">
       {/* Breadcrumb Strip */}
       <div className="bg-[#f4fbf1] dark:bg-[#0e1e15] border-b border-[#d6ebd0] dark:border-emerald-900/60 py-3">
-        <div className="w-full px-4 sm:px-6 lg:px-8 xl:px-10 flex flex-wrap items-center justify-between gap-2 text-xs">
+        <div className="max-w-[980px] mx-auto px-4 flex flex-wrap items-center justify-between gap-2 text-xs">
           <div className="flex items-center gap-2 text-gray-600 dark:text-gray-300">
             <button
               type="button"
@@ -251,7 +251,7 @@ export function ProductDetailPage({
       </div>
 
       {/* Main 2-Column Product Detail Module */}
-      <section className="w-full px-4 sm:px-6 lg:px-8 xl:px-10 py-8 sm:py-10">
+      <section className="max-w-[980px] mx-auto px-4 py-8 sm:py-10">
         <div className="grid grid-cols-1 md:grid-cols-2 gap-8 lg:gap-10 items-start">
           {/* Left: Product Image Gallery */}
           <motion.div
@@ -948,7 +948,7 @@ export function SearchResultsPage({
       {/* Header Banner */}
       <div className="relative overflow-hidden bg-[#f4fbf1] dark:bg-[#0e1e15] border-b border-[#d6ebd0] dark:border-emerald-900/60 py-6">
         <AmbientBotanicalBackdrop variant="soft" />
-        <div className="w-full px-4 sm:px-6 lg:px-8 xl:px-10 space-y-4 relative z-10">
+        <div className="max-w-[980px] mx-auto px-4 space-y-4 relative z-10">
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
             <div className="flex items-center gap-2 text-gray-600 dark:text-gray-300">
               <button
@@ -1066,7 +1066,7 @@ export function SearchResultsPage({
 
       {/* Filters Toolbar */}
       <div className="border-b border-gray-200 dark:border-emerald-900/60 bg-[#fafafa] dark:bg-[#0e1b14] py-3">
-        <div className="w-full px-4 sm:px-6 lg:px-8 xl:px-10 flex flex-wrap items-center gap-2.5 text-xs">
+        <div className="max-w-[980px] mx-auto px-4 flex flex-wrap items-center gap-2.5 text-xs">
           <span className="inline-flex items-center gap-1 font-bold text-[#054223] dark:text-[#facc15]">
             <SlidersHorizontal className="w-3.5 h-3.5" />
             Filters:
@@ -1165,7 +1165,7 @@ export function SearchResultsPage({
       </div>
 
       {/* Results Grid */}
-      <ScrollRevealSection className="w-full px-4 sm:px-6 lg:px-8 xl:px-10 py-8">
+      <ScrollRevealSection className="max-w-[980px] mx-auto px-4 py-8">
         {results.length === 0 ? (
           <div className="text-center py-14 px-4 rounded-2xl border border-gray-200 dark:border-emerald-900 bg-[#fafafa] dark:bg-[#13241b]">
             <div className="w-14 h-14 rounded-full bg-[#e8f5e3] text-[#074d1b] flex items-center justify-center mx-auto mb-4">

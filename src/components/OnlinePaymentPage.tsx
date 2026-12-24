@@ -389,7 +389,7 @@ export function OnlinePaymentPage({
     <main className="flex-1 bg-[#eef5ef] dark:bg-[#0b1610] py-7 sm:py-10 px-3 sm:px-6 relative overflow-hidden">
       <AmbientBotanicalBackdrop variant="soft" />
 
-      <div className="w-full relative z-10">
+      <div className="max-w-[1060px] mx-auto relative z-10">
         <motion.div
           initial={{ opacity: 0, y: 14 }}
           animate={{ opacity: 1, y: 0 }}

@@ -361,7 +361,7 @@ export async function bulkSaveSupabaseProducts(
         rating: item.rating ?? 4.8,
         reviewCount: item.reviewCount ?? 0,
         badge: item.badge,
-        image: item.image || '/images/best-1.png',
+        image: item.image || '/src/assets/images/best_pure_shilajit_1798115738409.jpg',
         gallery: item.gallery,
         shortDescription: item.shortDescription,
         description: item.description || name,

@@ -2021,7 +2021,7 @@ export default function App() {
           className={`relative overflow-hidden scroll-mt-20 py-7 ${wrapperStyle}`}
         >
           <AmbientBotanicalBackdrop variant={isEmerald ? 'hero' : 'soft'} />
-          <div className="w-full px-4 sm:px-6 lg:px-8 xl:px-10 relative z-10 flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
+          <div className="max-w-[980px] mx-auto px-4 relative z-10 flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
             <div className="space-y-1.5 max-w-2xl">
               {sec.badgeText && (
                 <span
@@ -2125,7 +2125,7 @@ export default function App() {
         transition={{ duration: 0.4, ease: EASE_PREMIUM }}
         className="bg-[#054223] text-white text-[12px] py-2 border-b border-white/10"
       >
-        <div className="w-full px-4 sm:px-6 lg:px-8 xl:px-10 flex flex-wrap items-center justify-center sm:justify-end gap-2">
+        <div className="max-w-[980px] mx-auto px-4 flex flex-wrap items-center justify-center sm:justify-end gap-2">
           <div className="flex flex-wrap items-center gap-2 text-[11.5px] text-white/95">
             <button onClick={() => openSitePage('track')} className="hover:text-[#facc15] transition-colors cursor-pointer">
               {t.trackOrder}
@@ -2167,7 +2167,7 @@ export default function App() {
 
       {/* 2. MAIN HEADER */}
       <header className="bg-white dark:bg-[#0e1b14] py-2.5 border-b border-gray-100 dark:border-emerald-950 sticky top-0 z-40 shadow-2xs">
-        <div className="w-full px-4 sm:px-6 lg:px-8 xl:px-10 flex flex-wrap lg:flex-nowrap items-center justify-between gap-2.5 sm:gap-3">
+        <div className="max-w-[1220px] mx-auto px-4 flex flex-wrap lg:flex-nowrap items-center justify-between gap-2.5 sm:gap-3">
           {/* Logo */}
           <a
             href="#top"
@@ -2758,14 +2758,15 @@ export default function App() {
             </div>
 
             <motion.button
-              whileHover={{ scale: 1.03 }}
-              whileTap={{ scale: 0.96 }}
+              whileHover={{ scale: 1.06 }}
+              whileTap={{ scale: 0.94 }}
               type="button"
               onClick={() => openSitePage('track')}
-              className="btn-sheen hidden md:inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-[#054223] hover:bg-[#074d1b] border border-emerald-700/50 text-white font-bold text-[12px] whitespace-nowrap cursor-pointer shadow-xs"
+              aria-label="Track Package"
+              title="Track Package"
+              className="btn-sheen hidden md:inline-flex items-center justify-center w-10 h-10 rounded-full bg-[#054223] hover:bg-[#074d1b] border border-emerald-700/50 text-white cursor-pointer shadow-xs shrink-0"
             >
-              <Truck className="w-3.5 h-3.5 text-[#facc15]" />
-              <span>Track Package</span>
+              <Truck className="w-[18px] h-[18px] text-[#facc15]" />
             </motion.button>
 
             <div className="flex items-center gap-1.5 pl-1 shrink-0">
@@ -2822,7 +2823,7 @@ export default function App() {
         className="bg-[#0d4834] text-white text-[13px] border-b border-[#6b6d2e]/60 relative"
         onMouseLeave={() => setMegaMenuOpen(false)}
       >
-        <div className="w-full px-4 sm:px-6 lg:px-8 xl:px-10 flex flex-wrap items-center justify-center gap-x-3 sm:gap-x-5">
+        <div className="max-w-[980px] mx-auto px-4 flex flex-wrap items-center justify-center gap-x-3 sm:gap-x-5">
           <button
             type="button"
             onClick={() =>
@@ -2926,7 +2927,7 @@ export default function App() {
               transition={{ duration: 0.18, ease: EASE_PREMIUM }}
               className="absolute left-0 right-0 top-full bg-white dark:bg-[#0e1b14] text-gray-900 dark:text-gray-100 border-b border-gray-200 dark:border-emerald-900 shadow-xl z-40"
             >
-              <div className="w-full px-4 sm:px-6 lg:px-8 xl:px-10 py-5 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+              <div className="max-w-[980px] mx-auto px-4 py-5 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
                 {liveCategories.map((cat) => {
                   const sample = catalog.filter((p) => p.category === cat.name).slice(0, 2);
                   return (
@@ -3257,7 +3258,7 @@ export default function App() {
         </motion.button>
 
         {/* Hero Inner Content with Smooth Masked Text Reveal */}
-        <div className="w-full px-12 sm:px-16 lg:px-20 py-7 sm:py-9 relative z-10">
+        <div className="max-w-[980px] mx-auto px-12 sm:px-16 py-7 sm:py-9 relative z-10">
           <AnimatePresence mode="wait">
             <motion.div
               key={currentSlide.id}
@@ -3374,13 +3375,13 @@ export default function App() {
       {storeConfig.sections.categories && (
       <ScrollRevealSection className="relative overflow-hidden bg-white dark:bg-[#0e1b14] py-6">
         <AmbientBotanicalBackdrop variant="soft" />
-        <div className="relative z-10 w-full px-4 sm:px-6 lg:px-8 xl:px-10">
+        <div className="relative z-10 max-w-[980px] mx-auto px-4">
           <h2 className="section-heading-lines font-display font-bold text-[18px] sm:text-[20px] text-gray-900 dark:text-white text-center">
             <MaskedTextReveal>{t.shopByCategory}</MaskedTextReveal>
           </h2>
 
           <StaggerGrid
-            className="grid grid-cols-3 sm:grid-cols-6 gap-4 w-full mt-5"
+            className="grid grid-cols-3 sm:grid-cols-6 gap-4 max-w-[900px] mx-auto mt-5"
           >
             {liveCategories.map((cat, idx) => {
               const isActive = activeCategory === cat.name;
@@ -3581,7 +3582,7 @@ export default function App() {
       {/* ACTIVE CATEGORY FILTER RESULTS (Appears below categories when filtering by category) */}
       {!searchQuery.trim() && activeCategory && (
         <ScrollRevealSection id="filtered-results" className="bg-[#f3fbf1] py-5 border-y border-[#c7e8bd]">
-          <div className="w-full px-4 sm:px-6 lg:px-8 xl:px-10">
+          <div className="max-w-[980px] mx-auto px-4">
             <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
               <h3 className="font-bold text-sm text-[#054223]">
                 Showing {filteredProducts.length} result{filteredProducts.length === 1 ? '' : 's'}
@@ -3623,7 +3624,7 @@ export default function App() {
       {storeConfig.sections.todaysDeals && (
       <ScrollRevealSection id="todays-deals" className="relative overflow-hidden bg-[#fef4d0] dark:bg-[#142318] py-5">
         <AmbientBotanicalBackdrop variant="soft" />
-        <div className="w-full px-4 sm:px-6 lg:px-8 xl:px-10 relative z-10">
+        <div className="max-w-[980px] mx-auto px-4 relative z-10">
           <h2 className="section-heading-lines font-display font-bold text-[19px] text-gray-900 dark:text-white text-center">
             <MaskedTextReveal>{t.todaysDeals}</MaskedTextReveal>
           </h2>
@@ -3735,7 +3736,7 @@ export default function App() {
       {storeConfig.sections.customBaskets && (
       <ScrollRevealSection id="custom-baskets" className="relative overflow-hidden bg-[#c7e8bd] dark:bg-[#102518] py-5">
         <AmbientBotanicalBackdrop variant="soft" />
-        <div className="w-full px-4 sm:px-6 lg:px-8 xl:px-10 relative z-10">
+        <div className="max-w-[980px] mx-auto px-4 relative z-10">
           <h2 className="section-heading-lines font-display font-bold text-[17px] sm:text-[19px] text-gray-900 dark:text-white text-center">
             <MaskedTextReveal>{t.customBasketTitle}</MaskedTextReveal>
           </h2>
@@ -3773,7 +3774,7 @@ export default function App() {
       {/* 8. TRUST / FEATURES BAR (CLICKABLE -> CREDIT CARD PAYMENT MODAL) */}
       {storeConfig.sections.trustBar && (
       <ScrollRevealSection className="bg-[#023118] text-white py-4 border-y border-emerald-950/40">
-        <StaggerGrid className="w-full px-4 sm:px-6 lg:px-8 xl:px-10 grid grid-cols-2 md:grid-cols-4 gap-3.5 sm:gap-4" stagger={0.06}>
+        <StaggerGrid className="max-w-[960px] mx-auto px-4 grid grid-cols-2 md:grid-cols-4 gap-3.5 sm:gap-4" stagger={0.06}>
           {/* Badge 1: 100% Pure & Natural */}
           <StaggerItem>
             <motion.button
@@ -3893,7 +3894,7 @@ export default function App() {
       {/* 9. BEST SELLING & BUY AGAIN / RECENTLY VIEWED */}
       {storeConfig.sections.bestsellingAndRecent && (
       <ScrollRevealSection className="bg-[#f4f6f5] dark:bg-[#0b1610] py-5">
-        <div className="w-full px-4 sm:px-6 lg:px-8 xl:px-10 grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <div className="max-w-[980px] mx-auto px-4 grid grid-cols-1 lg:grid-cols-2 gap-4">
           {/* Left 4 cards */}
           <div>
             <div className="flex items-center gap-2 mb-2">
@@ -4011,7 +4012,7 @@ export default function App() {
       {/* 10. BESTSELLING HERBAL PRODUCTS & FLASH OFFERS (6-COLUMN GRID) */}
       {storeConfig.sections.flashGrid && (
       <ScrollRevealSection id="flash-offers-grid" className="bg-[#fdf4d1] dark:bg-[#142318] py-5">
-        <div className="w-full px-4 sm:px-6 lg:px-8 xl:px-10">
+        <div className="max-w-[980px] mx-auto px-4">
           <h2 className="section-heading-lines font-display font-bold text-[19px] text-gray-900 dark:text-white text-center">
             <MaskedTextReveal>{t.bestSellingTitle}</MaskedTextReveal>
           </h2>
@@ -4089,7 +4090,7 @@ export default function App() {
       {storeConfig.sections.upcomingFormulations && (
       <ScrollRevealSection className="relative overflow-hidden bg-gradient-to-b from-[#f9df94] to-[#f4c661] dark:from-[#1b2919] dark:to-[#132014] py-5">
         <AmbientBotanicalBackdrop variant="soft" />
-        <div className="w-full px-4 sm:px-6 lg:px-8 xl:px-10 relative z-10">
+        <div className="max-w-[980px] mx-auto px-4 relative z-10">
           <h2 className="section-heading-lines font-display font-bold text-[19px] text-gray-900 dark:text-white text-center">
             <MaskedTextReveal>{t.upcomingTitle}</MaskedTextReveal>
           </h2>
@@ -4158,7 +4159,7 @@ export default function App() {
         transition={{ duration: 0.45, ease: EASE_PREMIUM }}
         className="bg-[#03331b] text-white mt-auto"
       >
-        <div className="w-full px-4 sm:px-6 lg:px-8 xl:px-10 py-7 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-6">
+        <div className="max-w-[980px] mx-auto px-4 py-7 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-6">
           {/* Brand Column */}
           <div className="flex items-center gap-2.5 self-center">
             <img src="/images/footer-leaf.png" alt="Karar Matab" className="w-14 h-14 object-contain" />
@@ -4308,7 +4309,7 @@ export default function App() {
           );
           if (footerCustomSections.length === 0) return null;
           return (
-            <div className="w-full px-4 sm:px-6 lg:px-8 xl:px-10 pb-5 pt-3.5 border-t border-white/10">
+            <div className="max-w-[980px] mx-auto px-4 pb-5 pt-3.5 border-t border-white/10">
               <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
                 <h4 className="font-bold text-[12px] text-[#facc15] shrink-0">
                   Featured Sections:
@@ -4336,7 +4337,7 @@ export default function App() {
 
         {/* Bottom Copyright + Payment Methods + Social Strip */}
         <div className="bg-[#022714] border-t border-white/10 py-2.5">
-          <div className="w-full px-4 sm:px-6 lg:px-8 xl:px-10 flex flex-wrap items-center justify-between gap-3 text-[11px] text-green-100/80">
+          <div className="max-w-[980px] mx-auto px-4 flex flex-wrap items-center justify-between gap-3 text-[11px] text-green-100/80">
             <div className="flex flex-wrap items-center gap-3">
               <p>&copy; 2026 Karar Matab. All Rights Reserved.</p>
               <button

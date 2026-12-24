@@ -122,7 +122,7 @@ export function FlashSaleCountdownBar({
         aria-hidden="true"
         className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_top,rgba(250,204,21,0.12),transparent_65%)]"
       />
-      <div className="w-full px-4 sm:px-6 lg:px-8 xl:px-10 relative z-10 flex flex-wrap items-center justify-between gap-4">
+      <div className="max-w-[980px] mx-auto px-4 relative z-10 flex flex-wrap items-center justify-between gap-4">
         <div className="flex items-center gap-3">
           <div className="relative w-10 h-10 rounded-xl bg-gradient-to-br from-[#ef4444] to-[#b91c1c] text-white flex items-center justify-center shrink-0 shadow-[0_0_16px_rgba(239,68,68,0.45)] border border-red-300/30">
             <Flame className="w-5 h-5" />
@@ -230,7 +230,7 @@ export function ProductShowcaseSection({
 
   return (
     <ScrollRevealSection id={id} className={`${bgClass} scroll-mt-20 py-6 border-b border-gray-100 dark:border-emerald-950/60`}>
-      <div className="w-full px-4 sm:px-6 lg:px-8 xl:px-10">
+      <div className="max-w-[980px] mx-auto px-4">
         <div className="flex items-center justify-center gap-3 sm:gap-4 mb-5">
           <motion.div
             aria-hidden="true"
@@ -370,7 +370,7 @@ export function AiRecommendedSection({
       className="relative overflow-hidden bg-gradient-to-br from-[#eef8eb] via-[#f7fbf4] to-[#fef4d0]/70 dark:from-[#0a1911] dark:via-[#0e2217] dark:to-[#13261b] py-7 border-y border-[#c7e8bd] dark:border-emerald-900/60"
     >
       <AmbientBotanicalBackdrop variant="soft" />
-      <div className="w-full px-4 sm:px-6 lg:px-8 xl:px-10 relative z-10 space-y-4">
+      <div className="max-w-[980px] mx-auto px-4 relative z-10 space-y-4">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
           <div>
             <span className="inline-flex items-center gap-1.5 text-[10.5px] font-extrabold uppercase tracking-wider text-[#074d1b] dark:text-[#facc15] bg-white dark:bg-[#054223] border border-[#c7e8bd] dark:border-emerald-800 px-2.5 py-1 rounded-full">
@@ -510,7 +510,7 @@ export function TopBrandsSection({
   const t = getTranslations(lang);
   return (
     <ScrollRevealSection className="bg-white dark:bg-[#0e1b14] py-6 border-b border-gray-100 dark:border-emerald-950/60">
-      <div className="w-full px-4 sm:px-6 lg:px-8 xl:px-10">
+      <div className="max-w-[980px] mx-auto px-4">
         <h2 className="section-heading-lines font-display font-bold text-[17px] text-gray-900 dark:text-gray-100 text-center mb-4">
           <MaskedTextReveal>{t.topBrandsTitle}</MaskedTextReveal>
         </h2>
@@ -620,7 +620,7 @@ export function CustomerReviewsSection({
 
   return (
     <ScrollRevealSection id="customer-reviews" className="bg-[#f4f6f5] dark:bg-[#0b1610] py-6">
-      <div className="w-full px-4 sm:px-6 lg:px-8 xl:px-10">
+      <div className="max-w-[980px] mx-auto px-4">
         <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
           <h2 className="section-heading-lines font-display font-bold text-[17px] text-gray-900 dark:text-gray-100">
             <MaskedTextReveal>{t.customerReviewsTitle}</MaskedTextReveal>
@@ -925,7 +925,7 @@ export function SocialShowcaseSection({
 
   return (
     <ScrollRevealSection className="bg-white dark:bg-[#0e1b14] py-6">
-      <div className="w-full px-4 sm:px-6 lg:px-8 xl:px-10">
+      <div className="max-w-[980px] mx-auto px-4">
         <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
           <h2 className="font-display font-bold text-[17px] text-gray-900 dark:text-gray-100 flex items-center gap-2">
             <Instagram className="w-4 h-4 text-[#074d1b] dark:text-[#facc15]" />

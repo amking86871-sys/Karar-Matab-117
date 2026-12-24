@@ -160,7 +160,7 @@ function PageBreadcrumb({
 }) {
   return (
     <div className="bg-white dark:bg-[#0e1b14] border-b border-gray-200 dark:border-emerald-900">
-      <div className="w-full px-4 sm:px-6 lg:px-8 xl:px-10 py-3 flex items-center justify-between gap-3 text-xs">
+      <div className="max-w-[980px] mx-auto px-4 py-3 flex items-center justify-between gap-3 text-xs">
         <div className="flex items-center gap-2 text-gray-600 dark:text-gray-300">
           <button
             onClick={onBackHome}
@@ -418,7 +418,7 @@ export function SitePages({
         <PageBreadcrumb title="All Herbal Remedies" onBackHome={onBackHome} />
         <section className="relative overflow-hidden bg-gradient-to-r from-[#043c22] via-[#074d1b] to-[#043c22] text-white py-6">
           <AmbientBotanicalBackdrop variant="hero" />
-          <div className="w-full px-4 sm:px-6 lg:px-8 xl:px-10 flex flex-wrap items-center justify-between gap-4 relative z-10">
+          <div className="max-w-[980px] mx-auto px-4 flex flex-wrap items-center justify-between gap-4 relative z-10">
             <div>
               <span className="inline-block bg-[#e61610] text-white text-[10px] font-bold px-2.5 py-0.5 rounded-full mb-1.5">
                 HOT FORMULATIONS
@@ -446,7 +446,7 @@ export function SitePages({
         </section>
 
         <section className="bg-[#fef4d0] dark:bg-[#142318] border-b border-amber-200/70 dark:border-emerald-900 py-3">
-          <div className="w-full px-4 sm:px-6 lg:px-8 xl:px-10 flex flex-wrap items-center gap-2">
+          <div className="max-w-[980px] mx-auto px-4 flex flex-wrap items-center gap-2">
             {['All', ...categories.map((c) => c.name)].map((cat) => (
               <motion.button
                 key={cat}
@@ -468,7 +468,7 @@ export function SitePages({
         <ScrollRevealSection className="py-7">
           <StaggerGrid
             key={`rem-${remedyFilter}-${remedySort}`}
-            className="w-full px-4 sm:px-6 lg:px-8 xl:px-10 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4"
+            className="max-w-[980px] mx-auto px-4 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4"
             stagger={0.04}
           >
             {filteredRemedies.map((product) => (
@@ -497,7 +497,7 @@ export function SitePages({
         <PageBreadcrumb title="Videos & Images" onBackHome={onBackHome} />
         <section className="relative overflow-hidden bg-gradient-to-r from-[#043c22] via-[#074d1b] to-[#043c22] text-white py-6">
           <AmbientBotanicalBackdrop variant="hero" />
-          <div className="w-full px-4 sm:px-6 lg:px-8 xl:px-10 flex flex-wrap items-center justify-between gap-4 relative z-10">
+          <div className="max-w-[980px] mx-auto px-4 flex flex-wrap items-center justify-between gap-4 relative z-10">
             <div>
               <span className="inline-flex items-center gap-1.5 bg-[#facc15] text-[#142611] text-[10px] font-extrabold px-2.5 py-0.5 rounded-full mb-1.5">
                 <Film className="w-3 h-3" />
@@ -524,7 +524,7 @@ export function SitePages({
         {visibleMedia.length > 0 ? (
           <DealMediaShowcase items={visibleMedia} isStandalonePage />
         ) : (
-          <div className="w-full px-4 sm:px-6 lg:px-8 xl:px-10 py-12 text-center space-y-3">
+          <div className="max-w-[980px] mx-auto px-4 py-12 text-center space-y-3">
             <Film className="w-10 h-10 text-[#074d1b] mx-auto opacity-60" />
             <h2 className="font-display font-bold text-lg text-gray-900 dark:text-white">
               No videos or images added yet
@@ -552,7 +552,7 @@ export function SitePages({
         <PageBreadcrumb title="Combo & Super Deals (Save Up to 50%)" onBackHome={onBackHome} />
         <section className="relative overflow-hidden bg-gradient-to-r from-[#043c22] via-[#074d1b] to-[#043c22] text-white py-6">
           <AmbientBotanicalBackdrop variant="hero" />
-          <div className="w-full px-4 sm:px-6 lg:px-8 xl:px-10 flex flex-wrap items-center justify-between gap-4 relative z-10">
+          <div className="max-w-[980px] mx-auto px-4 flex flex-wrap items-center justify-between gap-4 relative z-10">
             <div>
               <span className="inline-block bg-[#facc15] text-[#142611] text-[10px] font-extrabold px-2.5 py-0.5 rounded-full mb-1.5">
                 SAVE 30% TO 50%
@@ -576,7 +576,7 @@ export function SitePages({
         </section>
 
         <ScrollRevealSection className="py-6">
-          <div className="w-full px-4 sm:px-6 lg:px-8 xl:px-10 space-y-6">
+          <div className="max-w-[980px] mx-auto px-4 space-y-6">
             <div>
               <div className="flex items-center justify-between mb-3">
                 <h2 className="font-display font-extrabold text-lg text-gray-900">
@@ -669,7 +669,7 @@ export function SitePages({
         <PageBreadcrumb title="Custom Herbal Baskets (Pick Any 3 & Save 30%)" onBackHome={onBackHome} />
         <section className="relative overflow-hidden bg-gradient-to-r from-[#043c22] via-[#074d1b] to-[#043c22] text-white py-6">
           <AmbientBotanicalBackdrop variant="hero" />
-          <div className="w-full px-4 sm:px-6 lg:px-8 xl:px-10 relative z-10">
+          <div className="max-w-[980px] mx-auto px-4 relative z-10">
             <span className="inline-block bg-[#dcb555] text-[#1c2312] text-[10px] font-extrabold px-2.5 py-0.5 rounded-full mb-1.5">
               BUILD YOURS · SAVE 30%
             </span>
@@ -683,7 +683,7 @@ export function SitePages({
         </section>
 
         <ScrollRevealSection className="py-6">
-          <div className="w-full px-4 sm:px-6 lg:px-8 xl:px-10 space-y-6">
+          <div className="max-w-[980px] mx-auto px-4 space-y-6">
             {/* Interactive 3-Item Picker */}
             <div className="bg-white rounded-2xl border border-[#b5dcb0] p-5 shadow-xs">
               <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
@@ -800,7 +800,7 @@ export function SitePages({
         <PageBreadcrumb title="Free Hakeem Consultation" onBackHome={onBackHome} />
         <section className="relative overflow-hidden bg-gradient-to-r from-[#043c22] via-[#074d1b] to-[#043c22] text-white py-7">
           <AmbientBotanicalBackdrop variant="hero" />
-          <div className="w-full px-4 sm:px-6 lg:px-8 xl:px-10 relative z-10">
+          <div className="max-w-[980px] mx-auto px-4 relative z-10">
             <span className="inline-block bg-[#a3cf62] text-[#0b2e13] text-[10px] font-extrabold px-2.5 py-0.5 rounded-full mb-1.5">
               100% FREE CONSULTATION
             </span>
@@ -814,7 +814,7 @@ export function SitePages({
         </section>
 
         <ScrollRevealSection className="py-7">
-          <div className="w-full px-4 sm:px-6 lg:px-8 xl:px-10 grid md:grid-cols-2 gap-6 items-start">
+          <div className="max-w-[980px] mx-auto px-4 grid md:grid-cols-2 gap-6 items-start">
             <div className="bg-white rounded-2xl border border-gray-200 p-6 shadow-xs">
               {consultDone ? (
                 <motion.div
@@ -1010,7 +1010,7 @@ export function SitePages({
         <PageBreadcrumb title="Unani Hikmat Wellness Blog" onBackHome={onBackHome} />
         <section className="relative overflow-hidden bg-gradient-to-r from-[#043c22] via-[#074d1b] to-[#043c22] text-white py-6">
           <AmbientBotanicalBackdrop variant="hero" />
-          <div className="w-full px-4 sm:px-6 lg:px-8 xl:px-10 relative z-10">
+          <div className="max-w-[980px] mx-auto px-4 relative z-10">
             <h1 className="font-display font-extrabold text-2xl sm:text-3xl">
               <MaskedTextReveal>Karar Matab Hikmat &amp; Herbal Journal</MaskedTextReveal>
             </h1>
@@ -1021,7 +1021,7 @@ export function SitePages({
         </section>
 
         <ScrollRevealSection className="py-7">
-          <StaggerGrid className="w-full px-4 sm:px-6 lg:px-8 xl:px-10 grid md:grid-cols-2 gap-5" stagger={0.07}>
+          <StaggerGrid className="max-w-[980px] mx-auto px-4 grid md:grid-cols-2 gap-5" stagger={0.07}>
             {(blogs || INITIAL_BLOG_ARTICLES).map((post) => {
               const related = catalog.find((p) => p.id === post.relatedProductId) || ALL_PRODUCTS.find((p) => p.id === post.relatedProductId);
               const isExpanded = expandedBlogId === post.id;
@@ -1175,7 +1175,7 @@ export function SitePages({
       <main className="flex-1 bg-[#f7f9f7] dark:bg-[#0b1610]">
         <PageBreadcrumb title="Track Your Order" onBackHome={onBackHome} />
         <ScrollRevealSection className="py-8">
-          <div className="w-full px-4 sm:px-6 lg:px-8 xl:px-10 space-y-5">
+          <div className="max-w-[760px] mx-auto px-4 space-y-5">
             <div className="bg-white dark:bg-[#13241b] rounded-2xl border border-gray-200 dark:border-emerald-900 p-6 shadow-xs">
               <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
                 <h1 className="font-display font-extrabold text-xl text-[#054223] dark:text-white">
@@ -1495,7 +1495,7 @@ export function SitePages({
         />
         <section className="relative overflow-hidden bg-gradient-to-r from-[#043c22] via-[#074d1b] to-[#043c22] text-white py-7">
           <AmbientBotanicalBackdrop variant="hero" />
-          <div className="w-full px-4 sm:px-6 lg:px-8 xl:px-10 relative z-10">
+          <div className="max-w-[980px] mx-auto px-4 relative z-10">
             <h1 className="font-display font-extrabold text-2xl sm:text-3xl">
               <MaskedTextReveal>
                 {page === 'about'
@@ -1510,7 +1510,7 @@ export function SitePages({
         </section>
 
         <ScrollRevealSection className="py-7">
-          <div className="w-full px-4 sm:px-6 lg:px-8 xl:px-10 grid md:grid-cols-2 gap-6">
+          <div className="max-w-[980px] mx-auto px-4 grid md:grid-cols-2 gap-6">
             <div className="bg-white rounded-2xl border border-gray-200 p-6 space-y-4 shadow-xs">
               <div className="flex items-center gap-2.5">
                 <Leaf className="w-6 h-6 text-[#074d1b]" />
@@ -1642,7 +1642,7 @@ export function SitePages({
           </div>
 
           {/* Upcoming Formulations Preview */}
-          <div className="w-full px-4 sm:px-6 lg:px-8 xl:px-10 mt-6">
+          <div className="max-w-[980px] mx-auto px-4 mt-6">
             <div className="bg-[#fef4d0] border border-amber-200 rounded-2xl p-5">
               <h3 className="font-display font-bold text-sm text-[#054223] mb-3">
                 Upcoming Karar Matab Formulations
@@ -1789,7 +1789,7 @@ export function SitePages({
         />
         <section className="relative overflow-hidden bg-gradient-to-r from-[#043c22] via-[#074d1b] to-[#043c22] text-white py-6">
           <AmbientBotanicalBackdrop variant="hero" />
-          <div className="w-full px-4 sm:px-6 lg:px-8 xl:px-10 relative z-10 flex flex-wrap items-center justify-between gap-4">
+          <div className="max-w-[980px] mx-auto px-4 relative z-10 flex flex-wrap items-center justify-between gap-4">
             <div>
               <p className="text-[11px] font-bold tracking-[0.14em] uppercase text-[#facc15] mb-1">
                 Karar Matab Member Access
@@ -1820,7 +1820,7 @@ export function SitePages({
         </section>
 
         <ScrollRevealSection className="py-8">
-          <div className="w-full px-4 sm:px-6 lg:px-8 xl:px-10 grid md:grid-cols-12 gap-6 items-start">
+          <div className="max-w-[940px] mx-auto px-4 grid md:grid-cols-12 gap-6 items-start">
             <div className="md:col-span-7 bg-white dark:bg-[#13241b] rounded-2xl border border-gray-200 dark:border-emerald-800/80 p-6 shadow-xs">
               {user ? (
                 <div className="space-y-5">
@@ -2211,7 +2211,7 @@ export function SitePages({
         onBackHome={onBackHome}
       />
       <ScrollRevealSection className="py-7">
-        <div className="w-full px-4 sm:px-6 lg:px-8 xl:px-10 space-y-4">
+        <div className="max-w-[820px] mx-auto px-4 space-y-4">
           <div className="flex flex-wrap gap-2">
             {[
               { id: 'faq' as const, label: 'FAQs & Shipping' },
