@@ -2762,10 +2762,124 @@ ${JSON.stringify(prioritizedCatalog)}`;
     });
   });
 
+  // ---- Automatic Semver Version Helpers ----
+  const parseSemverParts = (raw: string): [number, number, number] => {
+    const clean = (raw || '').replace(/^v/i, '').trim();
+    const parts = clean.split(/[.-]/).map((n) => Number.parseInt(n, 10));
+    return [
+      Number.isFinite(parts[0]) && parts[0] >= 0 ? parts[0] : 1,
+      Number.isFinite(parts[1]) && parts[1] >= 0 ? parts[1] : 1,
+      Number.isFinite(parts[2]) && parts[2] >= 0 ? parts[2] : 0,
+    ];
+  };
+
+  const compareSemver = (a: string, b: string): number => {
+    const [a0, a1, a2] = parseSemverParts(a);
+    const [b0, b1, b2] = parseSemverParts(b);
+    if (a0 !== b0) return a0 > b0 ? 1 : -1;
+    if (a1 !== b1) return a1 > b1 ? 1 : -1;
+    if (a2 !== b2) return a2 > b2 ? 1 : -1;
+    return 0;
+  };
+
+  const bumpPatchSemver = (raw: string): string => {
+    const [major, minor, patch] = parseSemverParts(raw);
+    return `${major}.${minor}.${patch + 1}`;
+  };
+
+  const getCurrentLatestVersion = (): { version: string; buildTime: string } => {
+    let best = '1.1.1';
+    let buildTime = new Date().toISOString();
+
+    const tryCandidate = (cand: string | undefined | null, bt?: string) => {
+      if (!cand) return;
+      const clean = cand.trim().replace(/^v/i, '');
+      if (!clean || clean === '0.0.0') return;
+      if (compareSemver(clean, best) > 0) {
+        best = clean;
+        if (bt) buildTime = bt;
+      } else if (compareSemver(clean, best) === 0 && bt) {
+        buildTime = bt;
+      }
+    };
+
+    try {
+      const pkg = JSON.parse(fs.readFileSync(path.join(process.cwd(), 'package.json'), 'utf-8')) as {
+        version?: string;
+      };
+      tryCandidate(pkg.version);
+    } catch {
+      // ignore
+    }
+    try {
+      const vMeta = JSON.parse(
+        fs.readFileSync(path.join(process.cwd(), 'public', 'version.json'), 'utf-8')
+      ) as { version?: string; buildTime?: string };
+      tryCandidate(vMeta.version, vMeta.buildTime);
+    } catch {
+      // ignore
+    }
+    try {
+      const rows = db
+        .prepare('SELECT version, published_at FROM app_updates WHERE is_published = 1')
+        .all() as Array<{ version: string; published_at: string }>;
+      for (const r of rows) {
+        tryCandidate(r.version, r.published_at);
+      }
+    } catch {
+      // ignore
+    }
+    return { version: best, buildTime };
+  };
+
+  const persistAppVersionFiles = (nextVersion: string, buildTime: string) => {
+    const payload = JSON.stringify(
+      { version: nextVersion, buildTime, appName: 'Karar Matab' },
+      null,
+      2
+    );
+    try {
+      const publicDir = path.join(process.cwd(), 'public');
+      fs.mkdirSync(publicDir, { recursive: true });
+      fs.writeFileSync(path.join(publicDir, 'version.json'), payload, 'utf-8');
+    } catch {
+      // ignore
+    }
+    try {
+      const distDir = path.join(process.cwd(), 'dist');
+      if (fs.existsSync(distDir)) {
+        fs.writeFileSync(path.join(distDir, 'version.json'), payload, 'utf-8');
+      }
+    } catch {
+      // ignore
+    }
+    try {
+      const pkgPath = path.join(process.cwd(), 'package.json');
+      const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf-8')) as Record<string, unknown>;
+      pkg.version = nextVersion;
+      fs.writeFileSync(pkgPath, `${JSON.stringify(pkg, null, 2)}\n`, 'utf-8');
+    } catch {
+      // ignore
+    }
+  };
+
+  app.get('/api/version', (_req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+    const info = getCurrentLatestVersion();
+    return res.json({
+      version: info.version,
+      nextVersion: bumpPatchSemver(info.version),
+      buildTime: info.buildTime,
+      appName: 'Karar Matab',
+    });
+  });
+
   app.post('/api/admin/updates', requireAdminStrict, async (req: Request, res: Response) => {
     const adminUser = (req as Request & { adminUser?: { email: string; name: string } }).adminUser;
     const title = typeof req.body?.title === 'string' ? req.body.title.trim() : '';
-    const version = typeof req.body?.version === 'string' ? req.body.version.trim().replace(/^v/i, '') : '';
+    const requestedVersion =
+      typeof req.body?.version === 'string' ? req.body.version.trim().replace(/^v/i, '') : '';
+    const autoBump = req.body?.autoBump !== false;
     const description = typeof req.body?.description === 'string' ? req.body.description.trim() : '';
     const releaseNotes = typeof req.body?.releaseNotes === 'string' ? req.body.releaseNotes.trim() : '';
     const targetUrl = isSafeRelativeOrHttpUrl(req.body?.targetUrl);
@@ -2773,16 +2887,25 @@ ${JSON.stringify(prioritizedCatalog)}`;
     if (!title || title.length > 160) {
       return res.status(400).json({ error: 'Please provide a clear update title (max 160 chars).' });
     }
-    if (!version || version.length > 40) {
-      return res.status(400).json({ error: 'Please provide a valid version number (e.g. 1.2.0).' });
-    }
     if (!description || description.length > 600) {
       return res.status(400).json({ error: 'Please provide a short description (max 600 chars).' });
+    }
+
+    const latestInfo = getCurrentLatestVersion();
+    let version = requestedVersion;
+    if (!version || (autoBump && compareSemver(version, latestInfo.version) <= 0)) {
+      version = bumpPatchSemver(latestInfo.version);
+    }
+    if (version.length > 40) {
+      return res.status(400).json({ error: 'Please provide a valid version number (e.g. 1.1.2).' });
     }
 
     const now = new Date().toISOString();
     const updateId = crypto.randomUUID();
     const publishedBy = adminUser?.name || adminUser?.email || 'Admin';
+
+    // Persist bumped version immediately to public/version.json, dist/version.json, and package.json
+    persistAppVersionFiles(version, now);
 
     // Gather all active push subscriptions from SQLite + Supabase
     const subMap = new Map<
@@ -2939,6 +3062,8 @@ ${JSON.stringify(prioritizedCatalog)}`;
     return res.status(201).json({
       ok: true,
       update: updateRecord,
+      currentVersion: version,
+      nextVersion: bumpPatchSemver(version),
       pushDelivery: {
         sent,
         failed,

@@ -10,7 +10,8 @@ import {
 
 const SEEN_VERSION_STORAGE_KEY = 'karar_matab_seen_app_version';
 const DISMISSED_VERSION_STORAGE_KEY = 'karar_matab_dismissed_update_version';
-const VERSION_CHECK_INTERVAL_MS = 5 * 60 * 1000;
+const NOTIFIED_VERSION_STORAGE_KEY = 'karar_matab_notified_update_version';
+const VERSION_CHECK_INTERVAL_MS = 60 * 1000;
 
 function readStoredVersion(): string {
   try {
@@ -66,8 +67,62 @@ export function usePWAUpdate() {
   const updateSWRef = useRef<((reloadPage?: boolean) => Promise<void>) | null>(null);
   const registrationRef = useRef<ServiceWorkerRegistration | null>(null);
   const reloadingRef = useRef(false);
+  const notifiedVersionsRef = useRef<Set<string>>(new Set());
 
   const activeInstalledVersion = readStoredVersion();
+
+  const notifyVersionDetected = useCallback(
+    (nextVersion: string, title?: string, body?: string, url = '/updates') => {
+      const clean = (nextVersion || '').replace(/^v/i, '').trim();
+      if (!clean || clean === 'latest') return;
+      if (notifiedVersionsRef.current.has(clean)) return;
+      try {
+        if (sessionStorage.getItem(NOTIFIED_VERSION_STORAGE_KEY) === clean) {
+          notifiedVersionsRef.current.add(clean);
+          return;
+        }
+        sessionStorage.setItem(NOTIFIED_VERSION_STORAGE_KEY, clean);
+      } catch {
+        // ignore storage errors
+      }
+      notifiedVersionsRef.current.add(clean);
+
+      const notifTitle = title || `New Update v${clean} Available!`;
+      const notifBody =
+        body || `Karar Matab updated to v${clean}. Tap to install the latest features.`;
+
+      // Push into in-app header notification bell automatically
+      setLivePushAlerts((prev) => {
+        if (prev.some((p) => p.version === clean)) return prev;
+        return [
+          {
+            id: `auto-upd-${clean}-${Date.now()}`,
+            title: notifTitle,
+            body: notifBody,
+            url,
+            version: clean,
+            receivedAt: new Date().toISOString(),
+            read: false,
+          },
+          ...prev.slice(0, 19),
+        ];
+      });
+
+      // Fire native browser Notification automatically when user granted permission
+      try {
+        if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted') {
+          new Notification(notifTitle, {
+            body: notifBody,
+            icon: '/pwa-192x192.png',
+            tag: `karar-update-${clean}`,
+          });
+        }
+      } catch {
+        // ignore restricted frame notification errors
+      }
+    },
+    []
+  );
 
   const fetchUpdatesHistory = useCallback(async () => {
     try {
@@ -154,7 +209,11 @@ export function usePWAUpdate() {
           new Date(meta.buildTime!).getTime() > new Date(CURRENT_APP_BUILD_TIME).getTime();
 
         if (hasNewerSemver || hasNewerBuild) {
-          setBuildUpdateVersion(meta.version || `${CURRENT_APP_VERSION}+`);
+          const detectedVersion = meta.version || `${CURRENT_APP_VERSION}+`;
+          setBuildUpdateVersion(detectedVersion);
+          if (meta.version) {
+            notifyVersionDetected(meta.version);
+          }
           foundUpdate = true;
         }
       }
@@ -166,11 +225,17 @@ export function usePWAUpdate() {
     const list = await fetchUpdatesHistory();
     if (list[0] && isNewerVersion(list[0].version, readStoredVersion())) {
       setRemoteUpdate(list[0]);
+      notifyVersionDetected(
+        list[0].version,
+        `🎉 ${list[0].title} (v${list[0].version})`,
+        list[0].description,
+        list[0].targetUrl || '/updates'
+      );
       foundUpdate = true;
     }
 
     return foundUpdate;
-  }, [fetchUpdatesHistory]);
+  }, [fetchUpdatesHistory, notifyVersionDetected]);
 
   // Register custom Service Worker in controlled prompt mode
   useEffect(() => {
@@ -280,6 +345,12 @@ export function usePWAUpdate() {
           if (isNewerVersion(next.version, readStoredVersion())) {
             setDismissedVersion('');
             setRemoteUpdate(next);
+            notifyVersionDetected(
+              next.version,
+              `🎉 ${next.title} (v${next.version})`,
+              next.description,
+              next.targetUrl || '/updates'
+            );
           }
         }
       )
@@ -288,7 +359,7 @@ export function usePWAUpdate() {
     return () => {
       supabase?.removeChannel(channel);
     };
-  }, []);
+  }, [notifyVersionDetected]);
 
   const candidateVersion =
     remoteUpdate?.version || buildUpdateVersion || (swNeedRefresh ? 'latest' : '');

@@ -1820,7 +1820,7 @@ export function SitePages({
         </section>
 
         <ScrollRevealSection className="py-8">
-          <div className="max-w-[940px] mx-auto px-4 grid md:grid-cols-12 gap-6 items-start">
+          <div className="max-w-[980px] mx-auto px-4 grid md:grid-cols-12 gap-6 items-start">
             <div className="md:col-span-7 bg-white dark:bg-[#13241b] rounded-2xl border border-gray-200 dark:border-emerald-800/80 p-6 shadow-xs">
               {user ? (
                 <div className="space-y-5">

@@ -19,10 +19,34 @@ declare global {
 }
 
 export const CURRENT_APP_VERSION: string =
-  typeof __APP_VERSION__ !== 'undefined' && __APP_VERSION__ ? __APP_VERSION__ : '1.0.0';
+  typeof __APP_VERSION__ !== 'undefined' && __APP_VERSION__ ? __APP_VERSION__ : '1.1.1';
 
 export const CURRENT_APP_BUILD_TIME: string =
   typeof __APP_BUILD_TIME__ !== 'undefined' && __APP_BUILD_TIME__ ? __APP_BUILD_TIME__ : '';
+
+function parseVersionParts(version: string): [number, number, number] {
+  const clean = (version || '').replace(/^v/i, '').trim();
+  const raw = clean.split(/[.-]/).map((p) => Number.parseInt(p, 10));
+  return [
+    Number.isFinite(raw[0]) && raw[0] >= 0 ? raw[0] : 1,
+    Number.isFinite(raw[1]) && raw[1] >= 0 ? raw[1] : 1,
+    Number.isFinite(raw[2]) && raw[2] >= 0 ? raw[2] : 0,
+  ];
+}
+
+export function compareVersions(a: string, b: string): number {
+  const [a0, a1, a2] = parseVersionParts(a);
+  const [b0, b1, b2] = parseVersionParts(b);
+  if (a0 !== b0) return a0 > b0 ? 1 : -1;
+  if (a1 !== b1) return a1 > b1 ? 1 : -1;
+  if (a2 !== b2) return a2 > b2 ? 1 : -1;
+  return 0;
+}
+
+export function bumpPatchVersion(version: string): string {
+  const [major, minor, patch] = parseVersionParts(version);
+  return `${major}.${minor}.${patch + 1}`;
+}
 
 export function isNewerVersion(candidate: string, current: string): boolean {
   const cleanA = (candidate || '').replace(/^v/i, '').trim();

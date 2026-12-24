@@ -5,20 +5,47 @@ import path from 'path';
 import { defineConfig } from 'vite';
 import { VitePWA } from 'vite-plugin-pwa';
 
+function pickHighestVersion(a: string, b: string): string {
+  const parse = (v: string) =>
+    (v || '')
+      .replace(/^v/i, '')
+      .split(/[.-]/)
+      .map((n) => Number.parseInt(n, 10) || 0);
+  const pa = parse(a);
+  const pb = parse(b);
+  for (let i = 0; i < Math.max(pa.length, pb.length, 3); i += 1) {
+    const x = pa[i] ?? 0;
+    const y = pb[i] ?? 0;
+    if (x > y) return a;
+    if (y > x) return b;
+  }
+  return a;
+}
+
 function readAppVersion(): string {
   if (process.env.VITE_APP_VERSION && process.env.VITE_APP_VERSION.trim()) {
-    return process.env.VITE_APP_VERSION.trim();
+    return process.env.VITE_APP_VERSION.trim().replace(/^v/i, '');
   }
+  let best = '1.1.1';
   try {
     const pkgPath = path.resolve(__dirname, 'package.json');
     const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf-8')) as { version?: string };
     if (pkg.version && pkg.version !== '0.0.0') {
-      return pkg.version;
+      best = pickHighestVersion(best, pkg.version.trim().replace(/^v/i, ''));
     }
   } catch {
     // ignore read failure
   }
-  return '1.0.0';
+  try {
+    const versionJsonPath = path.resolve(__dirname, 'public', 'version.json');
+    const meta = JSON.parse(fs.readFileSync(versionJsonPath, 'utf-8')) as { version?: string };
+    if (meta.version) {
+      best = pickHighestVersion(best, meta.version.trim().replace(/^v/i, ''));
+    }
+  } catch {
+    // ignore read failure
+  }
+  return best;
 }
 
 export default defineConfig(() => {

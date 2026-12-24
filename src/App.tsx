@@ -3644,31 +3644,63 @@ export default function App() {
                   Save More | Save Rs. 1,000+
                 </span>
               </div>
-              <div className="grid grid-cols-3 gap-2.5">
-                {bundleDeals.slice(0, 6).map((bundle) => (
-                  <button
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                {bundleDeals.slice(0, 3).map((bundle) => (
+                  <div
                     key={bundle.id}
-                    type="button"
-                    onClick={() => openProduct(bundle)}
-                    className="text-left cursor-pointer"
+                    data-product-card="true"
+                    className="relative flex flex-col justify-between rounded-lg bg-[#f9faf9] dark:bg-[#06140A] p-2"
                   >
-                    <div className="rounded-xl p-1.5 h-[90px] sm:h-[98px] flex items-center justify-center bg-[#f4f5f6] dark:bg-[#1a2e23] overflow-hidden">
-                      <img
-                        src={bundle.image}
-                        alt={bundle.name}
-                        className="w-[86%] h-[86%] max-h-[78px] object-contain mix-blend-multiply dark:mix-blend-normal"
-                      />
+                    <button
+                      type="button"
+                      onClick={() => openProduct(bundle)}
+                      className="text-left cursor-pointer"
+                    >
+                      <div className="rounded-lg p-1.5 h-[80px] sm:h-[86px] flex items-center justify-center bg-[#f4f5f6] dark:bg-[#1a2e23] overflow-hidden">
+                        <img
+                          src={bundle.image}
+                          alt={bundle.name}
+                          className="w-[88%] h-[88%] object-contain mix-blend-multiply dark:mix-blend-normal"
+                        />
+                      </div>
+                      <p className="mt-1.5 line-clamp-1 text-[11.5px] font-bold text-[#142314] dark:text-white">
+                        {bundle.name}
+                      </p>
+                      <div className="mt-0.5 flex flex-wrap items-baseline gap-1.5 tabular-nums">
+                        <span className="font-extrabold text-[13px] text-[#033F12] dark:text-emerald-300">
+                          Rs. {bundle.price.toLocaleString()}
+                        </span>
+                        {bundle.originalPrice && (
+                          <span className="text-[10px] text-gray-400 line-through">
+                            Rs. {bundle.originalPrice.toLocaleString()}
+                          </span>
+                        )}
+                      </div>
+                    </button>
+                    <div className="mt-2 flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          const imgEl = e.currentTarget.closest('[data-product-card]')?.querySelector('img') || e.currentTarget;
+                          const r = imgEl.getBoundingClientRect();
+                          handleAddToCart(bundle, 1, undefined, { left: r.left, top: r.top, width: r.width, height: r.height });
+                        }}
+                        className="flex-1 rounded bg-[#033F12] py-1 text-[10.5px] font-bold text-white cursor-pointer"
+                      >
+                        + Add
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          handleAddToCart(bundle, 1);
+                          setIsCartOpen(true);
+                        }}
+                        className="rounded bg-[#FCE014] px-2.5 py-1 text-[10.5px] font-extrabold text-[#142314] cursor-pointer"
+                      >
+                        Buy
+                      </button>
                     </div>
-                    <div className="flex items-center gap-0.5 mt-1.5 text-[11px]">
-                      {[...Array(5)].map((_, idx) => (
-                        <Star key={idx} className="w-3 h-3 fill-[#d4a017] text-[#d4a017]" />
-                      ))}
-                      <span className="text-gray-600 dark:text-gray-400 ml-0.5 tabular-nums">({(bundle.rating || 4.8).toFixed(1)})</span>
-                    </div>
-                    <p className="font-extrabold text-[13px] text-gray-900 dark:text-emerald-300 mt-0.5 tabular-nums">
-                      PKR {bundle.price.toLocaleString()}
-                    </p>
-                  </button>
+                  </div>
                 ))}
               </div>
             </motion.div>
@@ -3687,35 +3719,68 @@ export default function App() {
                   Up to 50% Off
                 </span>
               </div>
-              <div className="grid grid-cols-3 gap-2.5">
-                {superDeals.slice(0, 6).map((deal) => (
-                  <button
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                {superDeals.slice(0, 3).map((deal) => (
+                  <div
                     key={deal.id}
-                    type="button"
-                    onClick={() => openProduct(deal)}
-                    className="text-center cursor-pointer"
+                    data-product-card="true"
+                    className="relative flex flex-col justify-between rounded-lg bg-[#f9faf9] dark:bg-[#06140A] p-2"
                   >
-                    <div className="relative rounded-xl p-1.5 h-[90px] sm:h-[98px] flex items-center justify-center bg-[#f4f5f6] dark:bg-[#1a2e23] overflow-hidden">
-                      {deal.badge && (
-                        <span className="absolute top-1.5 left-1.5 bg-[#c93b3b] text-white text-[8.5px] font-bold px-1.5 py-0.5 rounded-md leading-none z-10 shadow-xs">
-                          {deal.badge}
+                    <button
+                      type="button"
+                      onClick={() => openProduct(deal)}
+                      className="text-left cursor-pointer"
+                    >
+                      <div className="relative rounded-lg p-1.5 h-[80px] sm:h-[86px] flex items-center justify-center bg-[#f4f5f6] dark:bg-[#1a2e23] overflow-hidden">
+                        {deal.badge && (
+                          <span className="absolute top-1.5 left-1.5 bg-[#c93b3b] text-white text-[8.5px] font-bold px-1.5 py-0.5 rounded-md leading-none z-10 shadow-xs">
+                            {deal.badge}
+                          </span>
+                        )}
+                        <img
+                          src={deal.image}
+                          alt={deal.name}
+                          className="w-[88%] h-[88%] object-contain mix-blend-multiply dark:mix-blend-normal"
+                        />
+                      </div>
+                      <p className="mt-1.5 line-clamp-1 text-[11.5px] font-bold text-[#142314] dark:text-white">
+                        {deal.name}
+                      </p>
+                      <div className="mt-0.5 flex flex-wrap items-baseline gap-1.5 tabular-nums">
+                        <span className="font-extrabold text-[13px] text-[#033F12] dark:text-emerald-300">
+                          Rs. {deal.price.toLocaleString()}
                         </span>
-                      )}
-                      <img
-                        src={deal.image}
-                        alt={deal.name}
-                        className="w-[86%] h-[86%] max-h-[78px] object-contain mix-blend-multiply dark:mix-blend-normal"
-                      />
+                        {deal.originalPrice && (
+                          <span className="text-[10px] text-gray-400 line-through">
+                            Rs. {deal.originalPrice.toLocaleString()}
+                          </span>
+                        )}
+                      </div>
+                    </button>
+                    <div className="mt-2 flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          const imgEl = e.currentTarget.closest('[data-product-card]')?.querySelector('img') || e.currentTarget;
+                          const r = imgEl.getBoundingClientRect();
+                          handleAddToCart(deal, 1, undefined, { left: r.left, top: r.top, width: r.width, height: r.height });
+                        }}
+                        className="flex-1 rounded bg-[#033F12] py-1 text-[10.5px] font-bold text-white cursor-pointer"
+                      >
+                        + Add
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          handleAddToCart(deal, 1);
+                          setIsCartOpen(true);
+                        }}
+                        className="rounded bg-[#FCE014] px-2.5 py-1 text-[10.5px] font-extrabold text-[#142314] cursor-pointer"
+                      >
+                        Buy
+                      </button>
                     </div>
-                    <p className="mt-2 text-[12px] text-gray-800 dark:text-gray-200 tabular-nums">
-                      {deal.originalPrice ? (
-                        <span className="font-bold text-gray-900 dark:text-emerald-300 mr-1">
-                          Rs. {deal.originalPrice.toLocaleString()}
-                        </span>
-                      ) : null}
-                      <span className="text-gray-600 dark:text-gray-400">PKR {deal.price.toLocaleString()}</span>
-                    </p>
-                  </button>
+                  </div>
                 ))}
               </div>
             </motion.div>
@@ -3745,7 +3810,7 @@ export default function App() {
             {CUSTOM_BASKETS.map((basket) => (
               <StaggerItem key={basket.id}>
                 <div className="bg-white dark:bg-[#13241b] rounded-2xl p-4 flex flex-col items-center text-center shadow-[0_2px_14px_rgba(0,0,0,0.06)] h-full">
-                  <div className="w-full h-[98px] rounded-xl bg-[#f4f5f6] dark:bg-[#1a2e23] flex items-center justify-center p-2 mb-2 overflow-hidden">
+                  <div className="w-full h-[76px] sm:h-[82px] rounded-xl bg-[#f4f5f6] dark:bg-[#1a2e23] flex items-center justify-center p-1.5 mb-2 overflow-hidden">
                     <img
                       src={basket.image}
                       alt={basket.name}
@@ -3908,30 +3973,58 @@ export default function App() {
             <StaggerGrid className="bg-white dark:bg-[#13241b] rounded-2xl p-2.5 grid grid-cols-2 sm:grid-cols-4 gap-2.5 shadow-[0_2px_14px_rgba(0,0,0,0.06)]" stagger={0.05}>
               {bestSellingTop.slice(0, 4).map((product) => (
                 <StaggerItem key={product.id}>
-                  <button
-                    type="button"
-                    onClick={() => openProduct(product)}
-                    className="w-full h-full relative rounded-xl p-2 bg-[#f4f5f6] dark:bg-[#1a2e23] text-center flex flex-col items-center justify-between cursor-pointer"
+                  <div
+                    data-product-card="true"
+                    className="w-full h-full relative rounded-xl p-2 bg-[#f4f5f6] dark:bg-[#1a2e23] text-center flex flex-col justify-between"
                   >
-                    {product.badge && (
-                      <span className="absolute top-1.5 left-1.5 bg-[#c93b3b] text-white text-[8.5px] font-bold px-1.5 py-0.5 rounded-md leading-none z-10 shadow-xs">
-                        {product.badge}
-                      </span>
-                    )}
-                    <div className="w-full h-[84px] sm:h-[92px] flex items-center justify-center pt-3 mb-1.5">
-                      <img
-                        src={product.image}
-                        alt={product.name}
-                        className="w-[86%] h-[90%] max-h-[76px] object-contain mix-blend-multiply dark:mix-blend-normal"
-                      />
-                    </div>
-                    <div>
-                      <p className="text-[11px] font-bold text-gray-900 dark:text-white leading-tight">{product.name}</p>
-                      <p className="text-[11.5px] font-extrabold text-gray-900 dark:text-emerald-300 mt-0.5 tabular-nums">
-                        PKR {product.price.toLocaleString()}
+                    <button
+                      type="button"
+                      onClick={() => openProduct(product)}
+                      className="cursor-pointer flex flex-col items-center"
+                    >
+                      {product.badge && (
+                        <span className="absolute top-1.5 left-1.5 bg-[#c93b3b] text-white text-[8px] font-bold px-1.5 py-0.5 rounded-md leading-none z-10 shadow-xs">
+                          {product.badge}
+                        </span>
+                      )}
+                      <div className="w-full h-[68px] sm:h-[74px] flex items-center justify-center pt-2 mb-1">
+                        <img
+                          src={product.image}
+                          alt={product.name}
+                          className="w-[88%] h-[90%] object-contain mix-blend-multiply dark:mix-blend-normal"
+                        />
+                      </div>
+                      <p className="text-[11px] font-bold text-[#142314] dark:text-white leading-tight line-clamp-1">
+                        {product.name}
                       </p>
+                      <p className="text-[11.5px] font-extrabold text-[#033F12] dark:text-emerald-300 mt-0.5 tabular-nums">
+                        Rs. {product.price.toLocaleString()}
+                      </p>
+                    </button>
+                    <div className="mt-1.5 flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          const imgEl = e.currentTarget.closest('[data-product-card]')?.querySelector('img') || e.currentTarget;
+                          const r = imgEl.getBoundingClientRect();
+                          handleAddToCart(product, 1, undefined, { left: r.left, top: r.top, width: r.width, height: r.height });
+                        }}
+                        className="flex-1 rounded bg-[#033F12] py-1 text-[10px] font-bold text-white cursor-pointer"
+                      >
+                        + Add
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          handleAddToCart(product, 1);
+                          setIsCartOpen(true);
+                        }}
+                        className="rounded bg-[#FCE014] px-2 py-1 text-[10px] font-extrabold text-[#142314] cursor-pointer"
+                      >
+                        Buy
+                      </button>
                     </div>
-                  </button>
+                  </div>
                 </StaggerItem>
               ))}
             </StaggerGrid>
@@ -3949,28 +4042,56 @@ export default function App() {
             <StaggerGrid className="bg-white dark:bg-[#13241b] rounded-2xl p-2.5 grid grid-cols-2 sm:grid-cols-4 gap-2.5 shadow-[0_2px_14px_rgba(0,0,0,0.06)]" stagger={0.05}>
               {recentlyViewedProducts.map((product) => (
                 <StaggerItem key={`recent-${product.id}`}>
-                  <button
-                    type="button"
-                    onClick={() => openProduct(product)}
-                    className="w-full h-full relative rounded-xl p-2 bg-[#f4f5f6] dark:bg-[#1a2e23] text-center flex flex-col items-center justify-between cursor-pointer"
+                  <div
+                    data-product-card="true"
+                    className="w-full h-full relative rounded-xl p-2 bg-[#f4f5f6] dark:bg-[#1a2e23] text-center flex flex-col justify-between"
                   >
-                    <span className="absolute top-1.5 left-1.5 bg-[#c93b3b] text-white text-[8.5px] font-bold px-1.5 py-0.5 rounded-md leading-none z-10 shadow-xs">
-                      {product.badge || 'FLASH DEAL'}
-                    </span>
-                    <div className="w-full h-[84px] sm:h-[92px] flex items-center justify-center pt-3 mb-1.5">
-                      <img
-                        src={product.image}
-                        alt={product.name}
-                        className="w-[86%] h-[90%] max-h-[76px] object-contain mix-blend-multiply dark:mix-blend-normal"
-                      />
-                    </div>
-                    <div>
-                      <p className="text-[11px] font-bold text-gray-900 dark:text-white leading-tight">{product.name}</p>
-                      <p className="text-[11.5px] font-extrabold text-gray-900 dark:text-emerald-300 mt-0.5 tabular-nums">
-                        PKR {product.price.toLocaleString()}
+                    <button
+                      type="button"
+                      onClick={() => openProduct(product)}
+                      className="cursor-pointer flex flex-col items-center"
+                    >
+                      <span className="absolute top-1.5 left-1.5 bg-[#c93b3b] text-white text-[8px] font-bold px-1.5 py-0.5 rounded-md leading-none z-10 shadow-xs">
+                        {product.badge || 'FLASH DEAL'}
+                      </span>
+                      <div className="w-full h-[68px] sm:h-[74px] flex items-center justify-center pt-2 mb-1">
+                        <img
+                          src={product.image}
+                          alt={product.name}
+                          className="w-[88%] h-[90%] object-contain mix-blend-multiply dark:mix-blend-normal"
+                        />
+                      </div>
+                      <p className="text-[11px] font-bold text-[#142314] dark:text-white leading-tight line-clamp-1">
+                        {product.name}
                       </p>
+                      <p className="text-[11.5px] font-extrabold text-[#033F12] dark:text-emerald-300 mt-0.5 tabular-nums">
+                        Rs. {product.price.toLocaleString()}
+                      </p>
+                    </button>
+                    <div className="mt-1.5 flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          const imgEl = e.currentTarget.closest('[data-product-card]')?.querySelector('img') || e.currentTarget;
+                          const r = imgEl.getBoundingClientRect();
+                          handleAddToCart(product, 1, undefined, { left: r.left, top: r.top, width: r.width, height: r.height });
+                        }}
+                        className="flex-1 rounded bg-[#033F12] py-1 text-[10px] font-bold text-white cursor-pointer"
+                      >
+                        + Add
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          handleAddToCart(product, 1);
+                          setIsCartOpen(true);
+                        }}
+                        className="rounded bg-[#FCE014] px-2 py-1 text-[10px] font-extrabold text-[#142314] cursor-pointer"
+                      >
+                        Buy
+                      </button>
                     </div>
-                  </button>
+                  </div>
                 </StaggerItem>
               ))}
             </StaggerGrid>
@@ -4346,6 +4467,14 @@ export default function App() {
                 className="text-[10px] text-emerald-400/70 hover:text-[#facc15] transition-colors underline cursor-pointer"
               >
                 Admin
+              </button>
+              <button
+                type="button"
+                onClick={openUpdatesPage}
+                title="View app updates & release notes"
+                className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-900/80 border border-emerald-500/40 text-[#facc15] hover:bg-emerald-800 transition-colors cursor-pointer tabular-nums"
+              >
+                v{pwaUpdate.currentVersion}
               </button>
               <PWAInstallButton variant="footer" />
             </div>

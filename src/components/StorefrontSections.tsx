@@ -4,6 +4,8 @@ import {
   AlertCircle,
   ArrowRight,
   Award,
+  ChevronLeft,
+  ChevronRight,
   Clock,
   Flame,
   HeartHandshake,
@@ -562,14 +564,32 @@ export function CustomerReviewsSection({
 }) {
   const t = getTranslations(lang);
   const [showForm, setShowForm] = useState(false);
-  const [showAll, setShowAll] = useState(false);
   const [selectedProdId, setSelectedProdId] = useState(catalog[0]?.id || 'best-1');
   const [authorName, setAuthorName] = useState('');
   const [rating, setRating] = useState(5);
   const [comment, setComment] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
-  const [activeReviewId, setActiveReviewId] = useState<string>(() => reviews[0]?.id || '');
+  const [currentIndex, setCurrentIndex] = useState(0);
+  const [itemsPerView, setItemsPerView] = useState(3);
+  const [touchStartX, setTouchStartX] = useState<number | null>(null);
+  const [autoTick, setAutoTick] = useState(0);
+
+  useEffect(() => {
+    const updatePerView = () => {
+      if (typeof window === 'undefined') return;
+      if (window.innerWidth < 640) {
+        setItemsPerView(1);
+      } else if (window.innerWidth < 1024) {
+        setItemsPerView(2);
+      } else {
+        setItemsPerView(3);
+      }
+    };
+    updatePerView();
+    window.addEventListener('resize', updatePerView);
+    return () => window.removeEventListener('resize', updatePerView);
+  }, []);
 
   useEffect(() => {
     if (catalog.length > 0 && !catalog.some((p) => p.id === selectedProdId)) {
@@ -577,11 +597,51 @@ export function CustomerReviewsSection({
     }
   }, [catalog, selectedProdId]);
 
+  const maxIndex = Math.max(0, reviews.length - itemsPerView);
+
   useEffect(() => {
-    if (reviews.length > 0 && !reviews.some((r) => r.id === activeReviewId)) {
-      setActiveReviewId(reviews[0].id);
+    setCurrentIndex((prev) => Math.min(prev, maxIndex));
+  }, [maxIndex]);
+
+  useEffect(() => {
+    if (showForm || maxIndex <= 0) return;
+    const timer = window.setInterval(() => {
+      setCurrentIndex((prev) => (prev >= maxIndex ? 0 : prev + 1));
+    }, 5000);
+    return () => window.clearInterval(timer);
+  }, [showForm, maxIndex, autoTick]);
+
+  const handlePrev = () => {
+    if (maxIndex <= 0) return;
+    setCurrentIndex((prev) => (prev <= 0 ? maxIndex : prev - 1));
+    setAutoTick((n) => n + 1);
+  };
+
+  const handleNext = () => {
+    if (maxIndex <= 0) return;
+    setCurrentIndex((prev) => (prev >= maxIndex ? 0 : prev + 1));
+    setAutoTick((n) => n + 1);
+  };
+
+  const handleGoTo = (idx: number) => {
+    setCurrentIndex(Math.max(0, Math.min(idx, maxIndex)));
+    setAutoTick((n) => n + 1);
+  };
+
+  const handleTouchStart = (e: React.TouchEvent) => {
+    setTouchStartX(e.touches[0]?.clientX ?? null);
+  };
+
+  const handleTouchEnd = (e: React.TouchEvent) => {
+    if (touchStartX === null) return;
+    const endX = e.changedTouches[0]?.clientX ?? touchStartX;
+    const diff = touchStartX - endX;
+    setTouchStartX(null);
+    if (Math.abs(diff) > 40) {
+      if (diff > 0) handleNext();
+      else handlePrev();
     }
-  }, [reviews, activeReviewId]);
+  };
 
   const handleHomepageReviewSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -609,6 +669,7 @@ export function CustomerReviewsSection({
       setComment('');
       setRating(5);
       setShowForm(false);
+      setCurrentIndex(0);
       await onReviewAdded?.();
       onNotify?.('Thank you! Your review is now live.');
     } finally {
@@ -616,7 +677,7 @@ export function CustomerReviewsSection({
     }
   };
 
-  const visibleReviews = showAll ? reviews.slice(0, 8) : reviews.slice(0, 4);
+  const totalDots = maxIndex + 1;
 
   return (
     <ScrollRevealSection id="customer-reviews" className="bg-[#f4f6f5] dark:bg-[#0b1610] py-6">
@@ -626,14 +687,25 @@ export function CustomerReviewsSection({
             <MaskedTextReveal>{t.customerReviewsTitle}</MaskedTextReveal>
           </h2>
           <div className="flex items-center gap-2">
-            {reviews.length > 4 && (
-              <button
-                type="button"
-                onClick={() => setShowAll((v) => !v)}
-                className="text-xs font-bold text-[#074d1b] dark:text-[#facc15] hover:underline cursor-pointer"
-              >
-                {showAll ? 'Show Less' : `View All (${reviews.length})`}
-              </button>
+            {maxIndex > 0 && (
+              <div className="flex items-center gap-1.5 mr-1">
+                <button
+                  type="button"
+                  onClick={handlePrev}
+                  aria-label="Previous review"
+                  className="w-8 h-8 rounded-full border border-gray-200 dark:border-emerald-800 bg-white dark:bg-[#13241b] text-[#074d1b] dark:text-[#facc15] flex items-center justify-center shadow-2xs cursor-pointer transition-colors hover:bg-[#074d1b] hover:text-white dark:hover:bg-[#074d1b]"
+                >
+                  <ChevronLeft className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={handleNext}
+                  aria-label="Next review"
+                  className="w-8 h-8 rounded-full border border-gray-200 dark:border-emerald-800 bg-white dark:bg-[#13241b] text-[#074d1b] dark:text-[#facc15] flex items-center justify-center shadow-2xs cursor-pointer transition-colors hover:bg-[#074d1b] hover:text-white dark:hover:bg-[#074d1b]"
+                >
+                  <ChevronRight className="w-4 h-4" />
+                </button>
+              </div>
             )}
             <button
               type="button"
@@ -739,147 +811,116 @@ export function CustomerReviewsSection({
           </form>
         )}
 
-        {visibleReviews.length === 0 ? (
+        {reviews.length === 0 ? (
           <div className="bg-white dark:bg-[#13241b] rounded-xl border border-gray-200 dark:border-emerald-900/70 p-6 text-center text-xs text-gray-600 dark:text-gray-300">
             No customer reviews yet. Click &ldquo;Write a Review&rdquo; above to share your feedback.
           </div>
         ) : (
-          <div className="space-y-4">
-            {Array.from({ length: Math.ceil(visibleReviews.length / 4) }, (_, rowIdx) =>
-              visibleReviews.slice(rowIdx * 4, rowIdx * 4 + 4)
-            ).map((rowReviews, rowIdx) => {
-              const rowHasActive = rowReviews.some((r) => r.id === activeReviewId);
-              const resolvedActiveId = rowHasActive ? activeReviewId : rowReviews[0]?.id;
+          <div className="space-y-3.5">
+            <div
+              className="overflow-hidden -mx-1.5"
+              onTouchStart={handleTouchStart}
+              onTouchEnd={handleTouchEnd}
+            >
+              <div
+                className="flex transition-transform duration-500 ease-[cubic-bezier(0.22,1,0.36,1)]"
+                style={{ transform: `translateX(-${(currentIndex * 100) / itemsPerView}%)` }}
+              >
+                {reviews.map((rev, cardIdx) => {
+                  const product = catalog.find((p) => p.id === rev.productId) || ALL_PRODUCTS[0];
+                  const iconTypeIdx = cardIdx % 4;
+                  const cardIcon =
+                    iconTypeIdx === 0 ? (
+                      <ShieldCheck className="w-4 h-4" />
+                    ) : iconTypeIdx === 1 ? (
+                      <Quote className="w-4 h-4" />
+                    ) : iconTypeIdx === 2 ? (
+                      <Award className="w-4 h-4" />
+                    ) : (
+                      <Sparkles className="w-4 h-4" />
+                    );
 
-              return (
-                <div
-                  key={`review-deck-row-${rowIdx}`}
-                  className="flex flex-col md:flex-row items-stretch gap-3.5"
-                >
-                  {rowReviews.map((rev, cardIdx) => {
-                    const product = catalog.find((p) => p.id === rev.productId) || ALL_PRODUCTS[0];
-                    const isExpanded = rev.id === resolvedActiveId;
-                    const iconTypeIdx = (rowIdx * 4 + cardIdx) % 4;
-                    const cardIcon =
-                      iconTypeIdx === 0 ? (
-                        <ShieldCheck className="w-4 h-4" />
-                      ) : iconTypeIdx === 1 ? (
-                        <Quote className="w-4 h-4" />
-                      ) : iconTypeIdx === 2 ? (
-                        <Award className="w-4 h-4" />
-                      ) : (
-                        <Sparkles className="w-4 h-4" />
-                      );
-
-                    return (
-                      <div
-                        key={rev.id}
-                        role="button"
-                        tabIndex={0}
-                        aria-expanded={isExpanded}
-                        onMouseEnter={() => setActiveReviewId(rev.id)}
-                        onFocus={() => setActiveReviewId(rev.id)}
-                        onClick={() => setActiveReviewId(rev.id)}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter' || e.key === ' ') {
-                            e.preventDefault();
-                            setActiveReviewId(rev.id);
-                          }
-                        }}
-                        className={`rounded-2xl overflow-hidden cursor-pointer transition-all duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] flex flex-col justify-between p-4 sm:p-5 outline-none focus-visible:ring-2 focus-visible:ring-[#074d1b] ${
-                          isExpanded
-                            ? 'md:flex-[2.45] md:min-w-0 min-h-[218px] bg-gradient-to-br from-[#072a18] via-[#04140c] to-[#020504] text-white border border-emerald-800/75 shadow-[0_18px_44px_rgba(3,30,17,0.38)]'
-                            : 'md:flex-[1] md:min-w-0 min-h-[128px] md:min-h-[218px] bg-white dark:bg-[#13241b] text-gray-900 dark:text-gray-100 border border-gray-200 dark:border-emerald-900/70 hover:border-[#074d1b]/45 shadow-2xs'
-                        }`}
-                      >
-                        {isExpanded ? (
-                          <motion.div
-                            key={`expanded-${rev.id}`}
-                            initial={{ opacity: 0.72, y: 4 }}
-                            animate={{ opacity: 1, y: 0 }}
-                            transition={{ duration: 0.28, ease: EASE_PREMIUM }}
-                            className="flex flex-col justify-between h-full gap-3"
-                          >
-                            {/* Top Row: Icon Badge Left + Stars & Verified Buyer Badge Right */}
-                            <div className="flex items-center justify-between gap-2">
-                              <div className="w-9 h-9 rounded-lg bg-[#0d3b22] border border-emerald-500/35 text-[#4ade80] flex items-center justify-center shrink-0">
-                                {cardIcon}
-                              </div>
-                              <div className="flex items-center gap-2">
-                                <div className="flex items-center gap-0.5 text-[#f59e0b]">
-                                  {[...Array(rev.rating)].map((_, idx) => (
-                                    <Star key={idx} className="w-3.5 h-3.5 fill-current" />
-                                  ))}
-                                </div>
-                                {rev.verified !== false && (
-                                  <span className="px-2.5 py-0.5 rounded-full bg-[#0d3b22] border border-[#4ade80]/45 text-[#86efac] text-[10px] font-bold whitespace-nowrap">
-                                    Verified Buyer
-                                  </span>
-                                )}
-                              </div>
+                  return (
+                    <div
+                      key={rev.id}
+                      className="shrink-0 px-1.5"
+                      style={{ width: `${100 / itemsPerView}%` }}
+                    >
+                      <article className="h-full min-h-[214px] rounded-2xl bg-white dark:bg-[#13241b] text-gray-900 dark:text-gray-100 border border-gray-200 dark:border-emerald-900/70 shadow-2xs p-4 flex flex-col justify-between gap-3">
+                        {/* Top Row: Icon Badge + Stars & Verified Badge */}
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="w-8 h-8 rounded-lg bg-[#eef7ee] dark:bg-[#0d3b22] border border-[#c7e8bd] dark:border-emerald-600/35 text-[#074d1b] dark:text-[#4ade80] flex items-center justify-center shrink-0">
+                            {cardIcon}
+                          </div>
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            <div className="flex items-center gap-0.5 text-[#f59e0b] shrink-0">
+                              {[...Array(rev.rating)].map((_, idx) => (
+                                <Star key={idx} className="w-3.5 h-3.5 fill-current" />
+                              ))}
                             </div>
-
-                            {/* Center Review Content */}
-                            <div className="space-y-1.5 my-auto">
-                              <h3 className="font-display font-extrabold text-[15px] sm:text-base text-white truncate">
-                                {rev.authorName}
-                              </h3>
-                              <p className="text-xs text-gray-200/95 leading-relaxed line-clamp-3">
-                                &ldquo;{rev.comment}&rdquo;
-                              </p>
-                              {product && (
-                                <p className="text-[11px] font-bold text-[#4ade80] truncate">
-                                  Product: {product.name}
-                                </p>
-                              )}
-                            </div>
-
-                            {/* Bottom View Product Action */}
-                            {product && (
-                              <div>
-                                <button
-                                  type="button"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    onOpenProduct(product);
-                                  }}
-                                  className="px-4 py-2 rounded-lg bg-white hover:bg-[#facc15] text-[#052e16] text-xs font-extrabold inline-flex items-center gap-1.5 shadow-xs transition-colors cursor-pointer"
-                                >
-                                  <span>View Product</span>
-                                  <ArrowRight className="w-3.5 h-3.5" />
-                                </button>
-                              </div>
+                            {rev.verified !== false && (
+                              <span className="px-2 py-0.5 rounded-full bg-[#eef7ee] dark:bg-[#0d3b22] border border-[#b5dcb0] dark:border-[#4ade80]/40 text-[#074d1b] dark:text-[#86efac] text-[9.5px] font-bold whitespace-nowrap">
+                                Verified
+                              </span>
                             )}
-                          </motion.div>
-                        ) : (
-                          <div className="flex flex-col justify-between h-full gap-4">
-                            <div className="w-9 h-9 rounded-lg border border-gray-200 dark:border-emerald-800 bg-[#f8faf8] dark:bg-[#0e1b14] text-[#074d1b] dark:text-[#4ade80] flex items-center justify-center shrink-0">
-                              {cardIcon}
-                            </div>
+                          </div>
+                        </div>
 
-                            <div className="space-y-1 mt-auto min-w-0">
-                              <div className="flex items-center gap-0.5 text-[#f59e0b]">
-                                {[...Array(rev.rating)].map((_, idx) => (
-                                  <Star key={idx} className="w-3.5 h-3.5 fill-current" />
-                                ))}
-                              </div>
-                              <h3 className="font-display font-bold text-[13px] text-gray-900 dark:text-white truncate">
-                                {rev.authorName}
-                              </h3>
-                              {product && (
-                                <p className="text-[11px] text-gray-500 dark:text-emerald-200/75 truncate">
-                                  {product.name}
-                                </p>
-                              )}
-                            </div>
+                        {/* Middle Review Content */}
+                        <div className="space-y-1.5 my-auto min-w-0">
+                          <h3 className="font-display font-extrabold text-[14px] text-gray-900 dark:text-white truncate">
+                            {rev.authorName}
+                          </h3>
+                          <p className="text-xs text-gray-600 dark:text-gray-200/90 leading-relaxed line-clamp-3">
+                            &ldquo;{rev.comment}&rdquo;
+                          </p>
+                          {product && (
+                            <p className="text-[11px] font-semibold text-[#197254] dark:text-[#4ade80] truncate">
+                              Product: {product.name}
+                            </p>
+                          )}
+                        </div>
+
+                        {/* Bottom Action */}
+                        {product && (
+                          <div className="pt-1">
+                            <button
+                              type="button"
+                              onClick={() => onOpenProduct(product)}
+                              className="px-3 py-1.5 rounded-lg bg-[#074d1b] hover:bg-[#053b14] text-white text-[11px] font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                            >
+                              <span>View Product</span>
+                              <ArrowRight className="w-3 h-3" />
+                            </button>
                           </div>
                         )}
-                      </div>
-                    );
-                  })}
-                </div>
-              );
-            })}
+                      </article>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            {totalDots > 1 && (
+              <div className="flex items-center justify-center gap-1.5 pt-0.5">
+                {Array.from({ length: totalDots }, (_, idx) => {
+                  const isActive = idx === currentIndex;
+                  return (
+                    <button
+                      key={`rev-dot-${idx}`}
+                      type="button"
+                      onClick={() => handleGoTo(idx)}
+                      aria-label={`Go to review slide ${idx + 1}`}
+                      className={`h-2 rounded-full transition-all duration-300 cursor-pointer ${
+                        isActive
+                          ? 'w-6 bg-[#074d1b] dark:bg-[#facc15]'
+                          : 'w-2 bg-gray-300 dark:bg-emerald-900 hover:bg-[#74b66c]'
+                      }`}
+                    />
+                  );
+                })}
+              </div>
+            )}
           </div>
         )}
       </div>

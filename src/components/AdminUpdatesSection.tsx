@@ -12,7 +12,7 @@ import {
   Trash2,
   Users,
 } from 'lucide-react';
-import { AppUpdateRecord, CURRENT_APP_VERSION } from '../version';
+import { AppUpdateRecord, CURRENT_APP_VERSION, bumpPatchVersion, compareVersions } from '../version';
 
 interface PushStatsResponse {
   totalActiveSubscribers: number;
@@ -64,7 +64,8 @@ export const AdminUpdatesSection: React.FC<AdminUpdatesSectionProps> = ({
   } | null>(null);
 
   const [title, setTitle] = useState('');
-  const [version, setVersion] = useState('1.1.0');
+  const [liveVersion, setLiveVersion] = useState(CURRENT_APP_VERSION);
+  const [version, setVersion] = useState(() => bumpPatchVersion(CURRENT_APP_VERSION));
   const [description, setDescription] = useState('');
   const [releaseNotes, setReleaseNotes] = useState('');
   const [targetUrl, setTargetUrl] = useState('/updates');
@@ -80,7 +81,7 @@ export const AdminUpdatesSection: React.FC<AdminUpdatesSectionProps> = ({
     setLoading(true);
     setErrorMsg(null);
     try {
-      const [updRes, statsRes] = await Promise.all([
+      const [updRes, statsRes, verRes] = await Promise.all([
         fetch('/api/admin/updates', {
           headers: buildAuthHeaders(),
           cache: 'no-store',
@@ -89,15 +90,33 @@ export const AdminUpdatesSection: React.FC<AdminUpdatesSectionProps> = ({
           headers: buildAuthHeaders(),
           cache: 'no-store',
         }),
+        fetch('/api/version', { cache: 'no-store' }),
       ]);
+
+      let bestLive = CURRENT_APP_VERSION;
+      if (verRes.ok) {
+        const vData = (await verRes.json()) as { version?: string; nextVersion?: string };
+        if (vData.version && compareVersions(vData.version, bestLive) > 0) {
+          bestLive = vData.version;
+        }
+      }
 
       if (updRes.ok) {
         const data = (await updRes.json()) as { updates?: AppUpdateRecord[] };
-        setUpdates(Array.isArray(data.updates) ? data.updates : []);
+        const list = Array.isArray(data.updates) ? data.updates : [];
+        setUpdates(list);
+        for (const u of list) {
+          if (u.version && compareVersions(u.version, bestLive) > 0) {
+            bestLive = u.version;
+          }
+        }
       } else {
         const body = (await updRes.json().catch(() => ({}))) as { error?: string };
         setErrorMsg(body.error || 'Could not load updates history. Please sign in as admin.');
       }
+
+      setLiveVersion(bestLive);
+      setVersion(bumpPatchVersion(bestLive));
 
       if (statsRes.ok) {
         const data = (await statsRes.json()) as PushStatsResponse;
@@ -119,8 +138,8 @@ export const AdminUpdatesSection: React.FC<AdminUpdatesSectionProps> = ({
     setErrorMsg(null);
     setDeliverySummary(null);
 
-    if (!title.trim() || !version.trim() || !description.trim()) {
-      setErrorMsg('Please fill in Title, Version Number, and Description.');
+    if (!title.trim() || !description.trim()) {
+      setErrorMsg('Please fill in Title and Description. Version updates automatically.');
       return;
     }
 
@@ -132,6 +151,7 @@ export const AdminUpdatesSection: React.FC<AdminUpdatesSectionProps> = ({
         body: JSON.stringify({
           title: title.trim(),
           version: version.trim(),
+          autoBump: true,
           description: description.trim(),
           releaseNotes: releaseNotes.trim(),
           targetUrl: targetUrl.trim() || '/updates',
@@ -141,6 +161,8 @@ export const AdminUpdatesSection: React.FC<AdminUpdatesSectionProps> = ({
       const body = (await res.json().catch(() => ({}))) as {
         error?: string;
         update?: AppUpdateRecord;
+        currentVersion?: string;
+        nextVersion?: string;
         pushDelivery?: {
           sent: number;
           failed: number;
@@ -154,28 +176,29 @@ export const AdminUpdatesSection: React.FC<AdminUpdatesSectionProps> = ({
         return;
       }
 
+      const publishedVersion = body.currentVersion || body.update?.version || version.trim();
+      const nextAutoVersion = body.nextVersion || bumpPatchVersion(publishedVersion);
+
       if (body.update) {
         setUpdates((prev) => [body.update!, ...prev]);
       }
       if (body.pushDelivery) {
         setDeliverySummary({
-          version: version.trim(),
+          version: publishedVersion,
           ...body.pushDelivery,
         });
       }
 
+      setLiveVersion(publishedVersion);
+      setVersion(nextAutoVersion);
+
       onNotify(
-        `Update v${version.trim()} published! Push sent to ${body.pushDelivery?.sent ?? 0} device(s).`
+        `Update v${publishedVersion} published! Next auto version: v${nextAutoVersion}. Push sent to ${body.pushDelivery?.sent ?? 0} device(s).`
       );
 
       setTitle('');
       setDescription('');
       setReleaseNotes('');
-      // Suggest next patch version
-      const parts = version.trim().replace(/^v/i, '').split('.').map((n) => Number.parseInt(n, 10));
-      if (parts.length === 3 && parts.every(Number.isFinite)) {
-        setVersion(`${parts[0]}.${parts[1]}.${parts[2] + 1}`);
-      }
       void loadData();
     } catch {
       setErrorMsg('Failed to reach server while publishing update.');
@@ -263,7 +286,10 @@ export const AdminUpdatesSection: React.FC<AdminUpdatesSectionProps> = ({
             Latest Live Version
           </p>
           <p className="font-display font-extrabold text-2xl text-[#054223] dark:text-white mt-1 tabular-nums">
-            v{updates[0]?.version || CURRENT_APP_VERSION}
+            v{liveVersion}
+          </p>
+          <p className="text-[10.5px] font-semibold text-emerald-700 dark:text-emerald-300 mt-0.5 tabular-nums">
+            Next Auto: v{bumpPatchVersion(liveVersion)}
           </p>
         </div>
         <div className="rounded-2xl bg-white dark:bg-[#13241b] border border-emerald-100 dark:border-emerald-900 p-4 shadow-2xs">
