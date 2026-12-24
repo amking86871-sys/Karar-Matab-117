@@ -146,6 +146,8 @@ export interface CustomHomepageSection {
 export interface StoreConfig {
   storeName: string;
   announcementText: string;
+  topMarqueeText?: string;
+  topMarqueeEnabled?: boolean;
   currency: 'PKR' | 'USD' | 'AED';
   taxRatePercent: number;
   freeDeliveryThreshold: number;
@@ -215,6 +217,8 @@ export const DEFAULT_DEAL_MEDIA_ITEMS: DealMediaItem[] = [
 export const DEFAULT_STORE_CONFIG: StoreConfig = {
   storeName: 'Karar Matab',
   announcementText: 'Free Delivery Over Rs. 2000 | 100% Pure Unani Herbal Care',
+  topMarqueeText: "🎉 CONGRATULATIONS! WE'RE NOW OFFERING FREE DELIVERY 🚚",
+  topMarqueeEnabled: true,
   currency: 'PKR',
   taxRatePercent: 0,
   freeDeliveryThreshold: 2000,

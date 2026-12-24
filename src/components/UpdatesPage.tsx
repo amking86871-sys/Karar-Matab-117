@@ -105,7 +105,7 @@ export const UpdatesPage: React.FC<UpdatesPageProps> = ({
     <main className="flex-1 bg-[#f2f8f3] dark:bg-[#0b1610] py-8 px-4 relative overflow-hidden">
       <AmbientBotanicalBackdrop variant="soft" />
 
-      <div className="max-w-[920px] mx-auto relative z-10 space-y-6">
+      <div className="w-full relative z-10 space-y-6">
         {/* Back Button & Title */}
         <div className="flex flex-wrap items-center justify-between gap-3">
           <button

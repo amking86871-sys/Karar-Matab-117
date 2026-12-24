@@ -13,6 +13,7 @@ import {
   EyeOff,
   Film,
   Filter,
+  Globe,
   Image as ImageIcon,
   Layers,
   LayoutGrid,
@@ -61,6 +62,7 @@ import { ThermalReceiptPrinter } from './ThermalReceiptPrinter';
 import { SendAnimatedButton } from './SendAnimatedButton';
 import { GoldCoinEmblem } from './DailyRewardCoinsModal';
 import { AdminUpdatesSection } from './AdminUpdatesSection';
+import { AdminWooCommerceSection } from './AdminWooCommerceSection';
 import { supabase } from '../lib/supabase';
 import {
   CategoryRecord,
@@ -349,6 +351,7 @@ export function AdminDashboardPage({
     | 'blogs'
     | 'dealsMedia'
     | 'sections'
+    | 'woocommerce'
     | 'updates'
     | 'homepage'
   >('overview');
@@ -1733,7 +1736,7 @@ export function AdminDashboardPage({
     <main className="flex-1 min-h-screen bg-[#f5f7f5] dark:bg-[#0b1610] pb-10">
       {/* Top Bar */}
       <div className="bg-[#043c22] text-white py-5 border-b border-emerald-900">
-        <div className="max-w-[1100px] mx-auto px-4 flex flex-wrap items-center justify-between gap-4">
+        <div className="w-full px-4 sm:px-6 lg:px-8 xl:px-10 flex flex-wrap items-center justify-between gap-4">
           <div>
             <p className="text-[11px] font-bold uppercase tracking-wider text-[#facc15]">
               Store Operations · {adminUser.email}
@@ -1787,7 +1790,7 @@ export function AdminDashboardPage({
 
       {/* 10 Navigation Tabs */}
       <div className="bg-white dark:bg-[#102017] border-b border-gray-200 dark:border-emerald-900 sticky top-0 z-30 shadow-2xs">
-        <div className="max-w-[1100px] mx-auto px-4 flex flex-wrap gap-1.5 py-2 overflow-x-auto">
+        <div className="w-full px-4 sm:px-6 lg:px-8 xl:px-10 flex flex-wrap gap-1.5 py-2 overflow-x-auto">
           {[
             { id: 'overview' as const, label: 'Overview', icon: <BarChart3 className="w-3.5 h-3.5" /> },
             { id: 'products' as const, label: `Products (${catalog.length})`, icon: <Package className="w-3.5 h-3.5" /> },
@@ -1801,6 +1804,7 @@ export function AdminDashboardPage({
             { id: 'blogs' as const, label: `Blogs (${blogs?.length || 4})`, icon: <BookOpen className="w-3.5 h-3.5" /> },
             { id: 'dealsMedia' as const, label: `Videos & Images (${(configDraft.dealMediaItems || DEFAULT_DEAL_MEDIA_ITEMS).length})`, icon: <Film className="w-3.5 h-3.5" /> },
             { id: 'sections' as const, label: `Sections (${SECTION_LABELS.length + (configDraft.customSections?.length || 0)})`, icon: <LayoutGrid className="w-3.5 h-3.5" /> },
+            { id: 'woocommerce' as const, label: 'WooCommerce', icon: <Globe className="w-3.5 h-3.5" /> },
             { id: 'updates' as const, label: 'App Updates & Notifications', icon: <BellRing className="w-3.5 h-3.5" /> },
             { id: 'homepage' as const, label: 'Store Settings', icon: <Settings className="w-3.5 h-3.5" /> },
           ].map((tab) => (
@@ -1821,7 +1825,7 @@ export function AdminDashboardPage({
         </div>
       </div>
 
-      <div className="max-w-[1100px] mx-auto px-4 pt-6 space-y-6">
+      <div className="w-full px-4 sm:px-6 lg:px-8 xl:px-10 pt-6 space-y-6">
         {adminErrorBanner && (
           <div className="p-3.5 rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 text-xs text-red-700 dark:text-red-300 flex items-center justify-between gap-2 font-medium">
             <span>{adminErrorBanner}</span>
@@ -2481,6 +2485,12 @@ export function AdminDashboardPage({
                   <option value="Dispatched">Dispatched</option>
                   <option value="Delivered">Delivered</option>
                   <option value="Cancelled">Cancelled</option>
+                  <option value="Pending payment">Pending payment</option>
+                  <option value="Processing">Processing</option>
+                  <option value="On hold">On hold</option>
+                  <option value="Completed">Completed</option>
+                  <option value="Refunded">Refunded</option>
+                  <option value="Failed">Failed</option>
                 </select>
               </div>
             </div>
@@ -2544,6 +2554,12 @@ export function AdminDashboardPage({
                           <option value="Dispatched">Dispatched</option>
                           <option value="Delivered">Delivered</option>
                           <option value="Cancelled">Cancelled</option>
+                          <option value="Pending payment">Pending payment</option>
+                          <option value="Processing">Processing</option>
+                          <option value="On hold">On hold</option>
+                          <option value="Completed">Completed</option>
+                          <option value="Refunded">Refunded</option>
+                          <option value="Failed">Failed</option>
                         </select>
                         {!ord.awaitingConfirmation && (
                           <button
@@ -4188,6 +4204,61 @@ export function AdminDashboardPage({
                 />
               </div>
 
+              <div className="p-3.5 rounded-xl bg-emerald-50/60 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-900 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label className="font-bold text-xs text-[#054223] dark:text-emerald-200">
+                    Scrolling Top Marquee Text (White Strip)
+                  </label>
+                  <label className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-gray-700 dark:text-gray-200 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={configDraft.topMarqueeEnabled !== false}
+                      onChange={(e) =>
+                        setConfigDraft({ ...configDraft, topMarqueeEnabled: e.target.checked })
+                      }
+                      className="rounded text-[#074d1b]"
+                    />
+                    <span>Show Scrolling Strip</span>
+                  </label>
+                </div>
+                <div className="flex flex-wrap sm:flex-nowrap items-center gap-2">
+                  <input
+                    value={
+                      configDraft.topMarqueeText ??
+                      "🎉 CONGRATULATIONS! WE'RE NOW OFFERING FREE DELIVERY 🚚"
+                    }
+                    maxLength={240}
+                    onChange={(e) =>
+                      setConfigDraft({ ...configDraft, topMarqueeText: e.target.value })
+                    }
+                    placeholder="e.g. 🎉 EID SALE — FLAT 25% OFF & FREE DELIVERY 🚚"
+                    className="flex-1 px-3 py-2 text-xs border rounded-lg bg-white dark:bg-[#0c1811] dark:border-emerald-800"
+                  />
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setConfigDraft({
+                        ...configDraft,
+                        topMarqueeText:
+                          "🎉 CONGRATULATIONS! WE'RE NOW OFFERING FREE DELIVERY 🚚",
+                        topMarqueeEnabled: true,
+                      })
+                    }
+                    className="px-3 py-2 rounded-lg border border-emerald-300 dark:border-emerald-800 bg-white dark:bg-[#102017] text-[11px] font-bold text-[#074d1b] dark:text-emerald-300 hover:bg-emerald-50 cursor-pointer shrink-0"
+                  >
+                    Reset Default
+                  </button>
+                </div>
+                <p className="text-[11px] text-gray-600 dark:text-gray-400">
+                  Preview:{' '}
+                  <span className="font-extrabold uppercase tracking-wide text-[#054223] dark:text-emerald-300">
+                    {(configDraft.topMarqueeText ??
+                      "🎉 CONGRATULATIONS! WE'RE NOW OFFERING FREE DELIVERY 🚚").trim() || '(Hidden)'}
+                  </span>{' '}
+                  — Click <strong>Save Settings</strong> to apply live on the storefront.
+                </p>
+              </div>
+
               <div className="pt-2 border-t border-gray-100 dark:border-emerald-900/70">
                 <label className="block font-bold mb-1.5 text-xs">Flash Sale Countdown Timer End</label>
                 <div className="flex flex-wrap items-center gap-2">
@@ -4270,6 +4341,16 @@ export function AdminDashboardPage({
               </div>
             </div>
           </div>
+        )}
+
+        {/* TAB: WOOCOMMERCE */}
+        {activeTab === 'woocommerce' && (
+          <AdminWooCommerceSection
+            authToken={authToken}
+            orders={adminOrders}
+            onNotify={onNotify}
+            onRefreshAdminData={() => void loadAdminData()}
+          />
         )}
 
         {/* TAB: APP UPDATES & PUSH NOTIFICATIONS */}

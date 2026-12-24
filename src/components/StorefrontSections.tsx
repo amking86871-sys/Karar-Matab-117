@@ -39,6 +39,7 @@ import {
 } from './MotionPrimitives';
 import type { FlightSourceRect } from './FlyingProductOverlay';
 import { SendAnimatedButton } from './SendAnimatedButton';
+import { StoreProductCard } from './StoreProductCard';
 
 /* -------------------------------------------------------------------------- */
 /*                          LIVE FLASH SALE COUNTDOWN                         */
@@ -121,7 +122,7 @@ export function FlashSaleCountdownBar({
         aria-hidden="true"
         className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_top,rgba(250,204,21,0.12),transparent_65%)]"
       />
-      <div className="max-w-[980px] mx-auto px-4 relative z-10 flex flex-wrap items-center justify-between gap-4">
+      <div className="w-full px-4 sm:px-6 lg:px-8 xl:px-10 relative z-10 flex flex-wrap items-center justify-between gap-4">
         <div className="flex items-center gap-3">
           <div className="relative w-10 h-10 rounded-xl bg-gradient-to-br from-[#ef4444] to-[#b91c1c] text-white flex items-center justify-center shrink-0 shadow-[0_0_16px_rgba(239,68,68,0.45)] border border-red-300/30">
             <Flame className="w-5 h-5" />
@@ -229,7 +230,7 @@ export function ProductShowcaseSection({
 
   return (
     <ScrollRevealSection id={id} className={`${bgClass} scroll-mt-20 py-6 border-b border-gray-100 dark:border-emerald-950/60`}>
-      <div className="max-w-[980px] mx-auto px-4">
+      <div className="w-full px-4 sm:px-6 lg:px-8 xl:px-10">
         <div className="flex items-center justify-center gap-3 sm:gap-4 mb-5">
           <motion.div
             aria-hidden="true"
@@ -267,83 +268,17 @@ export function ProductShowcaseSection({
           </motion.div>
         </div>
 
-        <StaggerGrid className="grid grid-cols-2 sm:grid-cols-4 gap-3.5" stagger={0.05}>
-          {products.slice(0, 4).map((product) => {
-            const discountPct =
-              product.originalPrice && product.originalPrice > product.price
-                ? Math.round(((product.originalPrice - product.price) / product.originalPrice) * 100)
-                : 0;
-            return (
-              <StaggerItem key={`${id}-${product.id}`}>
-                <div className="herbal-card-hover relative bg-white dark:bg-[#13241b] rounded-xl border border-gray-200 dark:border-emerald-900/70 hover:border-[#074d1b] p-3 pt-7 flex flex-col justify-between shadow-2xs h-full">
-                  {(product.badge || discountPct > 0) && (
-                    <span className="absolute top-2 left-2 bg-[#e61610] text-white text-[9px] font-bold px-2 py-0.5 rounded-full leading-none z-10">
-                      {discountPct > 0 ? `-${discountPct}%` : product.badge}
-                    </span>
-                  )}
-
-                  <button
-                    type="button"
-                    onClick={() => onOpenProduct(product)}
-                    className="text-left cursor-pointer group"
-                  >
-                    <div className="h-28 rounded-lg bg-[#fafafa] dark:bg-[#0c1811] border border-gray-100 dark:border-emerald-950 p-2 flex items-center justify-center mb-2.5 overflow-hidden">
-                      <AnimatedImageReveal
-                        src={product.image}
-                        alt={product.name}
-                        className="max-h-24 object-contain group-hover:scale-108 transition-transform duration-300"
-                      />
-                    </div>
-                    <p className="text-[10.5px] font-semibold text-[#197254] dark:text-emerald-400 truncate">
-                      {product.brand || product.category}
-                    </p>
-                    <h3 className="text-xs sm:text-[13px] font-bold text-gray-900 dark:text-gray-100 leading-snug mt-0.5 line-clamp-1 group-hover:text-[#074d1b] dark:group-hover:text-[#facc15] transition-colors">
-                      {product.name}
-                    </h3>
-                    <div className="flex items-center gap-1 mt-1 text-[10.5px] text-gray-500 dark:text-gray-400">
-                      <Star className="w-3 h-3 fill-[#f59e0b] text-[#f59e0b]" />
-                      <span className="font-semibold text-gray-800 dark:text-gray-200 tabular-nums">
-                        {(product.rating || 4.8).toFixed(1)}
-                      </span>
-                      {typeof product.stock === 'number' && product.stock <= (product.lowStockThreshold ?? 5) && (
-                        <span className="ml-auto text-[10px] font-bold text-amber-600 dark:text-amber-400">
-                          Low Stock ({product.stock})
-                        </span>
-                      )}
-                    </div>
-                  </button>
-
-                  <div className="mt-2.5 pt-2 border-t border-gray-100 dark:border-emerald-900/60">
-                    <div className="flex items-baseline gap-1.5 mb-2 tabular-nums">
-                      <span className="text-sm font-extrabold text-[#054223] dark:text-emerald-300">
-                        {formatStorePrice(product.price, currency)}
-                      </span>
-                      {product.originalPrice && (
-                        <span className="text-[11px] text-gray-400 line-through">
-                          {formatStorePrice(product.originalPrice, currency)}
-                        </span>
-                      )}
-                    </div>
-                    <motion.button
-                      whileHover={{ scale: 1.02 }}
-                      whileTap={{ scale: 0.96 }}
-                      type="button"
-                      onClick={(e) => {
-                        const cardEl = e.currentTarget.closest('.herbal-card-hover');
-                        const imgBox = cardEl?.querySelector('img') || cardEl || e.currentTarget;
-                        const r = imgBox.getBoundingClientRect();
-                        onAddToCart(product, { left: r.left, top: r.top, width: r.width, height: r.height });
-                      }}
-                      className="btn-sheen w-full bg-[#074d1b] hover:bg-[#053b14] text-white text-[11px] font-bold py-1.5 rounded-md flex items-center justify-center gap-1.5 cursor-pointer"
-                    >
-                      <ShoppingCart className="w-3.5 h-3.5" />
-                      <span>{t.addToCart}</span>
-                    </motion.button>
-                  </div>
-                </div>
-              </StaggerItem>
-            );
-          })}
+        <StaggerGrid className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4" stagger={0.05}>
+          {products.slice(0, 4).map((product) => (
+            <StaggerItem key={`${id}-${product.id}`}>
+              <StoreProductCard
+                product={product}
+                currency={currency}
+                onOpenProduct={onOpenProduct}
+                onAddToCart={onAddToCart}
+              />
+            </StaggerItem>
+          ))}
         </StaggerGrid>
       </div>
     </ScrollRevealSection>
@@ -435,7 +370,7 @@ export function AiRecommendedSection({
       className="relative overflow-hidden bg-gradient-to-br from-[#eef8eb] via-[#f7fbf4] to-[#fef4d0]/70 dark:from-[#0a1911] dark:via-[#0e2217] dark:to-[#13261b] py-7 border-y border-[#c7e8bd] dark:border-emerald-900/60"
     >
       <AmbientBotanicalBackdrop variant="soft" />
-      <div className="max-w-[980px] mx-auto px-4 relative z-10 space-y-4">
+      <div className="w-full px-4 sm:px-6 lg:px-8 xl:px-10 relative z-10 space-y-4">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
           <div>
             <span className="inline-flex items-center gap-1.5 text-[10.5px] font-extrabold uppercase tracking-wider text-[#074d1b] dark:text-[#facc15] bg-white dark:bg-[#054223] border border-[#c7e8bd] dark:border-emerald-800 px-2.5 py-1 rounded-full">
@@ -575,7 +510,7 @@ export function TopBrandsSection({
   const t = getTranslations(lang);
   return (
     <ScrollRevealSection className="bg-white dark:bg-[#0e1b14] py-6 border-b border-gray-100 dark:border-emerald-950/60">
-      <div className="max-w-[980px] mx-auto px-4">
+      <div className="w-full px-4 sm:px-6 lg:px-8 xl:px-10">
         <h2 className="section-heading-lines font-display font-bold text-[17px] text-gray-900 dark:text-gray-100 text-center mb-4">
           <MaskedTextReveal>{t.topBrandsTitle}</MaskedTextReveal>
         </h2>
@@ -685,7 +620,7 @@ export function CustomerReviewsSection({
 
   return (
     <ScrollRevealSection id="customer-reviews" className="bg-[#f4f6f5] dark:bg-[#0b1610] py-6">
-      <div className="max-w-[980px] mx-auto px-4">
+      <div className="w-full px-4 sm:px-6 lg:px-8 xl:px-10">
         <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
           <h2 className="section-heading-lines font-display font-bold text-[17px] text-gray-900 dark:text-gray-100">
             <MaskedTextReveal>{t.customerReviewsTitle}</MaskedTextReveal>
@@ -990,7 +925,7 @@ export function SocialShowcaseSection({
 
   return (
     <ScrollRevealSection className="bg-white dark:bg-[#0e1b14] py-6">
-      <div className="max-w-[980px] mx-auto px-4">
+      <div className="w-full px-4 sm:px-6 lg:px-8 xl:px-10">
         <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
           <h2 className="font-display font-bold text-[17px] text-gray-900 dark:text-gray-100 flex items-center gap-2">
             <Instagram className="w-4 h-4 text-[#074d1b] dark:text-[#facc15]" />

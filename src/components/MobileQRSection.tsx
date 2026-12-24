@@ -64,7 +64,7 @@ export const MobileQRSection: React.FC = () => {
       id="mobile-qr-access"
       className="bg-white dark:bg-[#0e1b14] py-10 border-t border-gray-100 dark:border-emerald-950/60"
     >
-      <div className="max-w-[980px] mx-auto px-4 text-center">
+      <div className="w-full px-4 sm:px-6 lg:px-8 xl:px-10 text-center">
         <h2 className="font-display font-extrabold text-[19px] sm:text-[21px] text-gray-900 dark:text-white tracking-tight">
           Open Karar Matab on Any Phone
         </h2>

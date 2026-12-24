@@ -263,17 +263,26 @@ export function MaskedTextReveal({
   delay?: number;
 }) {
   return (
-    <span className={`block overflow-hidden ${className}`}>
+    <motion.span
+      initial="hidden"
+      whileInView="visible"
+      viewport={{ once: true, amount: 'some' }}
+      className={`inline-block overflow-hidden align-bottom px-1 ${className}`}
+    >
       <motion.span
-        initial={{ y: '105%', opacity: 0 }}
-        whileInView={{ y: '0%', opacity: 1 }}
-        viewport={{ once: true, amount: 0.3 }}
-        transition={{ duration: 0.56, delay, ease: EASE_PREMIUM }}
+        variants={{
+          hidden: { y: '100%', opacity: 0 },
+          visible: {
+            y: '0%',
+            opacity: 1,
+            transition: { duration: 0.5, delay, ease: EASE_PREMIUM },
+          },
+        }}
         className="block"
       >
         {children}
       </motion.span>
-    </span>
+    </motion.span>
   );
 }
 

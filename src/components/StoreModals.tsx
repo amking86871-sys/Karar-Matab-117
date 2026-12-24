@@ -84,7 +84,18 @@ export interface PlacedOrder {
   courierPartner?: string;
   notes?: string;
   awaitingConfirmation?: boolean;
-  status: 'Confirmed' | 'Preparing Herbal Pack' | 'Dispatched' | 'Delivered' | 'Cancelled';
+  status:
+    | 'Confirmed'
+    | 'Preparing Herbal Pack'
+    | 'Dispatched'
+    | 'Delivered'
+    | 'Cancelled'
+    | 'Pending payment'
+    | 'Processing'
+    | 'On hold'
+    | 'Completed'
+    | 'Refunded'
+    | 'Failed';
 }
 
 export interface OnlineOrderContext {

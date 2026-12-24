@@ -18,6 +18,7 @@ import {
   DEFAULT_STORE_CONFIG,
 } from './src/data/products.ts';
 import type { Product, StoreConfig } from './src/data/products.ts';
+import { registerWooCommerceRoutes, WC_STATUS_LIST } from './server-woocommerce.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -1206,7 +1207,16 @@ async function startServer() {
       }
     }
   );
-  app.use(express.json({ limit: '4mb' }));
+  app.use(
+    express.json({
+      limit: '4mb',
+      verify: (req: Request & { rawBody?: Buffer }, _res, buf) => {
+        if (req.originalUrl?.startsWith('/api/woocommerce/webhook')) {
+          req.rawBody = Buffer.from(buf);
+        }
+      },
+    })
+  );
 
   const orderStreamClients = new Set<Response>();
   const broadcastOrderEvent = (
@@ -1222,6 +1232,8 @@ async function startServer() {
       }
     }
   };
+
+  let wooController: ReturnType<typeof registerWooCommerceRoutes> | null = null;
 
   // Seed default admin credentials
   const salt = crypto.randomBytes(16).toString('hex');
@@ -1576,6 +1588,29 @@ async function startServer() {
     };
 
     broadcastOrderEvent('order:created', { order: createdOrder });
+    if (wooController) {
+      wooController.pushOrderToWooIfConfigured({
+        order_id: orderId,
+        customer_name: customerName,
+        email: createdOrder.email,
+        phone,
+        country: createdOrder.country,
+        city,
+        address,
+        postal_code: createdOrder.postalCode,
+        shipping_method: createdOrder.shippingMethod,
+        payment_method: createdOrder.paymentMethod,
+        subtotal: createdOrder.subtotal,
+        discount: createdOrder.discount,
+        tax: createdOrder.tax,
+        shipping_fee: createdOrder.shippingFee,
+        total: createdOrder.total,
+        coupon_code: createdOrder.couponCode,
+        items_json: JSON.stringify(items),
+        status: createdOrder.status,
+        created_at: createdAt,
+      });
+    }
 
     // Award Owner Coin Vault bonus for confirmed orders (+10 Karar Coins per order)
     try {
@@ -1918,7 +1953,7 @@ async function startServer() {
   app.patch('/api/admin/orders/:orderId', requireAdmin, (req: Request, res: Response) => {
     const orderId = String(req.params.orderId || '').trim();
     const status = typeof req.body?.status === 'string' ? req.body.status.trim() : '';
-    const allowed = ['Confirmed', 'Preparing Herbal Pack', 'Dispatched', 'Delivered', 'Cancelled'];
+    const allowed: readonly string[] = WC_STATUS_LIST;
     if (!allowed.includes(status)) {
       return res.status(400).json({ error: 'Invalid order status.' });
     }
@@ -2090,6 +2125,14 @@ async function startServer() {
     const merged: StoreConfig = {
       ...current,
       ...incoming,
+      topMarqueeText:
+        typeof incoming.topMarqueeText === 'string'
+          ? incoming.topMarqueeText.trim().slice(0, 240)
+          : current.topMarqueeText,
+      topMarqueeEnabled:
+        typeof incoming.topMarqueeEnabled === 'boolean'
+          ? incoming.topMarqueeEnabled
+          : current.topMarqueeEnabled,
       taxRatePercent: Math.max(0, Math.min(35, Number(incoming.taxRatePercent ?? current.taxRatePercent))),
       freeDeliveryThreshold: Math.max(
         0,
@@ -2920,6 +2963,16 @@ ${JSON.stringify(prioritizedCatalog)}`;
       }
     }
     return res.json({ ok: true });
+  });
+
+  wooController = registerWooCommerceRoutes(app, {
+    db,
+    safeJsonParse,
+    rowToProduct,
+    upsertProductRow,
+    requireAdminStrict,
+    verifyAdminBearer,
+    broadcastOrderEvent,
   });
 
   const httpServer = http.createServer(app);

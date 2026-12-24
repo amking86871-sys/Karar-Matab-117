@@ -43,6 +43,7 @@ import {
 } from './MotionPrimitives';
 import type { FlightSourceRect } from './FlyingProductOverlay';
 import { VoiceAIHologramModal } from './VoiceAIHologramModal';
+import { StoreProductCard } from './StoreProductCard';
 
 export function rankSearchProducts(query: string, catalog: Product[] = ALL_PRODUCTS): Product[] {
   const q = query.trim().toLowerCase();
@@ -213,7 +214,7 @@ export function ProductDetailPage({
     <main className="flex-1 bg-white dark:bg-[#0b1610]">
       {/* Breadcrumb Strip */}
       <div className="bg-[#f4fbf1] dark:bg-[#0e1e15] border-b border-[#d6ebd0] dark:border-emerald-900/60 py-3">
-        <div className="max-w-[980px] mx-auto px-4 flex flex-wrap items-center justify-between gap-2 text-xs">
+        <div className="w-full px-4 sm:px-6 lg:px-8 xl:px-10 flex flex-wrap items-center justify-between gap-2 text-xs">
           <div className="flex items-center gap-2 text-gray-600 dark:text-gray-300">
             <button
               type="button"
@@ -250,7 +251,7 @@ export function ProductDetailPage({
       </div>
 
       {/* Main 2-Column Product Detail Module */}
-      <section className="max-w-[980px] mx-auto px-4 py-8 sm:py-10">
+      <section className="w-full px-4 sm:px-6 lg:px-8 xl:px-10 py-8 sm:py-10">
         <div className="grid grid-cols-1 md:grid-cols-2 gap-8 lg:gap-10 items-start">
           {/* Left: Product Image Gallery */}
           <motion.div
@@ -760,43 +761,12 @@ export function ProductDetailPage({
             <StaggerGrid className="grid grid-cols-2 md:grid-cols-4 gap-4" stagger={0.055}>
               {relatedProducts.map((rel) => (
                 <StaggerItem key={`rel-${rel.id}`}>
-                  <div className="herbal-card-hover rounded-xl border border-gray-200 dark:border-emerald-900/70 hover:border-[#074d1b]/60 bg-white dark:bg-[#13241b] p-3.5 flex flex-col justify-between h-full">
-                    <button
-                      type="button"
-                      onClick={() => onOpenProduct(rel)}
-                      className="text-left cursor-pointer group"
-                    >
-                      <div className="h-32 bg-[#fafafa] dark:bg-[#0b1610] rounded-lg border border-gray-100 dark:border-emerald-950 p-2 flex items-center justify-center mb-3 overflow-hidden">
-                        <AnimatedImageReveal
-                          src={rel.image}
-                          alt={rel.name}
-                          className="max-h-24 object-contain group-hover:scale-108 transition-transform duration-300"
-                        />
-                      </div>
-                      <p className="text-[11px] text-gray-500 dark:text-emerald-400 font-medium truncate">
-                        {rel.category}
-                      </p>
-                      <h3 className="text-xs sm:text-sm font-bold text-gray-900 dark:text-white leading-snug mt-0.5 line-clamp-2 group-hover:text-[#074d1b] dark:group-hover:text-[#facc15] transition-colors">
-                        {rel.name}
-                      </h3>
-                    </button>
-                    <div className="mt-3 pt-2 border-t border-gray-100 dark:border-emerald-900/60 flex items-center justify-between gap-2">
-                      <span className="text-sm font-extrabold text-[#054223] dark:text-emerald-300 tabular-nums">
-                        {formatStorePrice(rel.price, currency)}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          const imgEl = e.currentTarget.closest('.herbal-card-hover')?.querySelector('img') || e.currentTarget;
-                          const r = imgEl.getBoundingClientRect();
-                          onAddToCart(rel, 1, undefined, { left: r.left, top: r.top, width: r.width, height: r.height });
-                        }}
-                        className="btn-sheen px-2.5 py-1.5 rounded-lg bg-[#074d1b] hover:bg-[#053b14] text-white text-[11px] font-bold cursor-pointer"
-                      >
-                        Add
-                      </button>
-                    </div>
-                  </div>
+                  <StoreProductCard
+                    product={rel}
+                    currency={currency}
+                    onOpenProduct={onOpenProduct}
+                    onAddToCart={(p, r) => onAddToCart(p, 1, undefined, r)}
+                  />
                 </StaggerItem>
               ))}
             </StaggerGrid>
@@ -978,7 +948,7 @@ export function SearchResultsPage({
       {/* Header Banner */}
       <div className="relative overflow-hidden bg-[#f4fbf1] dark:bg-[#0e1e15] border-b border-[#d6ebd0] dark:border-emerald-900/60 py-6">
         <AmbientBotanicalBackdrop variant="soft" />
-        <div className="max-w-[980px] mx-auto px-4 space-y-4 relative z-10">
+        <div className="w-full px-4 sm:px-6 lg:px-8 xl:px-10 space-y-4 relative z-10">
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
             <div className="flex items-center gap-2 text-gray-600 dark:text-gray-300">
               <button
@@ -1096,7 +1066,7 @@ export function SearchResultsPage({
 
       {/* Filters Toolbar */}
       <div className="border-b border-gray-200 dark:border-emerald-900/60 bg-[#fafafa] dark:bg-[#0e1b14] py-3">
-        <div className="max-w-[980px] mx-auto px-4 flex flex-wrap items-center gap-2.5 text-xs">
+        <div className="w-full px-4 sm:px-6 lg:px-8 xl:px-10 flex flex-wrap items-center gap-2.5 text-xs">
           <span className="inline-flex items-center gap-1 font-bold text-[#054223] dark:text-[#facc15]">
             <SlidersHorizontal className="w-3.5 h-3.5" />
             Filters:
@@ -1195,7 +1165,7 @@ export function SearchResultsPage({
       </div>
 
       {/* Results Grid */}
-      <ScrollRevealSection className="max-w-[980px] mx-auto px-4 py-8">
+      <ScrollRevealSection className="w-full px-4 sm:px-6 lg:px-8 xl:px-10 py-8">
         {results.length === 0 ? (
           <div className="text-center py-14 px-4 rounded-2xl border border-gray-200 dark:border-emerald-900 bg-[#fafafa] dark:bg-[#13241b]">
             <div className="w-14 h-14 rounded-full bg-[#e8f5e3] text-[#074d1b] flex items-center justify-center mx-auto mb-4">
@@ -1230,93 +1200,18 @@ export function SearchResultsPage({
             className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-5"
             stagger={0.04}
           >
-            {results.map((product) => {
-              const isSaved = savedProductIds.includes(product.id);
-              return (
-                <StaggerItem key={`search-page-${product.id}`}>
-                  <div className="herbal-card-hover relative rounded-2xl border border-gray-200 dark:border-emerald-900/70 hover:border-[#074d1b]/60 bg-white dark:bg-[#13241b] p-4 flex flex-col justify-between h-full">
-                    {product.badge && (
-                      <span className="absolute top-3 left-3 bg-[#e61610] text-white text-[10px] font-bold px-2.5 py-0.5 rounded-md z-10">
-                        {product.badge}
-                      </span>
-                    )}
-
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        const imgEl = e.currentTarget.closest('.herbal-card-hover')?.querySelector('img') || e.currentTarget;
-                        const r = imgEl.getBoundingClientRect();
-                        onToggleSave(product, { left: r.left, top: r.top, width: r.width, height: r.height });
-                      }}
-                      aria-label={isSaved ? 'Remove from saved' : 'Save for later'}
-                      className={`absolute top-3 right-3 p-1.5 rounded-lg border transition-colors cursor-pointer z-10 ${
-                        isSaved
-                          ? 'border-[#dcb555] bg-[#faf6ec] text-[#dcb555]'
-                          : 'border-gray-200 dark:border-emerald-800 bg-white dark:bg-[#0b1610] text-gray-400 hover:text-[#074d1b]'
-                      }`}
-                    >
-                      <Bookmark className={`w-3.5 h-3.5 ${isSaved ? 'fill-current' : ''}`} />
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => onOpenProduct(product)}
-                      className="text-left cursor-pointer group"
-                    >
-                      <div className="h-40 rounded-xl bg-[#fafafa] dark:bg-[#0b1610] border border-gray-100 dark:border-emerald-950 p-3 flex items-center justify-center mb-3 overflow-hidden">
-                        <AnimatedImageReveal
-                          src={product.image}
-                          alt={product.name}
-                          className="max-h-32 object-contain group-hover:scale-108 transition-transform duration-300"
-                        />
-                      </div>
-                      <p className="text-[11px] font-semibold text-[#197254] dark:text-emerald-400 uppercase tracking-wide truncate">
-                        {product.category}
-                      </p>
-                      <h3 className="font-bold text-sm text-gray-900 dark:text-white leading-snug mt-0.5 line-clamp-2 group-hover:text-[#074d1b] dark:group-hover:text-[#facc15] transition-colors">
-                        {product.name}
-                      </h3>
-                      <p className="text-xs text-gray-600 dark:text-gray-300 mt-1.5 line-clamp-2">
-                        {product.description}
-                      </p>
-                    </button>
-
-                    <div className="mt-4 pt-3 border-t border-gray-100 dark:border-emerald-900/60 space-y-2.5">
-                      <div className="flex items-baseline gap-2 tabular-nums">
-                        <span className="text-base font-extrabold text-[#054223] dark:text-emerald-300">
-                          {formatStorePrice(product.price, currency)}
-                        </span>
-                        {product.originalPrice && (
-                          <span className="text-xs text-gray-400 line-through">
-                            {formatStorePrice(product.originalPrice, currency)}
-                          </span>
-                        )}
-                      </div>
-                      <div className="grid grid-cols-2 gap-2">
-                        <button
-                          type="button"
-                          onClick={() => onOpenProduct(product)}
-                          className="py-2 px-2.5 rounded-lg border border-[#074d1b] dark:border-emerald-700 text-[#074d1b] dark:text-emerald-200 hover:bg-[#f2faf4] dark:hover:bg-emerald-950 text-xs font-bold cursor-pointer"
-                        >
-                          View Page
-                        </button>
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            const imgEl = e.currentTarget.closest('.herbal-card-hover')?.querySelector('img') || e.currentTarget;
-                            const r = imgEl.getBoundingClientRect();
-                            onAddToCart(product, 1, undefined, { left: r.left, top: r.top, width: r.width, height: r.height });
-                          }}
-                          className="btn-sheen py-2 px-2.5 rounded-lg bg-[#074d1b] hover:bg-[#053b14] text-white text-xs font-bold cursor-pointer"
-                        >
-                          Add to Bag
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-                </StaggerItem>
-              );
-            })}
+            {results.map((product) => (
+              <StaggerItem key={`search-page-${product.id}`}>
+                <StoreProductCard
+                  product={product}
+                  currency={currency}
+                  isSaved={savedProductIds.includes(product.id)}
+                  onToggleSave={(p, r) => onToggleSave(p, r)}
+                  onOpenProduct={onOpenProduct}
+                  onAddToCart={(p, r) => onAddToCart(p, 1, undefined, r)}
+                />
+              </StaggerItem>
+            ))}
           </StaggerGrid>
         )}
       </ScrollRevealSection>

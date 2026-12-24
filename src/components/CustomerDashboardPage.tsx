@@ -143,7 +143,7 @@ export function CustomerDashboardPage({
   return (
     <main className="flex-1 bg-[#f5f7f5] dark:bg-[#0b1610] pb-10">
       <div className="bg-gradient-to-r from-[#043c22] via-[#074d1b] to-[#043c22] text-white py-6">
-        <div className="max-w-[980px] mx-auto px-4 flex flex-wrap items-center justify-between gap-4">
+        <div className="w-full px-4 sm:px-6 lg:px-8 xl:px-10 flex flex-wrap items-center justify-between gap-4">
           <div className="flex items-center gap-3">
             <div className="w-11 h-11 rounded-full bg-white/15 flex items-center justify-center">
               <UserCheck className="w-6 h-6 text-[#facc15]" />
@@ -189,7 +189,7 @@ export function CustomerDashboardPage({
       </div>
 
       <div className="bg-white dark:bg-[#102017] border-b border-gray-200 dark:border-emerald-900 sticky top-0 z-20 shadow-2xs">
-        <div className="max-w-[980px] mx-auto px-4 flex flex-wrap gap-2 py-2.5">
+        <div className="w-full px-4 sm:px-6 lg:px-8 xl:px-10 flex flex-wrap gap-2 py-2.5">
           {[
             { id: 'orders' as const, label: `My Orders (${orders.length})`, icon: <Package className="w-4 h-4" /> },
             { id: 'wishlist' as const, label: `Wishlist (${savedProducts.length})`, icon: <Bookmark className="w-4 h-4" /> },
@@ -213,7 +213,7 @@ export function CustomerDashboardPage({
         </div>
       </div>
 
-      <div className="max-w-[980px] mx-auto px-4 pt-6 space-y-6">
+      <div className="w-full px-4 sm:px-6 lg:px-8 xl:px-10 pt-6 space-y-6">
         {coinWallet && (
           <div className="bg-gradient-to-r from-[#fefce8] via-white to-[#f4fbf4] dark:from-[#13241b] dark:via-[#0e1b14] dark:to-[#1a2914] rounded-2xl border border-amber-300/80 dark:border-amber-700/60 p-4 sm:p-5 flex flex-wrap items-center justify-between gap-4 shadow-2xs">
             <div className="flex items-center gap-3.5 min-w-0">
