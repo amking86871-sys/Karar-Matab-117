@@ -1318,7 +1318,7 @@ export function SitePages({
                           ? `${matched.items[0].name}${matched.items.length > 1 ? ` + ${matched.items.length - 1} more` : ''}`
                           : `Herbal Order #${matched.orderId}`
                       }
-                      productImage={matched.items?.[0]?.image || catalog[0]?.image || '/images/logo-leaf.png'}
+                      productImage={matched.items?.[0]?.image || catalog[0]?.image || '/src/assets/images/logo_leaf_hd_1798270171724.jpg'}
                       updatedLabel={
                         matched.updatedAt
                           ? `Updated ${new Date(matched.updatedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
@@ -1435,7 +1435,7 @@ export function SitePages({
                       orderId="KM-3497"
                       brandLabel="Karar Matab"
                       productTitle={catalog[0]?.name || 'Pure Shilajit Resin, 30g'}
-                      productImage={catalog[0]?.image || '/images/logo-leaf.png'}
+                      productImage={catalog[0]?.image || '/src/assets/images/logo_leaf_hd_1798270171724.jpg'}
                       updatedLabel="Live tracking preview · Click steps or Track package"
                       liveStage={0}
                       courierName="TCS Courier"
@@ -1457,14 +1457,14 @@ export function SitePages({
                             id: catalog[0]?.id || 'shilajit',
                             name: catalog[0]?.name || 'Pure Shilajit Resin',
                             price: catalog[0]?.price || 1850,
-                            image: catalog[0]?.image || '/images/logo-leaf.png',
+                            image: catalog[0]?.image || '/src/assets/images/logo_leaf_hd_1798270171724.jpg',
                             quantity: 1,
                           },
                           {
                             id: catalog[1]?.id || 'capsule',
                             name: catalog[1]?.name || 'Herbal Vitality Pack',
                             price: catalog[1]?.price || 950,
-                            image: catalog[1]?.image || '/images/logo-leaf.png',
+                            image: catalog[1]?.image || '/src/assets/images/logo_leaf_hd_1798270171724.jpg',
                             quantity: 1,
                           },
                         ],
@@ -1812,7 +1812,7 @@ export function SitePages({
               </p>
             </div>
             <img
-              src="/images/logo-leaf.png"
+              src="/src/assets/images/logo_leaf_hd_1798270171724.jpg"
               alt="Karar Matab"
               className="hidden sm:block w-14 h-14 object-contain bg-white rounded-full p-2 shadow-md"
             />

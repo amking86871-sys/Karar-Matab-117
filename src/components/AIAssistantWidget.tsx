@@ -306,7 +306,7 @@ export const AIAssistantWidget: React.FC<AIAssistantWidgetProps> = ({
           >
             <span className="relative flex h-9 w-9 items-center justify-center rounded-full bg-white p-1 shadow-xs">
               <img
-                src="/images/logo-leaf.png"
+                src="/src/assets/images/logo_leaf_hd_1798270171724.jpg"
                 alt="Karar Matab AI Assistant"
                 className="w-full h-full object-contain"
               />
@@ -333,7 +333,7 @@ export const AIAssistantWidget: React.FC<AIAssistantWidgetProps> = ({
               <div className="flex items-center gap-2.5 min-w-0">
                 <div className="w-9 h-9 rounded-xl bg-white p-1 ring-1 ring-[#facc15]/80 flex items-center justify-center shrink-0 shadow-xs overflow-hidden">
                   <img
-                    src="/images/logo-leaf.png"
+                    src="/src/assets/images/logo_leaf_hd_1798270171724.jpg"
                     alt="Karar Matab Logo"
                     className="w-full h-full object-contain"
                   />

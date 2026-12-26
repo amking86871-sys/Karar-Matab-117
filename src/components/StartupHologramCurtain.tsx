@@ -258,7 +258,7 @@ export function StartupHologramCurtain() {
                 <div className="relative w-24 h-24 sm:w-28 sm:h-28 rounded-full p-[2.5px] bg-gradient-to-b from-[#7dd3fc] via-[#22c55e] to-[#054223] shadow-[0_0_40px_rgba(56,189,248,0.55)] overflow-hidden">
                   <div className="relative w-full h-full rounded-full bg-white flex items-center justify-center p-3 overflow-hidden">
                     <img
-                      src="/images/logo-leaf.png"
+                      src="/src/assets/images/logo_leaf_hd_1798270171724.jpg"
                       alt="Karar Matab Logo"
                       className="w-full h-full object-contain drop-shadow-[0_3px_10px_rgba(7,77,27,0.3)]"
                     />

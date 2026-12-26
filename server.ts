@@ -1208,10 +1208,26 @@ async function startServer() {
     }
   );
   app.use(
+    '/api/webhooks/woocommerce',
+    express.raw({ type: '*/*', limit: '2mb' }),
+    (err: { type?: string } | null, _req: Request, res: Response, next: express.NextFunction) => {
+      if (err && err.type === 'entity.too.large') {
+        return res.status(413).json({ error: 'Webhook payload exceeds 2 MB limit.' });
+      }
+      if (err) {
+        return res.status(400).json({ error: 'Could not read webhook request body.' });
+      }
+      return next();
+    }
+  );
+  app.use(
     express.json({
       limit: '4mb',
       verify: (req: Request & { rawBody?: Buffer }, _res, buf) => {
-        if (req.originalUrl?.startsWith('/api/woocommerce/webhook')) {
+        if (
+          req.originalUrl?.startsWith('/api/woocommerce/webhook') ||
+          req.originalUrl?.startsWith('/api/webhooks/woocommerce')
+        ) {
           req.rawBody = Buffer.from(buf);
         }
       },

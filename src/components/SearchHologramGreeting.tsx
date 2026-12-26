@@ -532,7 +532,7 @@ export function SearchHologramGreeting({
                 <div className="relative w-24 h-24 rounded-full p-[2.5px] bg-gradient-to-b from-sky-300 via-cyan-400 to-sky-700 shadow-[0_0_32px_rgba(56,189,248,0.75)]">
                   <div className="relative w-full h-full rounded-full bg-white flex items-center justify-center p-3 overflow-hidden">
                     <img
-                      src="/images/logo-leaf.png"
+                      src="/src/assets/images/logo_leaf_hd_1798270171724.jpg"
                       alt="Karar Matab Logo"
                       className="w-full h-full object-contain mix-blend-multiply drop-shadow-[0_3px_10px_rgba(7,77,27,0.35)]"
                     />

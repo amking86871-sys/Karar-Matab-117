@@ -449,7 +449,7 @@ export function AuthPortalPage({
           <div className="relative z-10">
             <div className="flex items-center gap-3.5 mb-8">
               <div className="w-12 h-12 rounded-full bg-white flex items-center justify-center p-1.5 shadow-lg shrink-0 overflow-hidden">
-                <img src="/images/logo-leaf.png" alt="Karar Matab Logo" className="w-full h-full object-contain rounded-full" />
+                <img src="/src/assets/images/logo_leaf_hd_1798270171724.jpg" alt="Karar Matab Logo" className="w-full h-full object-contain rounded-full" />
               </div>
               <div>
                 <h2 className="font-display font-black text-xl tracking-wide text-white">Karar Matab</h2>
@@ -530,7 +530,7 @@ export function AuthPortalPage({
           <div className="w-full max-w-sm mx-auto">
             <div className="text-center mb-6">
               <div className="w-14 h-14 rounded-full bg-[#f0f9f3] dark:bg-emerald-950/80 mx-auto flex items-center justify-center p-2 mb-3 shadow-inner border border-emerald-100 dark:border-emerald-900 overflow-hidden">
-                <img src="/images/logo-leaf.png" alt="Karar Matab" className="w-full h-full object-contain rounded-full" />
+                <img src="/src/assets/images/logo_leaf_hd_1798270171724.jpg" alt="Karar Matab" className="w-full h-full object-contain rounded-full" />
               </div>
               <h3 className="font-display font-black text-2xl text-gray-900 dark:text-white tracking-tight">Karar Matab</h3>
               <p className="text-xs font-semibold text-amber-600 dark:text-amber-400 uppercase tracking-wider mt-0.5">

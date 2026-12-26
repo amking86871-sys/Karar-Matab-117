@@ -190,7 +190,7 @@ export const DEFAULT_DEAL_MEDIA_ITEMS: DealMediaItem[] = [
     title: 'Pure Botanical Preparation',
     subtitle: 'Authentic slow-infused Unani herbs and natural extracts.',
     mediaType: 'image',
-    mediaUrl: '/images/hero-herbs.png',
+    mediaUrl: '/src/assets/images/hero_herbs_clean_1798270209169.jpg',
     isVisible: true,
     createdAt: '2026-01-01T00:00:00.000Z',
   },
@@ -255,7 +255,7 @@ export const HERO_SLIDES = [
     badgeBottom: 'OFF',
     primaryCta: 'Shop Herbal Deals',
     secondaryCta: 'Book Your Remedy Today!',
-    image: '/images/hero-herbs.png',
+    image: '/src/assets/images/hero_herbs_clean_1798270209169.jpg',
   },
   {
     id: 'slide-2',

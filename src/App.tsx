@@ -2179,7 +2179,7 @@ export default function App() {
             className="flex items-center gap-2 shrink-0"
           >
             <img
-              src="/images/logo-leaf.png"
+              src="/src/assets/images/logo_leaf_hd_1798270171724.jpg"
               alt="Karar Matab Logo"
               className="w-11 h-11 rounded-full object-contain mix-blend-multiply dark:mix-blend-normal dark:bg-white/95 dark:p-1"
             />
@@ -2268,7 +2268,7 @@ export default function App() {
                       className="w-full h-full rounded-full bg-white flex items-center justify-center overflow-hidden p-1"
                     >
                       <img
-                        src="/images/logo-leaf.png"
+                        src="/src/assets/images/logo_leaf_hd_1798270171724.jpg"
                         alt="Karar Matab"
                         className="w-full h-full object-contain"
                       />
@@ -4283,7 +4283,7 @@ export default function App() {
         <div className="max-w-[980px] mx-auto px-4 py-7 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-6">
           {/* Brand Column */}
           <div className="flex items-center gap-2.5 self-center">
-            <img src="/images/footer-leaf.png" alt="Karar Matab" className="w-14 h-14 object-contain" />
+            <img src="/src/assets/images/footer_leaf_hd_1798270173758.jpg" alt="Karar Matab" className="w-12 h-12 object-cover rounded-xl border border-emerald-400/25 shadow-xs" />
             <div className="flex flex-col leading-[0.95] font-display font-extrabold text-[22px] text-white">
               <span>Karar</span>
               <span>Matab</span>
@@ -4478,12 +4478,19 @@ export default function App() {
               </button>
               <PWAInstallButton variant="footer" />
             </div>
-            <div className="flex items-center justify-center">
-              <img
-                src="/assets/aistudio/image_271945f7.png"
-                alt="Visa, Mastercard, Discover accepted payment methods"
-                className="h-7 w-auto object-contain rounded"
-              />
+            <div className="flex items-center justify-center gap-2" aria-label="Visa, Mastercard, Discover accepted payment methods">
+              <span className="h-7 px-3 rounded-md bg-white flex items-center justify-center shadow-xs">
+                <span className="font-display font-black italic text-[11px] tracking-tight text-[#1a1f71]">VISA</span>
+              </span>
+              <span className="h-7 px-2.5 rounded-md bg-white flex items-center justify-center shadow-xs">
+                <span className="inline-flex items-center -space-x-1.5" aria-hidden="true">
+                  <span className="w-3.5 h-3.5 rounded-full bg-[#eb001b] inline-block" />
+                  <span className="w-3.5 h-3.5 rounded-full bg-[#f79e1b]/95 inline-block" />
+                </span>
+              </span>
+              <span className="h-7 px-2.5 rounded-md bg-white flex items-center justify-center shadow-xs">
+                <span className="font-display font-extrabold text-[9.5px] tracking-wide text-[#111827]">DISCOVER</span>
+              </span>
             </div>
             <div className="flex items-center gap-2">
               <a

@@ -1,8 +1,10 @@
 import React, { useId } from 'react';
 import type { OnlinePaymentMethodId } from './OnlinePaymentPage';
+import jazzcashLogoImg from '../assets/images/jazzcash-logo.png';
+import easypaisaLogoImg from '../assets/images/easypaisa-logo.png';
 
-export const JAZZCASH_LOGO_URL = '/assets/aistudio/image_ec12b9a5.png';
-export const EASYPAISA_LOGO_URL = '/assets/aistudio/image_ce5af26b.png';
+export const JAZZCASH_LOGO_URL = jazzcashLogoImg;
+export const EASYPAISA_LOGO_URL = easypaisaLogoImg;
 
 /** User-provided JazzCash logo image */
 export function JazzCashLogo({ className = 'w-10 h-10' }: { className?: string }) {
@@ -121,24 +123,26 @@ export function PaymentMethodLogo({
 export function PaymentMethodBadgeStrip({ method }: { method: OnlinePaymentMethodId }) {
   if (method === 'jazzcash') {
     return (
-      <span className="inline-flex items-center px-1.5 py-0.5 rounded-lg bg-white border border-gray-200 shadow-2xs h-7">
+      <span className="inline-flex items-center justify-center px-2 py-0.5 rounded-lg bg-white border border-gray-200 shadow-2xs h-7 min-w-[44px]">
         <img
           src={JAZZCASH_LOGO_URL}
           alt="JazzCash"
-          className="h-5 w-auto object-contain"
+          className="h-5 w-auto max-w-[42px] object-contain"
           loading="eager"
+          decoding="sync"
         />
       </span>
     );
   }
   if (method === 'easypaisa') {
     return (
-      <span className="inline-flex items-center px-1.5 py-0.5 rounded-lg bg-white border border-gray-200 shadow-2xs h-7">
+      <span className="inline-flex items-center justify-center px-2 py-0.5 rounded-lg bg-white border border-gray-200 shadow-2xs h-7 min-w-[44px]">
         <img
           src={EASYPAISA_LOGO_URL}
           alt="Easypaisa"
-          className="h-5 w-auto object-contain"
+          className="h-5 w-auto max-w-[48px] object-contain"
           loading="eager"
+          decoding="sync"
         />
       </span>
     );

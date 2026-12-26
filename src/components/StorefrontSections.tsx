@@ -943,7 +943,7 @@ export function SocialShowcaseSection({
   const t = getTranslations(lang);
   const tiles = [
     {
-      img: '/images/hero-herbs.png',
+      img: '/src/assets/images/hero_herbs_clean_1798270209169.jpg',
       label: 'Pure Unani Mortar & Botanicals',
       productId: 'super-2',
     },

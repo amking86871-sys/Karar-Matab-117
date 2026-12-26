@@ -383,7 +383,7 @@ export function AdminWooCommerceSection({
   };
 
   const origin = typeof window !== 'undefined' ? window.location.origin : '';
-  const webhookUrl = `${origin}/api/woocommerce/webhook`;
+  const webhookUrl = `${origin}/api/webhooks/woocommerce`;
 
   return (
     <div className="space-y-6">

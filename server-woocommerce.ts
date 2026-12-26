@@ -416,6 +416,21 @@ export function registerWooCommerceRoutes(app: Express, deps: WooCommerceDeps) {
       updated_at TEXT NOT NULL,
       PRIMARY KEY (local_type, local_id)
     );
+
+    CREATE TABLE IF NOT EXISTS woocommerce_webhook_events (
+      event_key TEXT PRIMARY KEY,
+      delivery_id TEXT DEFAULT '',
+      topic TEXT NOT NULL,
+      wc_order_id TEXT DEFAULT '',
+      local_order_id TEXT DEFAULT '',
+      outcome TEXT NOT NULL,
+      status_code INTEGER NOT NULL DEFAULT 200,
+      summary TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_wc_webhook_events_created_at
+      ON woocommerce_webhook_events (created_at DESC);
   `);
 
   const logSync = (
@@ -1381,6 +1396,252 @@ export function registerWooCommerceRoutes(app: Express, deps: WooCommerceDeps) {
     }
 
     return res.json({ ok: true, topic: topic || 'ping' });
+  });
+
+  /* ------------ HARDENED /api/webhooks/woocommerce RECEIVER --------------- */
+  app.all('/api/webhooks/woocommerce', (req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store');
+    if (req.method !== 'POST') {
+      res.setHeader('Allow', 'POST');
+      return res.status(405).json({ error: 'Method not allowed. Use POST.' });
+    }
+
+    const cfg = getWooEnvConfig();
+    if (!cfg.webhookSecret) {
+      return res.status(503).json({ error: 'Webhook receiver is not configured.' });
+    }
+
+    const rawBody = Buffer.isBuffer(req.body)
+      ? req.body
+      : (req as Request & { rawBody?: Buffer }).rawBody;
+    const signature = String(req.headers['x-wc-webhook-signature'] || '').trim();
+    const topic = String(req.headers['x-wc-webhook-topic'] || '').trim().toLowerCase();
+    const deliveryId = String(req.headers['x-wc-webhook-delivery-id'] || '').trim();
+    const recordEvent = (
+      eventKey: string,
+      outcome: string,
+      statusCode: number,
+      summary: string,
+      wcOrderId = '',
+      localOrderId = ''
+    ) => {
+      try {
+        db.prepare(
+          `INSERT OR REPLACE INTO woocommerce_webhook_events
+           (event_key, delivery_id, topic, wc_order_id, local_order_id, outcome, status_code, summary, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        ).run(
+          eventKey,
+          deliveryId,
+          topic || 'unknown',
+          wcOrderId,
+          localOrderId,
+          outcome,
+          statusCode,
+          summary.slice(0, 280),
+          new Date().toISOString()
+        );
+      } catch {
+        // non-fatal audit log
+      }
+      console.info('[wc-webhook]', JSON.stringify({
+        keyPrefix: eventKey.slice(0, 12),
+        topic: topic || 'unknown',
+        wcOrderId,
+        outcome,
+        statusCode,
+      }));
+    };
+
+    if (!signature || !rawBody || rawBody.length === 0) {
+      recordEvent(`invalid:${crypto.randomUUID()}`, 'invalid_signature', 401, 'Missing signature or body.');
+      return res.status(401).json({ error: 'Missing webhook signature or payload.' });
+    }
+
+    const computed = crypto
+      .createHmac('sha256', cfg.webhookSecret)
+      .update(rawBody)
+      .digest('base64');
+
+    if (!safeEqual(signature, computed)) {
+      logSync('webhook', 'orders', 'error', 'Rejected /api/webhooks/woocommerce with invalid HMAC signature.', 0);
+      recordEvent(`invalid:${crypto.randomUUID()}`, 'invalid_signature', 401, 'Invalid HMAC SHA-256 signature.');
+      return res.status(401).json({ error: 'Invalid webhook signature.' });
+    }
+
+    const rawText = rawBody.toString('utf8');
+    const contentType = String(req.headers['content-type'] || '').toLowerCase();
+    if (contentType.includes('application/x-www-form-urlencoded') && /^webhook_id=\d+(&.*)?$/.test(rawText.trim())) {
+      recordEvent(`ping:${deliveryId || crypto.randomUUID()}`, 'ping', 200, 'Verified WooCommerce ping.');
+      return res.status(200).json({ ok: true, ping: true });
+    }
+
+    let payload: Record<string, unknown>;
+    try {
+      const parsed = JSON.parse(rawText);
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        recordEvent(`invalid:${crypto.randomUUID()}`, 'invalid_payload', 422, 'Payload was not a JSON object.');
+        return res.status(422).json({ error: 'Webhook payload must be a JSON object.' });
+      }
+      payload = parsed as Record<string, unknown>;
+    } catch {
+      recordEvent(`badjson:${crypto.randomUUID()}`, 'invalid_payload', 400, 'Malformed JSON payload.');
+      return res.status(400).json({ error: 'Invalid JSON payload.' });
+    }
+
+    const eventKey = deliveryId
+      ? `wc:${topic || 'unknown'}:${deliveryId}`
+      : `wc-hash:${crypto.createHash('sha256').update(topic || '').update(':').update(rawBody).digest('hex')}`;
+
+    if (topic !== 'order.created' && topic !== 'order.updated') {
+      recordEvent(eventKey, 'ignored', 200, `Ignored unsupported topic: ${topic || 'none'}`);
+      return res.status(200).json({ ok: true, ignored: true, topic: topic || 'unknown' });
+    }
+
+    const rawId = payload.id;
+    const wcOrderId =
+      typeof rawId === 'number' && Number.isInteger(rawId) && rawId > 0
+        ? String(rawId)
+        : typeof rawId === 'string' && /^\d+$/.test(rawId.trim()) && Number(rawId.trim()) > 0
+        ? rawId.trim()
+        : '';
+
+    if (!wcOrderId) {
+      recordEvent(`invalid:${crypto.randomUUID()}`, 'invalid_payload', 422, 'Missing or invalid WooCommerce order id.');
+      return res.status(422).json({ error: 'Invalid or missing WooCommerce order id.' });
+    }
+
+    const existingEvent = db
+      .prepare('SELECT event_key, local_order_id FROM woocommerce_webhook_events WHERE event_key = ?')
+      .get(eventKey) as { event_key: string; local_order_id: string } | undefined;
+    if (existingEvent) {
+      console.info('[wc-webhook]', JSON.stringify({
+        keyPrefix: eventKey.slice(0, 12),
+        topic,
+        wcOrderId,
+        outcome: 'duplicate',
+        statusCode: 200,
+      }));
+      return res.status(200).json({
+        ok: true,
+        duplicate: true,
+        topic,
+        orderId: existingEvent.local_order_id || `WC-${wcOrderId}`,
+      });
+    }
+
+    const sanitizeStr = (v: unknown, max = 200) =>
+      typeof v === 'string' ? v.replace(/[\u0000-\u001F\u007F]/g, ' ').trim().slice(0, max) : '';
+    const sanitizeNum = (v: unknown) => {
+      const n = Number(v);
+      return Number.isFinite(n) && n >= 0 ? Math.round(n * 100) / 100 : 0;
+    };
+
+    try {
+      const mapped = db
+        .prepare("SELECT local_id FROM woocommerce_entity_map WHERE local_type = 'order' AND wc_id = ?")
+        .get(wcOrderId) as { local_id: string } | undefined;
+      const localOrderId = mapped?.local_id || `WC-${wcOrderId}`;
+      const localStatus = mapWcSlugToLocalStatus(sanitizeStr(payload.status, 40));
+
+      const billing = (payload.billing && typeof payload.billing === 'object' ? payload.billing : {}) as Record<string, unknown>;
+      const shipping = (payload.shipping && typeof payload.shipping === 'object' ? payload.shipping : {}) as Record<string, unknown>;
+      const customerName = `${sanitizeStr(billing.first_name || shipping.first_name, 80)} ${sanitizeStr(billing.last_name || shipping.last_name, 80)}`.trim() || 'WooCommerce Customer';
+      const email = sanitizeStr(billing.email, 160);
+      const phone = sanitizeStr(billing.phone || shipping.phone, 40) || 'N/A';
+      const country = sanitizeStr(shipping.country || billing.country, 60) || 'Pakistan';
+      const city = sanitizeStr(shipping.city || billing.city, 80) || 'Unknown';
+      const address = [sanitizeStr(shipping.address_1 || billing.address_1, 160), sanitizeStr(shipping.address_2 || billing.address_2, 160)]
+        .filter(Boolean)
+        .join(', ') || 'Not provided';
+      const postalCode = sanitizeStr(shipping.postcode || billing.postcode, 24);
+      const shippingLines = Array.isArray(payload.shipping_lines) ? payload.shipping_lines : [];
+      const firstShip = (shippingLines[0] && typeof shippingLines[0] === 'object' ? shippingLines[0] : {}) as Record<string, unknown>;
+      const shippingMethod = sanitizeStr(firstShip.method_title, 100) || 'Standard Courier';
+      const paymentMethod = sanitizeStr(payload.payment_method_title || payload.payment_method, 100) || 'WooCommerce Order';
+      const couponLines = Array.isArray(payload.coupon_lines) ? payload.coupon_lines : [];
+      const firstCoupon = (couponLines[0] && typeof couponLines[0] === 'object' ? couponLines[0] : {}) as Record<string, unknown>;
+      const couponCode = sanitizeStr(firstCoupon.code, 60);
+      const lineItemsRaw = Array.isArray(payload.line_items) ? payload.line_items : [];
+      const items = lineItemsRaw.slice(0, 100).map((entry, idx) => {
+        const it = (entry && typeof entry === 'object' ? entry : {}) as Record<string, unknown>;
+        const qty = Math.max(1, Math.min(1000, Math.floor(Number(it.quantity) || 1)));
+        const itemTotal = sanitizeNum(it.total);
+        const unitPrice = sanitizeNum(it.price) || (qty > 0 ? Math.round((itemTotal / qty) * 100) / 100 : 0);
+        return {
+          id: sanitizeStr(String(it.product_id || it.sku || `wc-item-${idx}`), 80),
+          name: sanitizeStr(it.name, 160) || `Item ${idx + 1}`,
+          quantity: qty,
+          price: unitPrice,
+          subtotal: itemTotal || Math.round(unitPrice * qty * 100) / 100,
+        };
+      });
+      const shippingFee = sanitizeNum(payload.shipping_total);
+      const discount = sanitizeNum(payload.discount_total);
+      const tax = sanitizeNum(payload.total_tax);
+      const total = sanitizeNum(payload.total);
+      const subtotal = Math.round((items.reduce((acc, i) => acc + i.subtotal, 0) || Math.max(0, total - shippingFee - tax + discount)) * 100) / 100;
+      const createdRaw = sanitizeStr(payload.date_created_gmt || payload.date_created, 64);
+      const createdAt = createdRaw && !Number.isNaN(Date.parse(createdRaw))
+        ? new Date(createdRaw).toISOString()
+        : new Date().toISOString();
+
+      const existingOrder = db
+        .prepare('SELECT order_id FROM orders WHERE order_id = ?')
+        .get(localOrderId) as { order_id: string } | undefined;
+
+      if (existingOrder) {
+        db.prepare(
+          `UPDATE orders SET status = ?, total = ?, subtotal = ?, discount = ?, tax = ?, shipping_fee = ?, items_json = ? WHERE order_id = ?`
+        ).run(localStatus, total, subtotal, discount, tax, shippingFee, JSON.stringify(items), localOrderId);
+        broadcastOrderEvent('order:updated', { orderId: localOrderId, status: localStatus });
+      } else {
+        db.prepare(
+          `INSERT INTO orders (
+             order_id, customer_name, email, phone, country, city, address, postal_code,
+             shipping_method, payment_method, subtotal, discount, tax, shipping_fee, total,
+             coupon_code, items_json, status, created_at
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        ).run(
+          localOrderId,
+          customerName,
+          email,
+          phone,
+          country,
+          city,
+          address,
+          postalCode,
+          shippingMethod,
+          paymentMethod,
+          subtotal,
+          discount,
+          tax,
+          shippingFee,
+          total,
+          couponCode,
+          JSON.stringify(items),
+          localStatus,
+          createdAt
+        );
+        broadcastOrderEvent('order:created', {
+          order: { orderId: localOrderId, customerName, city, total, status: localStatus, items, createdAt },
+        });
+      }
+
+      db.prepare(
+        `INSERT OR REPLACE INTO woocommerce_entity_map (local_type, local_id, wc_id, updated_at)
+         VALUES ('order', ?, ?, ?)`
+      ).run(localOrderId, wcOrderId, new Date().toISOString());
+
+      recordEvent(eventKey, 'processed', 200, `Webhook ${topic} #${wcOrderId} -> ${localStatus}`, wcOrderId, localOrderId);
+      logSync('webhook', 'orders', 'success', `Webhook ${topic} #${wcOrderId} -> ${localStatus}`, 1);
+
+      return res.status(200).json({ ok: true, topic, orderId: localOrderId, status: localStatus });
+    } catch {
+      recordEvent(`error:${crypto.randomUUID()}`, 'error', 500, `Failed processing ${topic} #${wcOrderId}.`, wcOrderId);
+      logSync('webhook', 'orders', 'error', `Failed processing webhook ${topic} #${wcOrderId}.`, 0);
+      return res.status(500).json({ error: 'Internal webhook processing error.' });
+    }
   });
 
   /* -------------------- WOOCOMMERCE-COMPATIBLE REST API v3 ---------------- */

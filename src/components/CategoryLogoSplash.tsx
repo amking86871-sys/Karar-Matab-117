@@ -288,7 +288,6 @@ export function CategoryLogoSplash({ category, onSkip }: CategoryLogoSplashProps
                   rotateY: -32,
                   rotateX: 14,
                   skewX: -12,
-                  filter: 'blur(6px)',
                 }}
                 animate={{
                   opacity: [0, 0.92, 0.65, 0],
@@ -297,7 +296,6 @@ export function CategoryLogoSplash({ category, onSkip }: CategoryLogoSplashProps
                   rotateY: [-32, -10, 8, 20],
                   rotateX: [14, 5, 0, -5],
                   skewX: [-12, -3, 0, 5],
-                  filter: ['blur(6px)', 'blur(0px)', 'blur(1px)', 'blur(7px)'],
                 }}
                 transition={{ duration: 0.7, ease: EASE_PREMIUM }}
                 style={{ perspective: 900 }}
@@ -322,14 +320,12 @@ export function CategoryLogoSplash({ category, onSkip }: CategoryLogoSplashProps
                         opacity: 0,
                         scale: 1.42,
                         rotateY: -20,
-                        filter: 'blur(8px) brightness(1.75)',
                       }
                 }
                 animate={{
                   opacity: 1,
                   scale: 1,
                   rotateY: 0,
-                  filter: 'blur(0px) brightness(1)',
                 }}
                 exit={{ opacity: 0, scale: 1.05 }}
                 transition={{ duration: prefersReduced ? 0.16 : 0.56, ease: EASE_PREMIUM }}

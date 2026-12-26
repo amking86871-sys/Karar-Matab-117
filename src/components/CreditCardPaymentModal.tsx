@@ -148,7 +148,7 @@ export function CreditCardPaymentModal({
               name: 'Karar Pure Unani Care Pack',
               price: finalAmount,
               quantity: 1,
-              image: '/images/hero-herbs.png',
+              image: '/src/assets/images/hero_herbs_clean_1798270209169.jpg',
             },
           ];
 
@@ -267,7 +267,7 @@ export function CreditCardPaymentModal({
                   <LivePackageTrackerCard
                     orderId={confirmedOrder.orderId}
                     productTitle={confirmedOrder.items[0]?.name || 'Karar Herbal Care Pack'}
-                    productImage={confirmedOrder.items[0]?.image || '/images/logo-leaf.png'}
+                    productImage={confirmedOrder.items[0]?.image || '/src/assets/images/logo_leaf_hd_1798270171724.jpg'}
                     liveStage={1}
                     recipientName={confirmedOrder.customerName}
                     city={confirmedOrder.address}
@@ -322,7 +322,7 @@ export function CreditCardPaymentModal({
                     <div className="flex items-center justify-between relative z-10">
                       <div className="flex items-center gap-1.5">
                         <img
-                          src="/images/logo-leaf.png"
+                          src="/src/assets/images/logo_leaf_hd_1798270171724.jpg"
                           alt="Karar Matab"
                           className="w-5 h-5 object-contain brightness-200"
                         />
