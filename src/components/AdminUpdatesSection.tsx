@@ -13,6 +13,7 @@ import {
   Users,
 } from 'lucide-react';
 import { AppUpdateRecord, CURRENT_APP_VERSION, bumpPatchVersion, compareVersions } from '../version';
+import { adminFetch } from '../lib/adminFetch';
 
 interface PushStatsResponse {
   totalActiveSubscribers: number;
@@ -82,14 +83,22 @@ export const AdminUpdatesSection: React.FC<AdminUpdatesSectionProps> = ({
     setErrorMsg(null);
     try {
       const [updRes, statsRes, verRes] = await Promise.all([
-        fetch('/api/admin/updates', {
-          headers: buildAuthHeaders(),
-          cache: 'no-store',
-        }),
-        fetch('/api/admin/push/stats', {
-          headers: buildAuthHeaders(),
-          cache: 'no-store',
-        }),
+        adminFetch(
+          '/api/admin/updates',
+          {
+            headers: buildAuthHeaders(),
+            cache: 'no-store',
+          },
+          authToken
+        ),
+        adminFetch(
+          '/api/admin/push/stats',
+          {
+            headers: buildAuthHeaders(),
+            cache: 'no-store',
+          },
+          authToken
+        ),
         fetch('/api/version', { cache: 'no-store' }),
       ]);
 
@@ -127,7 +136,7 @@ export const AdminUpdatesSection: React.FC<AdminUpdatesSectionProps> = ({
     } finally {
       setLoading(false);
     }
-  }, [buildAuthHeaders]);
+  }, [buildAuthHeaders, authToken]);
 
   useEffect(() => {
     void loadData();
@@ -145,18 +154,22 @@ export const AdminUpdatesSection: React.FC<AdminUpdatesSectionProps> = ({
 
     setPublishing(true);
     try {
-      const res = await fetch('/api/admin/updates', {
-        method: 'POST',
-        headers: buildAuthHeaders(),
-        body: JSON.stringify({
-          title: title.trim(),
-          version: version.trim(),
-          autoBump: true,
-          description: description.trim(),
-          releaseNotes: releaseNotes.trim(),
-          targetUrl: targetUrl.trim() || '/updates',
-        }),
-      });
+      const res = await adminFetch(
+        '/api/admin/updates',
+        {
+          method: 'POST',
+          headers: buildAuthHeaders(),
+          body: JSON.stringify({
+            title: title.trim(),
+            version: version.trim(),
+            autoBump: true,
+            description: description.trim(),
+            releaseNotes: releaseNotes.trim(),
+            targetUrl: targetUrl.trim() || '/updates',
+          }),
+        },
+        authToken
+      );
 
       const body = (await res.json().catch(() => ({}))) as {
         error?: string;
@@ -210,10 +223,14 @@ export const AdminUpdatesSection: React.FC<AdminUpdatesSectionProps> = ({
   const handleDelete = async (id: string, ver: string) => {
     setErrorMsg(null);
     try {
-      const res = await fetch(`/api/admin/updates/${encodeURIComponent(id)}`, {
-        method: 'DELETE',
-        headers: buildAuthHeaders(),
-      });
+      const res = await adminFetch(
+        `/api/admin/updates/${encodeURIComponent(id)}`,
+        {
+          method: 'DELETE',
+          headers: buildAuthHeaders(),
+        },
+        authToken
+      );
       if (!res.ok) {
         const body = (await res.json().catch(() => ({}))) as { error?: string };
         setErrorMsg(body.error || 'Could not delete update.');

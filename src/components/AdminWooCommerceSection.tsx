@@ -20,6 +20,7 @@ import {
   Upload,
 } from 'lucide-react';
 import type { PlacedOrder } from './StoreModals';
+import { adminFetch } from '../lib/adminFetch';
 
 interface WooStatusPayload {
   connectedMode: 'live-wordpress' | 'standalone-wc-engine';
@@ -150,8 +151,8 @@ export function AdminWooCommerceSection({
     setLoading(true);
     try {
       const [statusRes, logsRes] = await Promise.all([
-        fetch('/api/admin/woocommerce/status', { headers: getHeaders() }),
-        fetch('/api/admin/woocommerce/logs', { headers: getHeaders() }),
+        adminFetch('/api/admin/woocommerce/status', { headers: getHeaders() }, authToken),
+        adminFetch('/api/admin/woocommerce/logs', { headers: getHeaders() }, authToken),
       ]);
       if (statusRes.ok) {
         const data = (await statusRes.json()) as WooStatusPayload;
@@ -159,7 +160,13 @@ export function AdminWooCommerceSection({
         if (data.shippingTax) setShippingTax(data.shippingTax);
       } else {
         const err = await statusRes.json().catch(() => ({}));
-        setBanner({ type: 'err', text: err.error || 'Admin sign-in is required to access WooCommerce sync.' });
+        setBanner({
+          type: 'err',
+          text:
+            statusRes.status === 401
+              ? 'Admin session expired or missing. Please sign out and sign in again from the Admin login screen.'
+              : err.error || 'Admin sign-in is required to access WooCommerce sync.',
+        });
       }
       if (logsRes.ok) {
         const logData = await logsRes.json();
@@ -170,7 +177,7 @@ export function AdminWooCommerceSection({
     } finally {
       setLoading(false);
     }
-  }, [getHeaders]);
+  }, [getHeaders, authToken]);
 
   const loadOrderNotes = useCallback(
     async (orderId: string) => {
@@ -179,9 +186,11 @@ export function AdminWooCommerceSection({
         return;
       }
       try {
-        const res = await fetch(`/api/admin/orders/${encodeURIComponent(orderId)}/notes`, {
-          headers: getHeaders(),
-        });
+        const res = await adminFetch(
+          `/api/admin/orders/${encodeURIComponent(orderId)}/notes`,
+          { headers: getHeaders() },
+          authToken
+        );
         if (res.ok) {
           const data = await res.json();
           setOrderNotes(Array.isArray(data.notes) ? data.notes : []);
@@ -190,7 +199,7 @@ export function AdminWooCommerceSection({
         setOrderNotes([]);
       }
     },
-    [getHeaders]
+    [getHeaders, authToken]
   );
 
   useEffect(() => {
@@ -220,7 +229,7 @@ export function AdminWooCommerceSection({
     setBusyAction(key);
     setBanner(null);
     try {
-      const res = await fetch(url, { method, headers: getHeaders(method === 'POST') });
+      const res = await adminFetch(url, { method, headers: getHeaders(method === 'POST') }, authToken);
       const data = await res.json().catch(() => ({}));
       if (!res.ok || data.ok === false) {
         setBanner({ type: 'err', text: data.error || 'Action failed.' });
@@ -241,7 +250,7 @@ export function AdminWooCommerceSection({
     setBusyAction(key);
     setBanner(null);
     try {
-      const res = await fetch(url, { headers: getHeaders() });
+      const res = await adminFetch(url, { headers: getHeaders() }, authToken);
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
         setBanner({ type: 'err', text: err.error || 'CSV export failed.' });
@@ -271,11 +280,15 @@ export function AdminWooCommerceSection({
     setBanner(null);
     try {
       const csv = await file.text();
-      const res = await fetch('/api/admin/woocommerce/import/products-csv', {
-        method: 'POST',
-        headers: getHeaders(true),
-        body: JSON.stringify({ csv }),
-      });
+      const res = await adminFetch(
+        '/api/admin/woocommerce/import/products-csv',
+        {
+          method: 'POST',
+          headers: getHeaders(true),
+          body: JSON.stringify({ csv }),
+        },
+        authToken
+      );
       const data = await res.json().catch(() => ({}));
       if (!res.ok || data.ok === false) {
         setBanner({ type: 'err', text: data.error || 'CSV import failed.' });
@@ -296,11 +309,15 @@ export function AdminWooCommerceSection({
     setBusyAction('save-shipping');
     setBanner(null);
     try {
-      const res = await fetch('/api/admin/woocommerce/shipping-tax', {
-        method: 'PUT',
-        headers: getHeaders(true),
-        body: JSON.stringify(shippingTax),
-      });
+      const res = await adminFetch(
+        '/api/admin/woocommerce/shipping-tax',
+        {
+          method: 'PUT',
+          headers: getHeaders(true),
+          body: JSON.stringify(shippingTax),
+        },
+        authToken
+      );
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         setBanner({ type: 'err', text: data.error || 'Could not save shipping & tax settings.' });
@@ -319,11 +336,15 @@ export function AdminWooCommerceSection({
   const handleUpdateOrderStatus = async (orderId: string, nextStatus: string) => {
     setBusyAction('order-status');
     try {
-      const res = await fetch(`/api/admin/orders/${encodeURIComponent(orderId)}`, {
-        method: 'PATCH',
-        headers: getHeaders(true),
-        body: JSON.stringify({ status: nextStatus }),
-      });
+      const res = await adminFetch(
+        `/api/admin/orders/${encodeURIComponent(orderId)}`,
+        {
+          method: 'PATCH',
+          headers: getHeaders(true),
+          body: JSON.stringify({ status: nextStatus }),
+        },
+        authToken
+      );
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         setBanner({ type: 'err', text: data.error || 'Failed updating status.' });
@@ -343,11 +364,15 @@ export function AdminWooCommerceSection({
     if (!selectedOrderId || !newNote.trim()) return;
     setBusyAction('add-note');
     try {
-      const res = await fetch(`/api/admin/orders/${encodeURIComponent(selectedOrderId)}/notes`, {
-        method: 'POST',
-        headers: getHeaders(true),
-        body: JSON.stringify({ note: newNote.trim(), isCustomerNote }),
-      });
+      const res = await adminFetch(
+        `/api/admin/orders/${encodeURIComponent(selectedOrderId)}/notes`,
+        {
+          method: 'POST',
+          headers: getHeaders(true),
+          body: JSON.stringify({ note: newNote.trim(), isCustomerNote }),
+        },
+        authToken
+      );
       if (res.ok) {
         setNewNote('');
         await loadOrderNotes(selectedOrderId);
@@ -363,9 +388,10 @@ export function AdminWooCommerceSection({
 
   const handleDeleteNote = async (noteId: string) => {
     if (!selectedOrderId) return;
-    await fetch(
+    await adminFetch(
       `/api/admin/orders/${encodeURIComponent(selectedOrderId)}/notes/${encodeURIComponent(noteId)}`,
-      { method: 'DELETE', headers: getHeaders() }
+      { method: 'DELETE', headers: getHeaders() },
+      authToken
     );
     await loadOrderNotes(selectedOrderId);
   };

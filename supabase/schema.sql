@@ -532,7 +532,8 @@ CREATE POLICY "coupons_select" ON public.coupons
   FOR SELECT
   USING (is_active = true OR public.is_admin());
 
-DROP POLICY IF EXISTS "coupons_admin" ON public.coupons
+DROP POLICY IF EXISTS "coupons_admin" ON public.coupons;
+CREATE POLICY "coupons_admin" ON public.coupons
   FOR ALL USING (public.is_admin());
 
 -- 11. CONTACT_MESSAGES RLS

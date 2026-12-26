@@ -24,10 +24,31 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const PORT = Number(process.env.PORT || 3000);
-const SESSION_SECRET =
-  process.env.SESSION_SECRET && process.env.SESSION_SECRET.trim().length > 0
-    ? process.env.SESSION_SECRET.trim()
-    : crypto.randomBytes(32).toString('hex');
+let cachedSessionSecret = '';
+function getSessionSecret(): string {
+  const envSecret = process.env.SESSION_SECRET?.trim();
+  if (envSecret) return envSecret;
+  if (cachedSessionSecret) return cachedSessionSecret;
+  try {
+    const row = db
+      .prepare('SELECT value_json FROM store_settings WHERE key = ?')
+      .get('session_secret') as { value_json: string } | undefined;
+    const saved = row?.value_json ? (JSON.parse(row.value_json) as string) : '';
+    if (typeof saved === 'string' && saved.length >= 32) {
+      cachedSessionSecret = saved;
+      return cachedSessionSecret;
+    }
+    const generated = crypto.randomBytes(32).toString('hex');
+    db.prepare(
+      'INSERT INTO store_settings (key, value_json) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json'
+    ).run('session_secret', JSON.stringify(generated));
+    cachedSessionSecret = generated;
+    return cachedSessionSecret;
+  } catch {
+    cachedSessionSecret = crypto.randomBytes(32).toString('hex');
+    return cachedSessionSecret;
+  }
+}
 
 const DATA_DIR = path.resolve(__dirname, 'data');
 fs.mkdirSync(DATA_DIR, { recursive: true });
@@ -350,10 +371,18 @@ async function verifyAdminBearer(req: Request): Promise<{ email: string; name: s
   }
 
   // 2. Check Supabase Auth JWT if configured
-  const supaUrl = (process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || '').trim();
+  const supaUrl = (
+    process.env.SUPABASE_URL ||
+    process.env.NEXT_PUBLIC_SUPABASE_URL ||
+    process.env.VITE_SUPABASE_URL ||
+    ''
+  ).trim();
   const supaKey = (
     process.env.SUPABASE_PUBLISHABLE_KEY ||
+    process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY ||
     process.env.VITE_SUPABASE_PUBLISHABLE_KEY ||
+    process.env.SUPABASE_ANON_KEY ||
+    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ||
     process.env.VITE_SUPABASE_ANON_KEY ||
     ''
   ).trim();
@@ -788,7 +817,7 @@ function signSessionToken(payload: {
     })
   ).toString('base64url');
   const sig = crypto
-    .createHmac('sha256', SESSION_SECRET)
+    .createHmac('sha256', getSessionSecret())
     .update(`${header}.${body}`)
     .digest('base64url');
   return `${header}.${body}.${sig}`;
@@ -802,7 +831,7 @@ function verifySessionToken(
   if (parts.length !== 3) return null;
   const [header, body, sig] = parts;
   const expectedSig = crypto
-    .createHmac('sha256', SESSION_SECRET)
+    .createHmac('sha256', getSessionSecret())
     .update(`${header}.${body}`)
     .digest('base64url');
   if (!safeEqualStrings(sig, expectedSig)) return null;
@@ -1433,14 +1462,18 @@ async function startServer() {
     });
   });
 
-  app.get('/api/auth/me', (req: Request, res: Response) => {
+  app.get('/api/auth/me', async (req: Request, res: Response) => {
     const header = req.headers.authorization;
     const token = header && header.startsWith('Bearer ') ? header.slice('Bearer '.length).trim() : '';
     const verified = verifySessionToken(token);
-    if (!verified) {
-      return res.status(401).json({ error: 'Invalid or expired session.' });
+    if (verified) {
+      return res.json({ user: verified });
     }
-    return res.json({ user: verified });
+    const supaAdmin = await verifyAdminBearer(req);
+    if (supaAdmin) {
+      return res.json({ user: { ...supaAdmin, role: 'admin' } });
+    }
+    return res.status(401).json({ error: 'Invalid or expired session.' });
   });
 
   app.post('/api/auth/logout', (req: Request, res: Response) => {
