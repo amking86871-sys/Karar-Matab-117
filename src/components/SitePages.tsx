@@ -29,6 +29,7 @@ import {
   UserCheck,
   XCircle,
 } from 'lucide-react';
+import { GoogleSignInButton } from './GoogleSignInButton';
 import {
   ALL_PRODUCTS,
   BASKET_PICK_OPTIONS,
@@ -2111,6 +2112,24 @@ export function SitePages({
                           : 'Sign In'}
                       </span>
                     </motion.button>
+
+                    <div className="relative my-3 text-center">
+                      <div className="absolute inset-0 flex items-center">
+                        <div className="w-full border-t border-gray-200 dark:border-emerald-900/60" />
+                      </div>
+                      <span className="relative bg-white dark:bg-[#0f1f17] px-3 text-[11px] uppercase tracking-wider text-gray-400">
+                        OR
+                      </span>
+                    </div>
+
+                    <GoogleSignInButton
+                      disabled={authLoading}
+                      onStart={() => {
+                        setAuthError(null);
+                        setAuthNotice(null);
+                      }}
+                      onError={(msg) => setAuthError(msg)}
+                    />
 
                     <div className="pt-2 text-center text-xs text-gray-600 dark:text-emerald-200/80">
                       {authMode === 'login' ? (

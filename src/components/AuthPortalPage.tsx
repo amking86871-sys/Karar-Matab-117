@@ -19,6 +19,7 @@ import {
 import { supabase } from '../lib/supabase';
 import { getProfile } from '../lib/supabaseService';
 import type { PlacedOrder } from './StoreModals';
+import { GoogleSignInButton } from './GoogleSignInButton';
 
 const MALE_VOICE_EXCLUDE_RE =
   /\b(male|man|boy|david|mark|george|daniel|james|alex|fred|paul|richard|ryan|guy|christopher|eric|steffan|roger|thomas|oliver|rishi|aaron|arthur|bruce|lee|prabhat|hemant|ravi|brian|andrew|amit|william|liam|noah|benjamin|lucas|mason|ethan|jacob|michael|matthew|joshua|edward|albert|junior|ralph|reed|eddy|rocko|grandpa)\b|google uk english male|(^|[-_])(iom|iol|tpd|gbb|gbd|end|ene|aub|aud)([-_]|$)/i;
@@ -860,15 +861,33 @@ export function AuthPortalPage({
                     </motion.button>
                   </div>
                 </form>
+
+                <div className="relative my-4 text-center">
+                  <div className="absolute inset-0 flex items-center">
+                    <div className="w-full border-t border-gray-200 dark:border-emerald-900/60" />
+                  </div>
+                  <span className="relative bg-white dark:bg-[#0c1811] px-3 text-[11px] uppercase tracking-wider text-gray-400">
+                    OR
+                  </span>
+                </div>
+
+                <GoogleSignInButton
+                  disabled={authPhase !== 'idle'}
+                  onStart={() => {
+                    setAuthError(null);
+                    setAuthNotice(null);
+                  }}
+                  onError={(msg) => setAuthError(msg)}
+                />
               </>
             )}
 
-            <div className="relative my-6 text-center">
+            <div className="relative my-5 text-center">
               <div className="absolute inset-0 flex items-center">
                 <div className="w-full border-t border-gray-200 dark:border-emerald-900/60" />
               </div>
               <span className="relative bg-white dark:bg-[#0c1811] px-3 text-[11px] uppercase tracking-wider text-gray-400">
-                OR
+                Store
               </span>
             </div>
 

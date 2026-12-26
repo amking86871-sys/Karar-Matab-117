@@ -40,6 +40,7 @@ import { FlightSourceRect, useRollingPrice } from './FlyingProductOverlay';
 import { LivePackageTrackerCard } from './LivePackageTrackerCard';
 import { ThermalReceiptPrinter } from './ThermalReceiptPrinter';
 import { SendAnimatedButton } from './SendAnimatedButton';
+import { GoogleSignInButton } from './GoogleSignInButton';
 import { supabase } from '../lib/supabase';
 import {
   validateCoupon,
@@ -3249,6 +3250,19 @@ export function UtilityModal({
                   >
                     {authModalBusy ? 'Please wait...' : isRegister ? 'Create Account' : 'Sign In'}
                   </button>
+                  <div className="relative my-2 text-center">
+                    <div className="absolute inset-0 flex items-center">
+                      <div className="w-full border-t border-gray-200" />
+                    </div>
+                    <span className="relative bg-white px-2.5 text-[10px] uppercase tracking-wider text-gray-400">
+                      OR
+                    </span>
+                  </div>
+                  <GoogleSignInButton
+                    disabled={authModalBusy}
+                    onStart={() => setAuthModalError(null)}
+                    onError={(msg) => setAuthModalError(msg)}
+                  />
                   <button
                     type="button"
                     onClick={() => {
