@@ -441,21 +441,28 @@ BEGIN
     v_role := 'admin';
   END IF;
 
-  INSERT INTO public.profiles (id, full_name, email, phone, role)
+  INSERT INTO public.profiles (id, full_name, email, phone, avatar_url, role)
   VALUES (
     NEW.id,
     COALESCE(
       NULLIF(NEW.raw_user_meta_data->>'full_name', ''),
+      NULLIF(NEW.raw_user_meta_data->>'name', ''),
       NULLIF(split_part(COALESCE(NEW.email, ''), '@', 1), ''),
       'Customer'
     ),
     COALESCE(NEW.email, ''),
     COALESCE(NEW.raw_user_meta_data->>'phone', ''),
+    COALESCE(
+      NULLIF(NEW.raw_user_meta_data->>'avatar_url', ''),
+      NULLIF(NEW.raw_user_meta_data->>'picture', ''),
+      ''
+    ),
     v_role
   )
   ON CONFLICT (id) DO UPDATE SET
     full_name = EXCLUDED.full_name,
     email = EXCLUDED.email,
+    avatar_url = CASE WHEN EXCLUDED.avatar_url <> '' THEN EXCLUDED.avatar_url ELSE public.profiles.avatar_url END,
     role = CASE WHEN LOWER(EXCLUDED.email) = 'mushahidrafiqe744@gmail.com' THEN 'admin' ELSE public.profiles.role END,
     updated_at = NOW();
 
@@ -468,19 +475,26 @@ CREATE TRIGGER on_auth_user_created
   AFTER INSERT ON auth.users
   FOR EACH ROW EXECUTE FUNCTION public.handle_new_user();
 
-INSERT INTO public.profiles (id, full_name, email, phone, role)
+INSERT INTO public.profiles (id, full_name, email, phone, avatar_url, role)
 SELECT
   id,
   COALESCE(
     NULLIF(raw_user_meta_data->>'full_name', ''),
+    NULLIF(raw_user_meta_data->>'name', ''),
     NULLIF(split_part(COALESCE(email, ''), '@', 1), ''),
     'Member'
   ),
   COALESCE(email, ''),
   COALESCE(raw_user_meta_data->>'phone', ''),
+  COALESCE(
+    NULLIF(raw_user_meta_data->>'avatar_url', ''),
+    NULLIF(raw_user_meta_data->>'picture', ''),
+    ''
+  ),
   CASE WHEN LOWER(COALESCE(email, '')) = 'mushahidrafiqe744@gmail.com' THEN 'admin' ELSE 'customer' END
 FROM auth.users
 ON CONFLICT (id) DO UPDATE SET
+  avatar_url = CASE WHEN EXCLUDED.avatar_url <> '' THEN EXCLUDED.avatar_url ELSE public.profiles.avatar_url END,
   role = CASE WHEN LOWER(EXCLUDED.email) = 'mushahidrafiqe744@gmail.com' THEN 'admin' ELSE public.profiles.role END;
 
 -- ==============================================================================
