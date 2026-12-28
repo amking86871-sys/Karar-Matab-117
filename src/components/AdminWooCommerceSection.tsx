@@ -165,7 +165,9 @@ export function AdminWooCommerceSection({
           text:
             statusRes.status === 401
               ? 'Admin session expired or missing. Please sign out and sign in again from the Admin login screen.'
-              : err.error || 'Admin sign-in is required to access WooCommerce sync.',
+              : statusRes.status === 404
+              ? 'WooCommerce sync API is not deployed on this host (404). Only /api/webhooks/woocommerce runs on Vercel right now; full sync buttons require the Express server or serverless API routes.'
+              : err.error || `Failed to load WooCommerce status (HTTP ${statusRes.status}).`,
         });
       }
       if (logsRes.ok) {
