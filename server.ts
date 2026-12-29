@@ -19,6 +19,7 @@ import {
 } from './src/data/products.ts';
 import type { Product, StoreConfig } from './src/data/products.ts';
 import { registerWooCommerceRoutes, WC_STATUS_LIST } from './server-woocommerce.ts';
+import wcStoreProxyHandler from './api/wc-store.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -1249,6 +1250,9 @@ async function startServer() {
       return next();
     }
   );
+  app.use('/api/wc-store', (req: Request, res: Response) => {
+    void wcStoreProxyHandler(req, res);
+  });
   app.use(
     express.json({
       limit: '4mb',
@@ -1508,15 +1512,22 @@ async function startServer() {
           unknown
         >[]);
     return res.json({
-      reviews: rows.map((r) => ({
-        id: String(r.id),
-        productId: String(r.product_id),
-        authorName: String(r.author_name),
-        rating: Number(r.rating),
-        comment: String(r.comment),
-        verified: Boolean(r.verified),
-        createdAt: String(r.created_at),
-      })),
+      reviews: rows
+        .map((r) => ({
+          id: String(r.id),
+          productId: String(r.product_id),
+          authorName: String(r.author_name),
+          rating: Number(r.rating),
+          comment: String(r.comment),
+          verified: Boolean(r.verified),
+          createdAt: String(r.created_at),
+        }))
+        .filter((r) => {
+          const emailRe = /[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/;
+          if (emailRe.test(r.authorName) || emailRe.test(r.comment)) return false;
+          if (r.comment.trim().length < 15) return false;
+          return true;
+        }),
     });
   });
 
@@ -1526,8 +1537,11 @@ async function startServer() {
     const comment = typeof req.body?.comment === 'string' ? req.body.comment.trim() : '';
     const rating = Math.min(5, Math.max(1, Math.round(Number(req.body?.rating) || 5)));
 
-    if (!productId || !authorName || comment.length < 4) {
-      return res.status(400).json({ error: 'Name, product, and review comment are required.' });
+    if (!productId || !authorName || comment.length < 15) {
+      return res.status(400).json({ error: 'Name, product, and a brief helpful review (at least 15 characters) are required.' });
+    }
+    if (/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/.test(authorName) || authorName.includes('@')) {
+      return res.status(400).json({ error: 'Please enter a display name instead of an email address.' });
     }
 
     const review = {
@@ -2378,7 +2392,8 @@ Catalog: ${JSON.stringify(catalog.slice(0, 55))}`,
         contents: `You are an expert Unani Hikmat advisor at Karar Matab.
 Recommend up to 4 authentic remedies ONLY from the provided catalog JSON for the user's wellness goal: "${concern}".
 Cart product IDs: ${JSON.stringify(cartIds)}. Recently viewed IDs: ${JSON.stringify(viewedIds)}.
-Write headline and reasons in ${language}. Keep advice wellness-oriented (non-diagnostic).
+Write headline and reasons in ${language}. Keep advice wellness-oriented (non-diagnostic, no cure claims).
+If the goal involves pregnancy, children, high fever, chest pain, or chronic medication, include a brief reminder in the headline to consult a qualified physician or Hakeem first.
 Catalog: ${JSON.stringify(catalog.slice(0, 55))}`,
         responseSchema: {
           type: 'object',

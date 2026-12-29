@@ -29,6 +29,10 @@ import {
   formatStorePrice,
 } from '../data/products';
 import { submitReview } from '../lib/supabaseService';
+import {
+  sanitizePublicReviews,
+  validateReviewInput,
+} from '../lib/storefrontSanitize';
 import { StoreLanguage, getTranslations } from '../i18n/translations';
 import {
   AmbientBotanicalBackdrop,
@@ -144,7 +148,7 @@ export function FlashSaleCountdownBar({
             </div>
             <p className="text-[11px] text-emerald-100/85 mt-0.5 flex items-center gap-1.5">
               <Clock className="w-3 h-3 text-[#facc15] shrink-0" />
-              <span>Limited-batch herbal savings — Free COD over Rs. 2,000</span>
+              <span>{t.flashFreeDelivery}</span>
             </p>
           </div>
         </div>
@@ -328,6 +332,14 @@ export function AiRecommendedSection({
     setAiError(null);
 
     try {
+      const compactCatalog = catalog.slice(0, 45).map((p) => ({
+        id: p.id,
+        name: p.name,
+        category: p.category,
+        price: p.price,
+        benefits: (p.benefits || []).slice(0, 3),
+        description: (p.shortDescription || p.description || '').slice(0, 100),
+      }));
       const res = await fetch('/api/ai/recommend', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -336,15 +348,29 @@ export function AiRecommendedSection({
           cartIds,
           viewedIds,
           language: lang,
+          catalog: compactCatalog,
         }),
       });
-      const data = (await res.json()) as {
+      const contentType = res.headers.get('content-type') || '';
+      const rawText = await res.text();
+      let data: {
         error?: string;
         headline?: string;
         recommendations?: { productId: string; reason: string }[];
-      };
+      } = {};
+      if (contentType.includes('application/json') && rawText) {
+        try {
+          data = JSON.parse(rawText);
+        } catch {
+          data = {};
+        }
+      }
       if (!res.ok) {
-        setAiError(data.error || 'AI service unavailable.');
+        const fallbackMsg =
+          res.status === 404
+            ? 'AI Wellness Concierge is temporarily offline on this deployment. Please browse our categories or book a free Hakeem Consult.'
+            : data.error || 'AI Wellness Concierge is temporarily unavailable. Please try again shortly.';
+        setAiError(fallbackMsg);
         setRecs([]);
         return;
       }
@@ -357,10 +383,21 @@ export function AiRecommendedSection({
         })
         .filter((x): x is { product: Product; reason: string } => Boolean(x));
 
+      if (resolved.length === 0) {
+        setAiError(
+          'No exact herbal match was found for that phrase. Try keywords like digestion, joint comfort, energy, or immunity.'
+        );
+        setRecs([]);
+        return;
+      }
+
       setHeadline(data.headline || 'Recommended by Karar Matab AI');
       setRecs(resolved);
     } catch {
-      setAiError('Could not connect to AI recommendation endpoint.');
+      setAiError(
+        'Could not reach AI Wellness Concierge. Check your internet connection or use Hakeem Consult for personalized guidance.'
+      );
+      setRecs([]);
     } finally {
       setLoading(false);
     }
@@ -435,11 +472,26 @@ export function AiRecommendedSection({
         </div>
 
         {aiError && (
-          <div className="p-3.5 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 text-xs text-amber-900 dark:text-amber-200 flex items-center gap-2.5">
-            <AlertCircle className="w-4 h-4 shrink-0 text-amber-600 dark:text-amber-400" />
-            <span>{aiError}</span>
+          <div className="p-3.5 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 text-xs text-amber-900 dark:text-amber-200 flex flex-wrap items-center justify-between gap-2.5">
+            <div className="flex items-start gap-2.5 flex-1 min-w-[200px]">
+              <AlertCircle className="w-4 h-4 shrink-0 text-amber-600 dark:text-amber-400 mt-0.5" />
+              <span>{aiError}</span>
+            </div>
+            {concernInput.trim() && (
+              <button
+                type="button"
+                disabled={loading}
+                onClick={() => runAiRecommendation(concernInput)}
+                className="px-3 py-1 rounded-lg bg-[#074d1b] text-white font-bold text-[11px] hover:bg-[#053b14] cursor-pointer shrink-0"
+              >
+                Retry
+              </button>
+            )}
           </div>
         )}
+        <p className="text-[10.5px] text-gray-500 dark:text-emerald-200/65">
+          Note: Traditional Unani wellness guidance only — not a medical diagnosis. Consult a qualified Hakeem or physician for chronic conditions, pregnancy, or acute symptoms.
+        </p>
 
         {recs.length > 0 && (
           <div className="space-y-3 pt-1">
@@ -591,13 +643,15 @@ export function CustomerReviewsSection({
     return () => window.removeEventListener('resize', updatePerView);
   }, []);
 
+  const safeReviews = React.useMemo(() => sanitizePublicReviews(reviews), [reviews]);
+
   useEffect(() => {
     if (catalog.length > 0 && !catalog.some((p) => p.id === selectedProdId)) {
       setSelectedProdId(catalog[0].id);
     }
   }, [catalog, selectedProdId]);
 
-  const maxIndex = Math.max(0, reviews.length - itemsPerView);
+  const maxIndex = Math.max(0, safeReviews.length - itemsPerView);
 
   useEffect(() => {
     setCurrentIndex((prev) => Math.min(prev, maxIndex));
@@ -645,8 +699,9 @@ export function CustomerReviewsSection({
 
   const handleHomepageReviewSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!authorName.trim() || comment.trim().length < 4) {
-      setFormError('Please enter your name and at least a short review.');
+    const validationError = validateReviewInput(authorName, comment);
+    if (validationError) {
+      setFormError(validationError);
       return;
     }
     setSubmitting(true);
@@ -751,9 +806,12 @@ export function CustomerReviewsSection({
                   required
                   value={authorName}
                   onChange={(e) => setAuthorName(e.target.value)}
-                  placeholder="e.g. Tariq Mahmood — Lahore"
+                  placeholder="e.g. Tariq Mahmood (Lahore)"
                   className="w-full px-3 py-2 text-xs rounded-lg border border-gray-300 dark:border-emerald-800 bg-white dark:bg-[#0b1610] text-gray-900 dark:text-white"
                 />
+                <p className="text-[10px] text-gray-500 dark:text-emerald-300/70 mt-0.5">
+                  Shown publicly — do not enter your email address.
+                </p>
               </div>
               <div>
                 <label className="block text-[11px] font-bold text-gray-700 dark:text-gray-200 mb-1">
@@ -811,7 +869,7 @@ export function CustomerReviewsSection({
           </form>
         )}
 
-        {reviews.length === 0 ? (
+        {safeReviews.length === 0 ? (
           <div className="bg-white dark:bg-[#13241b] rounded-xl border border-gray-200 dark:border-emerald-900/70 p-6 text-center text-xs text-gray-600 dark:text-gray-300">
             No customer reviews yet. Click &ldquo;Write a Review&rdquo; above to share your feedback.
           </div>
@@ -826,7 +884,7 @@ export function CustomerReviewsSection({
                 className="flex transition-transform duration-500 ease-[cubic-bezier(0.22,1,0.36,1)]"
                 style={{ transform: `translateX(-${(currentIndex * 100) / itemsPerView}%)` }}
               >
-                {reviews.map((rev, cardIdx) => {
+                {safeReviews.map((rev, cardIdx) => {
                   const product = catalog.find((p) => p.id === rev.productId) || ALL_PRODUCTS[0];
                   const iconTypeIdx = cardIdx % 4;
                   const cardIcon =

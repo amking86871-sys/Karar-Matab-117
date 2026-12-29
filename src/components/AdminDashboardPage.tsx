@@ -4225,13 +4225,13 @@ export function AdminDashboardPage({
                   <input
                     value={
                       configDraft.topMarqueeText ??
-                      "🎉 CONGRATULATIONS! WE'RE NOW OFFERING FREE DELIVERY 🚚"
+                      'Free Delivery on orders over Rs. 2,000 across Pakistan | 100% Pure Unani Herbal Care'
                     }
                     maxLength={240}
                     onChange={(e) =>
                       setConfigDraft({ ...configDraft, topMarqueeText: e.target.value })
                     }
-                    placeholder="e.g. 🎉 EID SALE — FLAT 25% OFF & FREE DELIVERY 🚚"
+                    placeholder="e.g. Free Delivery on orders over Rs. 2,000 across Pakistan"
                     className="flex-1 px-3 py-2 text-xs border rounded-lg bg-white dark:bg-[#0c1811] dark:border-emerald-800"
                   />
                   <button
@@ -4240,7 +4240,7 @@ export function AdminDashboardPage({
                       setConfigDraft({
                         ...configDraft,
                         topMarqueeText:
-                          "🎉 CONGRATULATIONS! WE'RE NOW OFFERING FREE DELIVERY 🚚",
+                          'Free Delivery on orders over Rs. 2,000 across Pakistan | 100% Pure Unani Herbal Care',
                         topMarqueeEnabled: true,
                       })
                     }

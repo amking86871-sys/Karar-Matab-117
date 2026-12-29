@@ -150,6 +150,14 @@ import {
 } from './components/OrderNotifications';
 import { supabase } from './lib/supabase';
 import {
+  addWcCartItem,
+  createWcCodOrder,
+  fetchWcStoreCategories,
+  fetchWcStoreProducts,
+  removeWcCartItem,
+  updateWcCartItem,
+} from './lib/woocommerceStoreApi';
+import {
   CategoryRecord,
   fetchSupabaseProducts,
   fetchSupabaseSettings,
@@ -172,6 +180,11 @@ import {
   submitContactMessage,
   inferCategoryIconType,
 } from './lib/supabaseService';
+import {
+  DEFAULT_CLEAN_MARQUEE_UR,
+  sanitizeMarqueeText,
+  sanitizePublicReviews,
+} from './lib/storefrontSanitize';
 
 const VALID_SITE_PAGES: SitePageId[] = [
   'remedies',
@@ -342,9 +355,23 @@ export default function App() {
   const [recentlyViewedIds, setRecentlyViewedIds] = useState<string[]>(() =>
     BUY_AGAIN_PRODUCTS.map((p) => p.id)
   );
-  const [notifiedIds, setNotifiedIds] = useState<string[]>([]);
+  const [notifiedIds, setNotifiedIds] = useState<string[]>(() => {
+    try {
+      const saved = localStorage.getItem('karar_matab_notified_ids');
+      return saved ? JSON.parse(saved) : [];
+    } catch {
+      return [];
+    }
+  });
+  const [notifyPromptId, setNotifyPromptId] = useState<string | null>(null);
+  const [notifyEmail, setNotifyEmail] = useState('');
+  const [notifySubmitting, setNotifySubmitting] = useState(false);
   const [user, setUser] = useState<{ name: string; email: string } | null>(null);
   const [authToken, setAuthToken] = useState<string | null>(null);
+  const isAdminSession = Boolean(
+    authToken && user?.email?.toLowerCase() === 'mushahidrafiqe744@gmail.com'
+  );
+  const wcStoreActiveRef = useRef<boolean>(false);
 
   const [blogs, setBlogs] = useState<BlogArticle[]>(() => {
     try {
@@ -716,11 +743,23 @@ export default function App() {
 
   const refreshCatalog = useCallback(async () => {
     try {
+      // 1. Try WooCommerce Store API via secure same-origin proxy (/api/wc-store/*)
+      const wcRes = await fetchWcStoreProducts(100);
+      if (wcRes.ok && wcRes.products.length > 0) {
+        wcStoreActiveRef.current = true;
+        setCatalog(wcRes.products);
+        return;
+      }
+      wcStoreActiveRef.current = false;
+
+      // 2. Graceful fallback: Supabase catalog
       const supaProducts = await fetchSupabaseProducts();
       if (supaProducts && supaProducts.length > 0) {
         setCatalog(supaProducts);
         return;
       }
+
+      // 3. Final fallback: local Express /api/products
       const res = await fetch('/api/products');
       if (res.ok) {
         const data = (await res.json()) as { products?: Product[] };
@@ -729,12 +768,18 @@ export default function App() {
         }
       }
     } catch {
+      wcStoreActiveRef.current = false;
       // Keep bundled fallback catalog
     }
   }, []);
 
   const refreshCategories = useCallback(async () => {
     try {
+      const wcCats = await fetchWcStoreCategories();
+      if (wcCats.ok && wcCats.categories.length > 0) {
+        setLiveCategories(wcCats.categories);
+        return;
+      }
       const cats = await fetchSupabaseCategories();
       if (cats && cats.length > 0) {
         setLiveCategories(cats);
@@ -771,6 +816,14 @@ export default function App() {
         setStoreConfig((prev) => ({
           ...DEFAULT_STORE_CONFIG,
           ...c,
+          topMarqueeText: sanitizeMarqueeText(
+            c.topMarqueeText,
+            c.freeDeliveryThreshold || DEFAULT_STORE_CONFIG.freeDeliveryThreshold
+          ),
+          announcementText: sanitizeMarqueeText(
+            c.announcementText,
+            c.freeDeliveryThreshold || DEFAULT_STORE_CONFIG.freeDeliveryThreshold
+          ),
           sections: {
             ...DEFAULT_HOMEPAGE_SECTIONS,
             ...(c.sections || {}),
@@ -792,12 +845,12 @@ export default function App() {
     try {
       const revs = await fetchReviews();
       if (revs && revs.length > 0) {
-        setReviews(revs);
+        setReviews(sanitizePublicReviews(revs));
       } else {
         const res = await fetch('/api/reviews');
         if (res.ok) {
           const data = (await res.json()) as { reviews?: ProductReview[] };
-          if (Array.isArray(data?.reviews)) setReviews(data.reviews);
+          if (Array.isArray(data?.reviews)) setReviews(sanitizePublicReviews(data.reviews));
         }
       }
     } catch {
@@ -1195,6 +1248,11 @@ export default function App() {
     variantNote?: string,
     sourceRect?: FlightSourceRect
   ) => {
+    if (product.wcInStock === false || (typeof product.stock === 'number' && product.stock <= 0)) {
+      showToast(`"${product.name}" is currently out of stock.`);
+      return;
+    }
+
     const itemId = variantNote ? `${product.id}::${variantNote}` : product.id;
     setCart((prev) => {
       const existing = prev.find((i) => i.id === itemId);
@@ -1211,6 +1269,7 @@ export default function App() {
           originalPrice: product.originalPrice,
           image: product.image,
           quantity: qty,
+          wcProductId: product.wcProductId,
         },
       ];
     });
@@ -1221,6 +1280,18 @@ export default function App() {
       actionLabel: 'View',
       onAction: () => setIsCartOpen(true),
     });
+
+    if (wcStoreActiveRef.current && product.wcProductId) {
+      addWcCartItem(product.wcProductId, qty).then((res) => {
+        if (res.ok && res.itemKey) {
+          setCart((prev) =>
+            prev.map((i) => (i.id === itemId ? { ...i, wcCartItemKey: res.itemKey } : i))
+          );
+        } else if (!res.ok && res.error) {
+          showToast(res.error);
+        }
+      });
+    }
   };
 
   const handleBuyNow = (product: Product, qty = 1, variantNote?: string) => {
@@ -1262,15 +1333,30 @@ export default function App() {
   };
 
   const handleUpdateQty = (id: string, delta: number) => {
+    const target = cart.find((i) => i.id === id);
+    const nextQty = target ? target.quantity + delta : 0;
     setCart((prev) =>
       prev
         .map((item) => (item.id === id ? { ...item, quantity: item.quantity + delta } : item))
         .filter((item) => item.quantity > 0)
     );
+    if (wcStoreActiveRef.current && target?.wcCartItemKey) {
+      if (nextQty <= 0) {
+        void removeWcCartItem(target.wcCartItemKey);
+      } else {
+        void updateWcCartItem(target.wcCartItemKey, nextQty).then((res) => {
+          if (!res.ok && res.error) showToast(res.error);
+        });
+      }
+    }
   };
 
   const handleRemoveFromCart = (id: string) => {
+    const target = cart.find((i) => i.id === id);
     setCart((prev) => prev.filter((item) => item.id !== id));
+    if (wcStoreActiveRef.current && target?.wcCartItemKey) {
+      void removeWcCartItem(target.wcCartItemKey);
+    }
   };
 
   const handleToggleSaveProduct = (product: Product, sourceRect?: FlightSourceRect) => {
@@ -1335,7 +1421,37 @@ export default function App() {
       });
     }
 
-    // 2. Persist order to local Express/SQLite API if running locally
+    // 2. Submit real WooCommerce COD order when WooCommerce Store API is active
+    const paymentLabel = String(newOrder.paymentMethod || 'Cash on Delivery').toLowerCase();
+    const isCodPayment =
+      !newOrder.paymentMethod ||
+      paymentLabel.includes('cash on delivery') ||
+      paymentLabel.includes('cod');
+    const hasWcItems = newOrder.items.some(
+      (it) => typeof it.wcProductId === 'number' && it.wcProductId > 0
+    );
+    if (wcStoreActiveRef.current && isCodPayment && hasWcItems) {
+      createWcCodOrder({
+        customerName: newOrder.customerName,
+        email: newOrder.email,
+        phone: newOrder.phone,
+        address: newOrder.address,
+        city: newOrder.city,
+        country: newOrder.country,
+        postalCode: newOrder.postalCode,
+        note: newOrder.notes,
+        items: newOrder.items,
+      }).then((wcRes) => {
+        if (wcRes.ok && wcRes.orderNumber) {
+          showToast(`WooCommerce Order #${wcRes.orderNumber} created (COD).`);
+          refreshCatalog();
+        } else if (!wcRes.ok && !wcRes.unavailable && wcRes.error) {
+          showToast(`Order saved locally; WooCommerce sync note: ${wcRes.error}`);
+        }
+      });
+    }
+
+    // 3. Persist order to local Express/SQLite API if running locally
     fetch('/api/orders', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -1378,22 +1494,6 @@ export default function App() {
     return ranked.filter((p) => p.category === activeCategory);
   }, [searchQuery, activeCategory, catalog]);
 
-  const featuredProducts = useMemo(
-    () => catalog.filter((p) => p.isFeatured),
-    [catalog]
-  );
-  const newArrivalProducts = useMemo(
-    () => catalog.filter((p) => p.isNewArrival),
-    [catalog]
-  );
-  const trendingProducts = useMemo(
-    () => catalog.filter((p) => p.isTrending),
-    [catalog]
-  );
-  const recommendedProducts = useMemo(
-    () => [...catalog].sort((a, b) => (b.rating || 4.8) - (a.rating || 4.8)).slice(0, 4),
-    [catalog]
-  );
   const bundleDeals = useMemo(() => {
     const live = catalog.filter((p) => p.section === 'bundle');
     return live.length > 0 ? live : BUNDLE_DEALS;
@@ -1410,6 +1510,72 @@ export default function App() {
     const live = catalog.filter((p) => p.section === 'flash-grid' || !p.section);
     return live.length > 0 ? live : FLASH_OFFER_PRODUCTS;
   }, [catalog]);
+
+  // Allocate distinct products across Featured, New Arrivals, Trending, and Recommended
+  // so visitors do not see the same jars repeated across overlapping homepage rows.
+  const curatedSections = useMemo(() => {
+    const dealUsed = new Set<string>([
+      ...bundleDeals.slice(0, 3).map((p) => p.id),
+      ...superDeals.slice(0, 3).map((p) => p.id),
+    ]);
+    const assigned = new Set<string>(dealUsed);
+
+    const pickDistinct = (primary: Product[], fallback: Product[], maxCount = 4): Product[] => {
+      const picked: Product[] = [];
+      for (const p of primary) {
+        if (picked.length >= maxCount) break;
+        if (!assigned.has(p.id) && !picked.some((x) => x.id === p.id)) {
+          picked.push(p);
+          assigned.add(p.id);
+        }
+      }
+      for (const p of fallback) {
+        if (picked.length >= maxCount) break;
+        if (!assigned.has(p.id) && !picked.some((x) => x.id === p.id)) {
+          picked.push(p);
+          assigned.add(p.id);
+        }
+      }
+      // Graceful backfill only if the catalog itself is smaller than the sections
+      if (picked.length === 0) {
+        for (const p of primary) {
+          if (picked.length >= maxCount) break;
+          if (!picked.some((x) => x.id === p.id)) picked.push(p);
+        }
+      }
+      return picked;
+    };
+
+    const bestIds = new Set(bestSellingTop.slice(0, 4).map((p) => p.id));
+    const nonBestCatalog = catalog.filter((p) => !bestIds.has(p.id));
+
+    const featured = pickDistinct(
+      catalog.filter((p) => p.isFeatured),
+      nonBestCatalog,
+      4
+    );
+    const newArrivals = pickDistinct(
+      catalog.filter((p) => p.isNewArrival),
+      nonBestCatalog,
+      4
+    );
+    const trending = pickDistinct(
+      catalog.filter((p) => p.isTrending),
+      nonBestCatalog,
+      4
+    );
+    const recommended = pickDistinct(
+      [...nonBestCatalog].sort((a, b) => (b.rating || 4.8) - (a.rating || 4.8)),
+      [...catalog].sort((a, b) => (b.rating || 4.8) - (a.rating || 4.8)),
+      4
+    );
+    return { featured, newArrivals, trending, recommended };
+  }, [catalog, bundleDeals, superDeals, bestSellingTop]);
+
+  const featuredProducts = curatedSections.featured;
+  const newArrivalProducts = curatedSections.newArrivals;
+  const trendingProducts = curatedSections.trending;
+  const recommendedProducts = curatedSections.recommended;
 
   useEffect(() => {
     const syncRouteFromLocation = () => {
@@ -1894,10 +2060,38 @@ export default function App() {
     }
   };
 
-  const handleNotifyMe = (id: string, name: string) => {
+  const handleNotifyMe = async (id: string, name: string, emailValue?: string) => {
     if (notifiedIds.includes(id)) return;
-    setNotifiedIds((prev) => [...prev, id]);
-    showToast(`We'll notify you as soon as "${name}" launches!`);
+    const cleanEmail = (emailValue ?? user?.email ?? '').trim();
+    if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      setNotifyPromptId(id);
+      return;
+    }
+    setNotifySubmitting(true);
+    try {
+      const res = await submitContactMessage({
+        name: user?.name || 'Upcoming Launch Subscriber',
+        email: cleanEmail,
+        subject: `Launch Alert: ${name}`,
+        message: `Customer requested a launch notification for "${name}" (${id}).`,
+      });
+      if (!res.ok) {
+        showToast(res.error || 'Could not save launch alert right now. Please try again.');
+        return;
+      }
+      setNotifiedIds((prev) => {
+        const next = prev.includes(id) ? prev : [...prev, id];
+        try {
+          localStorage.setItem('karar_matab_notified_ids', JSON.stringify(next));
+        } catch {}
+        return next;
+      });
+      setNotifyPromptId(null);
+      setNotifyEmail('');
+      showToast(`Subscribed! We'll email ${cleanEmail} when "${name}" launches.`);
+    } finally {
+      setNotifySubmitting(false);
+    }
   };
 
   const handleNewsletterSubmit = async (e: React.FormEvent) => {
@@ -2084,14 +2278,13 @@ export default function App() {
         <>
       {/* 0. SCROLLING FREE DELIVERY MARQUEE BANNER */}
       {storeConfig.sections.announcementBar &&
-        storeConfig.topMarqueeEnabled !== false &&
-        (storeConfig.topMarqueeText ?? "🎉 CONGRATULATIONS! WE'RE NOW OFFERING FREE DELIVERY 🚚").trim().length > 0 && (
+        storeConfig.topMarqueeEnabled !== false && (
         <div
           className="karar-top-marquee w-full overflow-hidden bg-white dark:bg-[#0e1b14] text-[#054223] dark:text-emerald-300 border-b border-emerald-200 dark:border-emerald-900 py-1.5 select-none"
           role="region"
           aria-label="Store announcement marquee"
         >
-          <div className="karar-top-marquee-track text-[11px] sm:text-[11.5px] font-extrabold uppercase tracking-[0.06em]">
+          <div className="karar-top-marquee-track text-[11px] sm:text-[11.5px] font-extrabold tracking-[0.04em]">
             {[0, 1].map((dupIdx) => (
               <div
                 key={`marquee-half-${dupIdx}`}
@@ -2104,7 +2297,9 @@ export default function App() {
                     className="inline-flex items-center gap-4 px-3 whitespace-nowrap"
                   >
                     <span>
-                      {(storeConfig.topMarqueeText ?? "🎉 CONGRATULATIONS! WE'RE NOW OFFERING FREE DELIVERY 🚚").trim()}
+                      {language === 'ur'
+                        ? DEFAULT_CLEAN_MARQUEE_UR(storeConfig.freeDeliveryThreshold)
+                        : sanitizeMarqueeText(storeConfig.topMarqueeText, storeConfig.freeDeliveryThreshold)}
                     </span>
                     <span aria-hidden="true" className="text-[#16a34a] dark:text-[#4ade80] text-xs">
                       •
@@ -2444,7 +2639,7 @@ export default function App() {
                                 )}
                               </div>
                               <p className="text-[11px] text-gray-500 dark:text-emerald-300/70 tabular-nums">
-                                {product.category} · <strong className="text-[#054223] dark:text-[#facc15]">Rs. {product.price.toLocaleString()}</strong>
+                                {product.category} · <strong className="text-[#054223] dark:text-[#facc15]">{formatStorePrice(product.price, storeConfig.currency)}</strong>
                               </p>
                             </div>
                           </button>
@@ -3639,9 +3834,9 @@ export default function App() {
               className="bg-white dark:bg-[#13241b] rounded-xl border border-amber-200/80 dark:border-emerald-900/70 p-3.5 shadow-xs"
             >
               <div className="flex items-center justify-between gap-2 mb-3">
-                <h3 className="font-display font-extrabold text-[17px] text-gray-900 dark:text-white">Bundle Deals</h3>
+                <h3 className="font-display font-extrabold text-[17px] text-gray-900 dark:text-white">{t.bundleDeals}</h3>
                 <span className="bg-[#f7c547] text-[#221902] text-[10.5px] font-bold px-3 py-1 rounded-full whitespace-nowrap">
-                  Save More | Save Rs. 1,000+
+                  Save More | Save {formatStorePrice(1000, storeConfig.currency)}+
                 </span>
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
@@ -3668,11 +3863,11 @@ export default function App() {
                       </p>
                       <div className="mt-0.5 flex flex-wrap items-baseline gap-1.5 tabular-nums">
                         <span className="font-extrabold text-[13px] text-[#033F12] dark:text-emerald-300">
-                          Rs. {bundle.price.toLocaleString()}
+                          {formatStorePrice(bundle.price, storeConfig.currency)}
                         </span>
                         {bundle.originalPrice && (
                           <span className="text-[10px] text-gray-400 line-through">
-                            Rs. {bundle.originalPrice.toLocaleString()}
+                            {formatStorePrice(bundle.originalPrice, storeConfig.currency)}
                           </span>
                         )}
                       </div>
@@ -3714,7 +3909,7 @@ export default function App() {
               className="bg-white dark:bg-[#13241b] rounded-xl border border-amber-200/80 dark:border-emerald-900/70 p-3.5 shadow-xs"
             >
               <div className="flex items-center justify-between gap-2 mb-3">
-                <h3 className="font-display font-extrabold text-[17px] text-gray-900 dark:text-white">Super Deals</h3>
+                <h3 className="font-display font-extrabold text-[17px] text-gray-900 dark:text-white">{t.superDeals}</h3>
                 <span className="bg-[#e61610] text-white text-[10.5px] font-bold px-3 py-1 rounded-full whitespace-nowrap">
                   Up to 50% Off
                 </span>
@@ -3748,11 +3943,11 @@ export default function App() {
                       </p>
                       <div className="mt-0.5 flex flex-wrap items-baseline gap-1.5 tabular-nums">
                         <span className="font-extrabold text-[13px] text-[#033F12] dark:text-emerald-300">
-                          Rs. {deal.price.toLocaleString()}
+                          {formatStorePrice(deal.price, storeConfig.currency)}
                         </span>
                         {deal.originalPrice && (
                           <span className="text-[10px] text-gray-400 line-through">
-                            Rs. {deal.originalPrice.toLocaleString()}
+                            {formatStorePrice(deal.originalPrice, storeConfig.currency)}
                           </span>
                         )}
                       </div>
@@ -3819,7 +4014,7 @@ export default function App() {
                   </div>
                   <h3 className="text-[12.5px] font-bold text-gray-900 dark:text-white leading-snug">{basket.name}</h3>
                   <p className="text-[14px] font-extrabold text-gray-900 dark:text-[#facc15] my-1 tabular-nums">
-                    Rs. {basket.price.toLocaleString()}
+                    {formatStorePrice(basket.price, storeConfig.currency)}
                   </p>
                   <button
                     type="button"
@@ -3998,7 +4193,7 @@ export default function App() {
                         {product.name}
                       </p>
                       <p className="text-[11.5px] font-extrabold text-[#033F12] dark:text-emerald-300 mt-0.5 tabular-nums">
-                        Rs. {product.price.toLocaleString()}
+                        {formatStorePrice(product.price, storeConfig.currency)}
                       </p>
                     </button>
                     <div className="mt-1.5 flex items-center gap-1">
@@ -4065,7 +4260,7 @@ export default function App() {
                         {product.name}
                       </p>
                       <p className="text-[11.5px] font-extrabold text-[#033F12] dark:text-emerald-300 mt-0.5 tabular-nums">
-                        Rs. {product.price.toLocaleString()}
+                        {formatStorePrice(product.price, storeConfig.currency)}
                       </p>
                     </button>
                     <div className="mt-1.5 flex items-center gap-1">
@@ -4234,17 +4429,52 @@ export default function App() {
                       <h3 className="text-[12.5px] font-bold text-gray-900 dark:text-gray-100 leading-snug mb-2">
                         {item.name}
                       </h3>
-                      <SendAnimatedButton
-                        type="button"
-                        fullWidth
-                        size="xs"
-                        variant={isNotified ? 'whatsapp' : 'emerald'}
-                        label="Notify Me"
-                        sentLabel="Sent!"
-                        isSent={isNotified}
-                        onClick={() => handleNotifyMe(item.id, item.name)}
-                        className="btn-sheen"
-                      />
+                      {notifyPromptId === item.id && !isNotified ? (
+                        <form
+                          onSubmit={(e) => {
+                            e.preventDefault();
+                            void handleNotifyMe(item.id, item.name, notifyEmail);
+                          }}
+                          className="space-y-1.5"
+                        >
+                          <input
+                            type="email"
+                            required
+                            value={notifyEmail}
+                            onChange={(e) => setNotifyEmail(e.target.value)}
+                            placeholder="Your email for alert"
+                            className="w-full px-2 py-1 text-[11px] rounded border border-[#074d1b]/40 bg-white dark:bg-[#0c1811] text-gray-900 dark:text-white focus:outline-none"
+                          />
+                          <div className="flex items-center gap-1">
+                            <button
+                              type="submit"
+                              disabled={notifySubmitting}
+                              className="flex-1 py-1 rounded bg-[#074d1b] text-white text-[10.5px] font-bold cursor-pointer disabled:opacity-60"
+                            >
+                              {notifySubmitting ? 'Saving...' : 'Save Alert'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setNotifyPromptId(null)}
+                              className="px-2 py-1 rounded bg-white/80 text-gray-700 text-[10.5px] font-semibold cursor-pointer"
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        </form>
+                      ) : (
+                        <SendAnimatedButton
+                          type="button"
+                          fullWidth
+                          size="xs"
+                          variant={isNotified ? 'whatsapp' : 'emerald'}
+                          label="Notify Me"
+                          sentLabel="Saved!"
+                          isSent={isNotified}
+                          onClick={() => void handleNotifyMe(item.id, item.name)}
+                          className="btn-sheen"
+                        />
+                      )}
                     </div>
                   </div>
                 </StaggerItem>
@@ -4292,7 +4522,7 @@ export default function App() {
 
           {/* Quick Links */}
           <div>
-            <h4 className="font-bold text-[12.5px] text-white mb-2">Quick Links</h4>
+            <h4 className="font-bold text-[12.5px] text-white mb-2">{t.quickLinks}</h4>
             <ul className="space-y-1 text-[11.5px] text-green-100/85">
               <li>
                 <button
@@ -4332,7 +4562,7 @@ export default function App() {
 
           {/* Health Categories */}
           <div>
-            <h4 className="font-bold text-[12.5px] text-white mb-2">Health Categories</h4>
+            <h4 className="font-bold text-[12.5px] text-white mb-2">{t.healthCategories}</h4>
             <ul className="space-y-1 text-[11.5px] text-green-100/85">
               <li>
                 <button
@@ -4363,7 +4593,7 @@ export default function App() {
                   onClick={() => openCategoryPage('Piles & Gut Care')}
                   className="hover:text-[#facc15] cursor-pointer"
                 >
-                  Women Care
+                  Piles &amp; Gut Care
                 </button>
               </li>
             </ul>
@@ -4371,7 +4601,7 @@ export default function App() {
 
           {/* Customer Support */}
           <div>
-            <h4 className="font-bold text-[12.5px] text-white mb-2">Customer Support</h4>
+            <h4 className="font-bold text-[12.5px] text-white mb-2">{t.customerSupport}</h4>
             <ul className="space-y-1 text-[11.5px] text-green-100/85">
               <li>
                 <button onClick={() => openSitePage('login')} className="hover:text-[#facc15] cursor-pointer">
@@ -4461,13 +4691,15 @@ export default function App() {
           <div className="max-w-[980px] mx-auto px-4 flex flex-wrap items-center justify-between gap-3 text-[11px] text-green-100/80">
             <div className="flex flex-wrap items-center gap-3">
               <p>&copy; 2026 Karar Matab. All Rights Reserved.</p>
-              <button
-                type="button"
-                onClick={openAdminPage}
-                className="text-[10px] text-emerald-400/70 hover:text-[#facc15] transition-colors underline cursor-pointer"
-              >
-                Admin
-              </button>
+              {isAdminSession && (
+                <button
+                  type="button"
+                  onClick={openAdminPage}
+                  className="text-[10px] text-emerald-300 hover:text-[#facc15] transition-colors underline cursor-pointer"
+                >
+                  Admin Portal
+                </button>
+              )}
               <button
                 type="button"
                 onClick={openUpdatesPage}

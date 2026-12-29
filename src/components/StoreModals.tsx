@@ -57,6 +57,8 @@ export interface CartItem {
   image: string;
   quantity: number;
   customItems?: string[];
+  wcProductId?: number;
+  wcCartItemKey?: string;
 }
 
 export interface PlacedOrder {
@@ -1782,11 +1784,11 @@ export function CartDrawer({
                     <Truck className="w-4 h-4 text-[#074d1b] shrink-0" />
                     {subtotal >= freeDeliveryThreshold ? (
                       <span>
-                        Congratulations! You unlocked <strong className="font-bold">FREE Delivery</strong> over Rs. 2,000
+                        Congratulations! You unlocked <strong className="font-bold">FREE Delivery</strong> over {formatStorePrice(freeDeliveryThreshold, currency)}
                       </span>
                     ) : (
                       <span>
-                        Add <strong className="font-bold text-[#053519]">Rs. {remainingForFree.toLocaleString()}</strong> more for Free Delivery Over Rs. 2,000
+                        Add <strong className="font-bold text-[#053519]">{formatStorePrice(remainingForFree, currency)}</strong> more for Free Delivery over {formatStorePrice(freeDeliveryThreshold, currency)}
                       </span>
                     )}
                   </div>
@@ -1848,7 +1850,7 @@ export function CartDrawer({
                               )}
                               <div className="flex items-center justify-between mt-3">
                                 <span className="font-extrabold text-sm text-[#054223] tabular-nums">
-                                  Rs. {(item.price * item.quantity).toLocaleString()}
+                                  {formatStorePrice(item.price * item.quantity, currency)}
                                 </span>
                                 <div className="flex items-center gap-1.5">
                                   <button
@@ -2152,7 +2154,7 @@ export function CartDrawer({
                       <p className="text-xs text-[#197254] font-medium mt-0.5 truncate">{product.subtitle}</p>
                     )}
                     <p className="font-extrabold text-sm text-[#054223] mt-1 tabular-nums">
-                      Rs. {product.price.toLocaleString()}
+                      {formatStorePrice(product.price, currency)}
                     </p>
                     <div className="flex items-center gap-2 mt-2.5">
                       <button
@@ -2222,7 +2224,7 @@ export function CartDrawer({
                     <p>
                       {order.items.reduce((s, i) => s + i.quantity, 0)} item(s) ·{' '}
                       <strong className="text-[#054223] tabular-nums">
-                        Rs. {order.total.toLocaleString()}
+                        {formatStorePrice(order.total, currency)}
                       </strong>{' '}
                       ({order.paymentMethod || 'Cash on Delivery'})
                     </p>

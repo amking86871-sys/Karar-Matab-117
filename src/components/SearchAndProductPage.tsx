@@ -32,6 +32,7 @@ import {
 import { StoreLanguage } from '../i18n/translations';
 import { OnlineOrderContext, buildWhatsAppOrderUrl, launchWhatsAppLink } from './StoreModals';
 import { CategoryRecord, fetchReviews, submitReview } from '../lib/supabaseService';
+import { isValidPublicReview, validateReviewInput } from '../lib/storefrontSanitize';
 import {
   AmbientBotanicalBackdrop,
   AnimatedImageReveal,
@@ -140,7 +141,7 @@ export function ProductDetailPage({
     let active = true;
     fetchReviews(product.id)
       .then((supaReviews) => {
-        if (active) setReviews(supaReviews);
+        if (active) setReviews(supaReviews.filter(isValidPublicReview));
       })
       .catch(() => {});
     return () => {
@@ -150,7 +151,11 @@ export function ProductDetailPage({
 
   const handleReviewSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!revAuthor.trim() || revComment.trim().length < 4) return;
+    const validationErr = validateReviewInput(revAuthor, revComment);
+    if (validationErr) {
+      onNotify?.(validationErr);
+      return;
+    }
     setRevSubmitting(true);
     try {
       const res = await submitReview({

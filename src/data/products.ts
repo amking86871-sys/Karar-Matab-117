@@ -40,6 +40,9 @@ export interface Product {
   isNewArrival?: boolean;
   isTrending?: boolean;
   createdAt?: string;
+  wcProductId?: number;
+  wcInStock?: boolean;
+  wcStockStatus?: string;
 }
 
 export interface BasketDeal {
@@ -216,8 +219,8 @@ export const DEFAULT_DEAL_MEDIA_ITEMS: DealMediaItem[] = [
 
 export const DEFAULT_STORE_CONFIG: StoreConfig = {
   storeName: 'Karar Matab',
-  announcementText: 'Free Delivery Over Rs. 2000 | 100% Pure Unani Herbal Care',
-  topMarqueeText: "🎉 CONGRATULATIONS! WE'RE NOW OFFERING FREE DELIVERY 🚚",
+  announcementText: 'Free Delivery on orders over Rs. 2,000 across Pakistan | 100% Pure Unani Herbal Care',
+  topMarqueeText: 'Free Delivery on orders over Rs. 2,000 across Pakistan | 100% Pure Unani Herbal Care',
   topMarqueeEnabled: true,
   currency: 'PKR',
   taxRatePercent: 0,
@@ -773,9 +776,9 @@ export const BUY_AGAIN_PRODUCTS: Product[] = [
     image: '/src/assets/images/buy_ashwagandha_1798115779170.jpg',
     gallery: ['/src/assets/images/buy_ashwagandha_1798115779170.jpg', '/src/assets/images/best_pure_shilajit_1798115738409.jpg'],
     section: 'buy-again',
-    shortDescription: '100% pure Asgand Nagori root formulation for sleep & stamina.',
+    shortDescription: 'Traditional Unani digestive root & herbal powder blend for gut comfort.',
     description:
-      'Authentic root-only Digestive Churan Refill powder for restorative sleep, calmness, and muscle strength.',
+      'Authentic root-based Digestive Churan Refill formulated with Asgand Nagori and soothing botanicals for digestion, calmness, and daily vitality.',
     specifications: [
       { label: 'Unani Name', value: 'Asgand Nagori (Withania somnifera)' },
       { label: 'Net Weight', value: '200g Amber Jar' },
@@ -843,9 +846,9 @@ export const FLASH_OFFER_PRODUCTS: Product[] = [
     image: '/src/assets/images/flash_corn_resistance_1798115782326.jpg',
     gallery: ['/src/assets/images/flash_corn_resistance_1798115782326.jpg', '/src/assets/images/bundle_joint_immunity_1798115696698.jpg'],
     section: 'flash-grid',
-    shortDescription: '3-piece targeted herbal foot & callus softening regimen.',
+    shortDescription: '3-piece soothing herbal regimen for throat comfort and seasonal care.',
     description:
-      'Targeted Unani 3-piece foot & skin resistance formulation that softens hardened calluses naturally.',
+      'Targeted Unani 3-piece herbal formulation crafted with warming botanicals to soothe throat irritation and seasonal discomfort.',
     specifications: [
       { label: 'Pack Size', value: '3 Botanical Tubes/Bottles' },
       { label: 'Use', value: 'Topical Application' },
@@ -894,9 +897,9 @@ export const FLASH_OFFER_PRODUCTS: Product[] = [
   },
   {
     id: 'flash-3',
-    name: 'Joint Care Herbal Capsule',
+    name: 'Juniper Hair & Scalp Oil',
     subtitle: '(3 Pieces)',
-    slug: 'joint-care-herbal-capsule',
+    slug: 'juniper-hair-scalp-oil',
     sku: 'KM-FLS-003',
     barcode: '896400100503',
     productType: 'physical',
@@ -928,9 +931,9 @@ export const FLASH_OFFER_PRODUCTS: Product[] = [
   },
   {
     id: 'flash-4',
-    name: 'Joint-Care Herbal Cream',
+    name: 'Argan & Herbal Massage Oil',
     subtitle: '(3 Pieces)',
-    slug: 'joint-care-herbal-cream',
+    slug: 'argan-herbal-massage-oil',
     sku: 'KM-FLS-004',
     barcode: '896400100504',
     productType: 'physical',
@@ -945,9 +948,9 @@ export const FLASH_OFFER_PRODUCTS: Product[] = [
     image: '/src/assets/images/flash_argan_oil_1798115820414.jpg',
     gallery: ['/src/assets/images/flash_argan_oil_1798115820414.jpg', '/src/assets/images/flash_juniper_hair_1798115781547.jpg', '/src/assets/images/bundle_joint_immunity_1798115696698.jpg'],
     section: 'flash-grid',
-    shortDescription: 'Dual-action Argan & warming Karishar pain-relief oil set.',
+    shortDescription: 'Dual-action cold-pressed Argan & warming herbal massage oil set.',
     description:
-      'Dual-action pure botanical oil blend combining Argan nourishment with warming Unani pain-relief herbs.',
+      'Dual-action pure botanical oil blend combining Moroccan Argan nourishment with warming Unani herbs for joint, muscle, and scalp care.',
     specifications: [
       { label: 'Mineral Oil', value: '0% — 100% Pure Cold-Pressed' },
       { label: 'Pack', value: '3 x 100ml Bottles' },

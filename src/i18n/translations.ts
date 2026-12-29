@@ -2,7 +2,7 @@ export type StoreLanguage = 'en' | 'ur';
 
 export const TRANSLATIONS = {
   en: {
-    announcement: 'Free Delivery Over Rs. 2000 | 100% Pure Unani Herbal Care',
+    announcement: 'Free Delivery on orders over Rs. 2,000 across Pakistan | 100% Pure Unani Herbal Care',
     trackOrder: 'Track Order',
     help: 'Help',
     myHub: 'My Hub',
@@ -45,11 +45,17 @@ export const TRANSLATIONS = {
     addToCart: 'Add to Cart',
     viewDetails: 'View Details',
     buyNow: 'Buy Now',
-    freeDeliveryNote: 'Free Delivery Over Rs. 2000 | 100% Pure Unani Herbal Care',
+    freeDeliveryNote: 'Free Delivery on orders over Rs. 2,000 across Pakistan | 100% Pure Unani Herbal Care',
+    flashFreeDelivery: 'Limited-batch herbal savings — Free Delivery (COD) on orders over Rs. 2,000',
+    bundleDeals: 'Bundle Deals',
+    superDeals: 'Super Deals',
+    quickLinks: 'Quick Links',
+    healthCategories: 'Health Categories',
+    customerSupport: 'Customer Support',
     newsletterHeadline: 'Newsletter',
   },
   ur: {
-    announcement: '2000 روپے سے زائد آرڈر پر مفت ڈیلیوری | 100% خالص یونانی علاج',
+    announcement: 'پاکستان بھر میں 2,000 روپے سے زائد آرڈر پر مفت ڈیلیوری | 100% خالص یونانی علاج',
     trackOrder: 'آرڈر ٹریک کریں',
     help: 'مدد',
     myHub: 'کسٹمر ڈیش بورڈ',
@@ -92,7 +98,13 @@ export const TRANSLATIONS = {
     addToCart: 'کارٹ میں شامل کریں',
     viewDetails: 'تفصیل دیکھیں',
     buyNow: 'ابھی خریدیں',
-    freeDeliveryNote: '2000 روپے سے زائد آرڈر پر مفت ڈیلیوری | 100% خالص یونانی علاج',
+    freeDeliveryNote: 'پاکستان بھر میں 2,000 روپے سے زائد آرڈر پر مفت ڈیلیوری | 100% خالص یونانی علاج',
+    flashFreeDelivery: 'محدود مدت کی آفر — 2,000 روپے سے زائد آرڈر پر مفت ڈیلیوری (COD)',
+    bundleDeals: 'بنڈل آفرز',
+    superDeals: 'سپر آفرز',
+    quickLinks: 'اہم لنکس',
+    healthCategories: 'صحت کی اقسام',
+    customerSupport: 'کسٹمر سپورٹ',
     newsletterHeadline: 'نیوز لیٹر',
   },
 } as const;
