@@ -66,7 +66,7 @@ export function OnlinePaymentPage({
   onPlaceOrder: (
     order: Omit<PlacedOrder, 'orderId' | 'createdAt' | 'status'>,
     clearCart?: boolean
-  ) => PlacedOrder;
+  ) => PlacedOrder | Promise<PlacedOrder | null>;
   onTrackOrder: (orderId?: string) => void;
   onNotify: (msg: string) => void;
 }) {
@@ -313,23 +313,31 @@ export function OnlinePaymentPage({
         ? `Bank Transfer (IBFT) - ${selectedBank.name} (${accountNumber.trim()})`
         : `${methodDisplayName} (${accountNumber.trim()})`;
 
-    const order = onPlaceOrder(
-      {
-        customerName: fullName.trim(),
-        phone: accountNumber.trim(),
-        email: draft?.email,
-        city: cleanCity,
-        address: cleanAddress,
-        paymentMethod: fullMethodLabel,
-        subtotal,
-        discount,
-        shippingFee: deliveryFee,
-        couponCode: draft?.appliedPromo || undefined,
-        items: activeItems,
-        total,
-      },
-      draft?.clearCartOnPlace ?? true
+    const order = await Promise.resolve(
+      onPlaceOrder(
+        {
+          customerName: fullName.trim(),
+          phone: accountNumber.trim(),
+          email: draft?.email,
+          city: cleanCity,
+          address: cleanAddress,
+          paymentMethod: fullMethodLabel,
+          paymentMethodId: selectedMethod === 'bank' ? 'bacs' : selectedMethod,
+          subtotal,
+          discount,
+          shippingFee: deliveryFee,
+          couponCode: draft?.appliedPromo || undefined,
+          items: activeItems,
+          total,
+        },
+        draft?.clearCartOnPlace ?? true
+      )
     );
+    if (!order) {
+      setIsSendingOrder(false);
+      setError('Order could not be completed. Please review your details and try again.');
+      return;
+    }
 
     const lines = activeItems.map(
       (i) => `- ${i.name} x${i.quantity} (Rs. ${(i.price * i.quantity).toLocaleString()})`

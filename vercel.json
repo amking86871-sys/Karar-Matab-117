@@ -43,7 +43,15 @@
       "destination": "/api/wc-store?path=:path*"
     },
     {
-      "source": "/((?!api/|sw\\.js|version\\.json|manifest\\.webmanifest|assets/|images/).*)",
+      "source": "/api/wc-orders/:path*",
+      "destination": "/api/wc-orders?path=:path*"
+    },
+    {
+      "source": "/api/wc-admin/:path*",
+      "destination": "/api/wc-admin?path=:path*"
+    },
+    {
+      "source": "/((?!api(?:/|$)|sw\\.js|version\\.json|manifest\\.webmanifest|assets/|images/).*)",
       "destination": "/index.html"
     }
   ]

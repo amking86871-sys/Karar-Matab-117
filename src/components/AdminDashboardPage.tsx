@@ -486,7 +486,22 @@ export function AdminDashboardPage({
         setAdminErrorBanner(`Seed warning: ${seedRes.error}`);
       }
 
-      const [supaOrders, customers, coupons, reviews, msgs, supaCats, supaCfg] = await Promise.all([
+      const wcOrdersPromise = fetch('/api/wc-admin/orders?per_page=100', {
+        headers: { Authorization: `Bearer ${authToken}` },
+      })
+        .then(async (r) => {
+          const d = (await r.json().catch(() => ({}))) as {
+            ok?: boolean;
+            orders?: PlacedOrder[];
+            code?: string;
+            error?: string;
+          };
+          return { status: r.status, data: d };
+        })
+        .catch(() => null);
+
+      const [wcOrdersRes, supaOrders, customers, coupons, reviews, msgs, supaCats, supaCfg] = await Promise.all([
+        wcOrdersPromise,
         fetchAllAdminOrders(),
         getAllCustomers(),
         fetchAllCoupons(),
@@ -496,7 +511,16 @@ export function AdminDashboardPage({
         fetchSupabaseSettings(),
       ]);
 
-      setAdminOrders(supaOrders);
+      if (wcOrdersRes?.status === 200 && wcOrdersRes.data.ok && Array.isArray(wcOrdersRes.data.orders)) {
+        setAdminOrders(wcOrdersRes.data.orders);
+      } else {
+        setAdminOrders(supaOrders);
+        if (wcOrdersRes?.data?.code === 'WC_REST_NOT_CONFIGURED') {
+          setAdminErrorBanner(
+            'WooCommerce Storefront is active, but admin order/product write access needs WOOCOMMERCE_CONSUMER_KEY & WOOCOMMERCE_CONSUMER_SECRET on the server.'
+          );
+        }
+      }
       setCustomersList(customers);
       if (coupons.length > 0) setCouponsList(coupons);
       setReviewsList(reviews);
@@ -658,6 +682,53 @@ export function AdminDashboardPage({
       isTrending: Boolean(editingProduct.isTrending),
     };
 
+    if (editingProduct.wcProductId) {
+      try {
+        const priceVal = Number(editingProduct.price);
+        const origVal =
+          editingProduct.originalPrice != null ? Number(editingProduct.originalPrice) : undefined;
+        const regularPrice = origVal != null && origVal > priceVal ? origVal : priceVal;
+        const salePrice = origVal != null && origVal > priceVal ? priceVal : null;
+        const stockVal = Math.max(0, Number(editingProduct.stock ?? 0));
+
+        const wcRes = await fetch(`/api/wc-admin/products/${editingProduct.wcProductId}`, {
+          method: 'PATCH',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${authToken}`,
+          },
+          body: JSON.stringify({
+            name: editingProduct.name.trim(),
+            sku: editingProduct.sku?.trim() || undefined,
+            regular_price: regularPrice,
+            sale_price: salePrice,
+            manage_stock: true,
+            stock_quantity: stockVal,
+            stock_status: stockVal > 0 ? 'instock' : 'outofstock',
+            description: editingProduct.description?.trim() || editingProduct.name.trim(),
+            short_description: editingProduct.shortDescription?.trim() || '',
+          }),
+        });
+        const wcJson = (await wcRes.json().catch(() => ({}))) as { ok?: boolean; error?: string };
+        if (!wcRes.ok || !wcJson.ok) {
+          const errMsg = `Failed to update WooCommerce product: ${wcJson.error || `HTTP ${wcRes.status}`}`;
+          setAdminErrorBanner(errMsg);
+          onNotify(errMsg);
+          return;
+        }
+        setEditingProduct(null);
+        await onRefreshCatalog();
+        await loadAdminData();
+        onNotify('Product updated in WooCommerce!');
+        return;
+      } catch (err) {
+        const errMsg = `Failed to update WooCommerce product: ${err instanceof Error ? err.message : 'Network error'}`;
+        setAdminErrorBanner(errMsg);
+        onNotify(errMsg);
+        return;
+      }
+    }
+
     const saveRes = await saveSupabaseProduct(fullProd);
     if (!saveRes.ok) {
       const errMsg = `Failed to save product to Supabase: ${saveRes.error}`;
@@ -696,6 +767,28 @@ export function AdminDashboardPage({
   const handleDeleteProduct = async (id: string, name: string) => {
     if (!authToken) return;
     setAdminErrorBanner(null);
+
+    if (id.startsWith('wc-')) {
+      const wcId = Number(id.slice(3));
+      if (Number.isInteger(wcId) && wcId > 0) {
+        const wcRes = await fetch(`/api/wc-admin/products/${wcId}`, {
+          method: 'DELETE',
+          headers: { Authorization: `Bearer ${authToken}` },
+        });
+        const wcJson = (await wcRes.json().catch(() => ({}))) as { ok?: boolean; error?: string };
+        if (!wcRes.ok || !wcJson.ok) {
+          const msg = `Failed to trash "${name}" in WooCommerce: ${wcJson.error || `HTTP ${wcRes.status}`}`;
+          setAdminErrorBanner(msg);
+          onNotify(msg);
+          return;
+        }
+        await onRefreshCatalog();
+        await loadAdminData();
+        onNotify(`Moved "${name}" to WooCommerce trash.`);
+        return;
+      }
+    }
+
     const res = await deleteSupabaseProduct(id);
     if (!res.ok) {
       const msg = `Failed to delete "${name}": ${res.error}`;
@@ -710,7 +803,34 @@ export function AdminDashboardPage({
 
   const handleUpdateStockQuick = async (product: Product, newStock: number) => {
     setAdminErrorBanner(null);
-    const updated = { ...product, stock: Math.max(0, newStock) };
+    const safeStock = Math.max(0, newStock);
+
+    if (product.wcProductId && authToken) {
+      const wcRes = await fetch(`/api/wc-admin/products/${product.wcProductId}`, {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${authToken}`,
+        },
+        body: JSON.stringify({
+          manage_stock: true,
+          stock_quantity: safeStock,
+          stock_status: safeStock > 0 ? 'instock' : 'outofstock',
+        }),
+      });
+      const wcJson = (await wcRes.json().catch(() => ({}))) as { ok?: boolean; error?: string };
+      if (!wcRes.ok || !wcJson.ok) {
+        const msg = `Failed to update WooCommerce stock for "${product.name}": ${wcJson.error || `HTTP ${wcRes.status}`}`;
+        setAdminErrorBanner(msg);
+        onNotify(msg);
+        return;
+      }
+      await onRefreshCatalog();
+      onNotify(`WooCommerce stock for "${product.name}" updated to ${safeStock}`);
+      return;
+    }
+
+    const updated = { ...product, stock: safeStock };
     const res = await saveSupabaseProduct(updated);
     if (!res.ok) {
       const msg = `Failed to update stock for "${product.name}": ${res.error}`;
@@ -790,36 +910,74 @@ export function AdminDashboardPage({
     const notesText = `Confirmed by Admin (${new Date().toLocaleString()})`;
 
     try {
-      const res = await updateOrderStatus(orderId, status, notesText);
-      if (!res.ok) {
-        const msg = `Failed to update order #${orderId}: ${res.error}`;
-        setAdminErrorBanner(msg);
-        onNotify(msg);
-        return;
+      const isWcOrder = Boolean(targetOrder?.wcOrderId || targetOrder?.source === 'woocommerce');
+      if (isWcOrder) {
+        const wcId = targetOrder?.wcOrderId || Number(orderId);
+        const wcRes = await fetch(`/api/wc-admin/orders/${encodeURIComponent(String(wcId))}`, {
+          method: 'PATCH',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${authToken}`,
+          },
+          body: JSON.stringify({ status, customer_note: notesText }),
+        });
+        const wcJson = (await wcRes.json().catch(() => ({}))) as {
+          ok?: boolean;
+          order?: PlacedOrder;
+          error?: string;
+        };
+        if (!wcRes.ok || !wcJson.ok) {
+          const msg = `Failed to update WooCommerce order #${orderId}: ${wcJson.error || `HTTP ${wcRes.status}`}`;
+          setAdminErrorBanner(msg);
+          onNotify(msg);
+          return;
+        }
+        setAdminOrders((prev) =>
+          prev.map((o) =>
+            o.orderId === orderId
+              ? wcJson.order
+                ? { ...o, ...wcJson.order, awaitingConfirmation: false }
+                : {
+                    ...o,
+                    status: status as PlacedOrder['status'],
+                    awaitingConfirmation: false,
+                    notes: notesText,
+                  }
+              : o
+          )
+        );
+      } else {
+        const res = await updateOrderStatus(orderId, status, notesText);
+        if (!res.ok) {
+          const msg = `Failed to update order #${orderId}: ${res.error}`;
+          setAdminErrorBanner(msg);
+          onNotify(msg);
+          return;
+        }
+
+        setAdminOrders((prev) =>
+          prev.map((o) =>
+            o.orderId === orderId
+              ? {
+                  ...o,
+                  status: status as PlacedOrder['status'],
+                  awaitingConfirmation: false,
+                  notes: notesText,
+                }
+              : o
+          )
+        );
+
+        // Broadcast real-time status update to SSE listeners & update local SQLite order record
+        fetch(`/api/admin/orders/${encodeURIComponent(orderId)}`, {
+          method: 'PATCH',
+          headers: {
+            'Content-Type': 'application/json',
+            ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}),
+          },
+          body: JSON.stringify({ status }),
+        }).catch(() => {});
       }
-
-      setAdminOrders((prev) =>
-        prev.map((o) =>
-          o.orderId === orderId
-            ? {
-                ...o,
-                status: status as PlacedOrder['status'],
-                awaitingConfirmation: false,
-                notes: notesText,
-              }
-            : o
-        )
-      );
-
-      // Broadcast real-time status update to SSE listeners & update local SQLite order record
-      fetch(`/api/admin/orders/${encodeURIComponent(orderId)}`, {
-        method: 'PATCH',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}),
-        },
-        body: JSON.stringify({ status }),
-      }).catch(() => {});
 
       if (status !== 'Cancelled') {
         setOpenReceiptOrderId(orderId);

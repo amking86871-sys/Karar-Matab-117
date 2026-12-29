@@ -33,6 +33,7 @@ import { StoreLanguage } from '../i18n/translations';
 import { OnlineOrderContext, buildWhatsAppOrderUrl, launchWhatsAppLink } from './StoreModals';
 import { CategoryRecord, fetchReviews, submitReview } from '../lib/supabaseService';
 import { isValidPublicReview, validateReviewInput } from '../lib/storefrontSanitize';
+import { WcProductVariation, fetchWcProductVariations } from '../lib/woocommerceStoreApi';
 import {
   AmbientBotanicalBackdrop,
   AnimatedImageReveal,
@@ -53,7 +54,7 @@ export function rankSearchProducts(query: string, catalog: Product[] = ALL_PRODU
   const scored = catalog
     .map((product) => {
       const name = product.name.toLowerCase();
-      const category = product.category.toLowerCase();
+      const category = [product.category, ...(product.categories || [])].join(' ').toLowerCase();
       const brand = (product.brand || '').toLowerCase();
       const sku = (product.sku || '').toLowerCase();
       const subtitle = (product.subtitle || '').toLowerCase();
@@ -106,8 +107,29 @@ export function ProductDetailPage({
   onBackHome: () => void;
   onOpenCategory: (categoryName: string) => void;
   onOpenProduct: (product: Product) => void;
-  onAddToCart: (product: Product, qty: number, variantNote?: string, sourceRect?: FlightSourceRect) => void;
-  onBuyNow?: (product: Product, qty: number, variantNote?: string) => void;
+  onAddToCart: (
+    product: Product,
+    qty: number,
+    variantNote?: string,
+    sourceRect?: FlightSourceRect,
+    wcVariation?: {
+      id: number;
+      label: string;
+      attributes: Array<{ attribute: string; value: string }>;
+      maxStock?: number;
+    }
+  ) => void;
+  onBuyNow?: (
+    product: Product,
+    qty: number,
+    variantNote?: string,
+    wcVariation?: {
+      id: number;
+      label: string;
+      attributes: Array<{ attribute: string; value: string }>;
+      maxStock?: number;
+    }
+  ) => void;
   onToggleSave: (product: Product, sourceRect?: FlightSourceRect) => void;
   onOpenOnlineSend?: (ctx: OnlineOrderContext) => void;
   onNotify?: (msg: string) => void;
@@ -121,8 +143,11 @@ export function ProductDetailPage({
   const [selectedSize, setSelectedSize] = useState<string>(product.sizes?.[0] || '');
   const [selectedColor, setSelectedColor] = useState<string>(product.colors?.[0] || '');
   const [infoTab, setInfoTab] = useState<'specs' | 'delivery' | 'returns'>('specs');
+  const [wcVariations, setWcVariations] = useState<WcProductVariation[]>([]);
+  const [wcVariationsLoading, setWcVariationsLoading] = useState(false);
+  const [selectedVariationId, setSelectedVariationId] = useState<number | null>(null);
 
-  // Reviews from SQLite
+  // Reviews
   const [reviews, setReviews] = useState<ProductReview[]>([]);
   const [revAuthor, setRevAuthor] = useState('');
   const [revRating, setRevRating] = useState(5);
@@ -135,7 +160,31 @@ export function ProductDetailPage({
     setSelectedImage(imgs[0]);
     setSelectedSize(product.sizes?.[0] || '');
     setSelectedColor(product.colors?.[0] || '');
-  }, [product.id]);
+    setWcVariations([]);
+    setSelectedVariationId(null);
+
+    if (product.productType === 'variable' && product.wcProductId) {
+      let active = true;
+      setWcVariationsLoading(true);
+      fetchWcProductVariations(product.wcProductId)
+        .then((res) => {
+          if (!active) return;
+          if (res.ok && res.variations.length > 0) {
+            setWcVariations(res.variations);
+            const firstInStock = res.variations.find((v) => v.isInStock && v.isPurchasable) || res.variations[0];
+            setSelectedVariationId(firstInStock.id);
+            if (firstInStock.image) setSelectedImage(firstInStock.image);
+          }
+        })
+        .catch(() => {})
+        .finally(() => {
+          if (active) setWcVariationsLoading(false);
+        });
+      return () => {
+        active = false;
+      };
+    }
+  }, [product.id, product.productType, product.wcProductId]);
 
   useEffect(() => {
     let active = true;
@@ -179,17 +228,60 @@ export function ProductDetailPage({
     }
   };
 
+  const selectedVariation = useMemo(
+    () => wcVariations.find((v) => v.id === selectedVariationId) || null,
+    [wcVariations, selectedVariationId]
+  );
+
+  const displayPrice = selectedVariation ? selectedVariation.price : product.price;
+  const displayOriginalPrice = selectedVariation
+    ? selectedVariation.originalPrice
+    : product.originalPrice;
+  const displaySku = selectedVariation?.sku || product.sku;
   const isSaved = savedProductIds.includes(product.id);
-  const stockCount = typeof product.stock === 'number' ? product.stock : 25;
-  const isOutOfStock = stockCount <= 0;
-  const isLowStock = stockCount > 0 && stockCount <= (product.lowStockThreshold ?? 5);
+  const stockCount = selectedVariation
+    ? selectedVariation.stockQty
+    : typeof product.stock === 'number'
+    ? product.stock
+    : 25;
+  const isOutOfStock = selectedVariation
+    ? !selectedVariation.isInStock || !selectedVariation.isPurchasable || selectedVariation.stockQty <= 0
+    : product.wcInStock === false || product.wcIsPurchasable === false || stockCount <= 0;
+  const isLowStock =
+    !isOutOfStock &&
+    stockCount > 0 &&
+    stockCount <= (product.lowStockThreshold ?? 5);
+  const stockText = selectedVariation?.stockStatus || product.wcStockStatus;
 
   const savingsPercent =
-    product.originalPrice && product.originalPrice > product.price
-      ? Math.round(((product.originalPrice - product.price) / product.originalPrice) * 100)
+    displayOriginalPrice && displayOriginalPrice > displayPrice
+      ? Math.round(((displayOriginalPrice - displayPrice) / displayOriginalPrice) * 100)
       : 0;
 
-  const variantNote = [selectedSize, selectedColor].filter(Boolean).join(' · ') || undefined;
+  const variantNote =
+    selectedVariation?.label ||
+    [selectedSize, selectedColor].filter(Boolean).join(' · ') ||
+    undefined;
+  const wcVariationArg = selectedVariation
+    ? {
+        id: selectedVariation.id,
+        label: selectedVariation.label,
+        attributes: selectedVariation.attributes,
+        maxStock: selectedVariation.maxQty,
+      }
+    : undefined;
+  const effectiveProduct: Product = selectedVariation
+    ? {
+        ...product,
+        price: selectedVariation.price,
+        originalPrice: selectedVariation.originalPrice,
+        sku: selectedVariation.sku,
+        image: selectedVariation.image || product.image,
+        stock: selectedVariation.stockQty,
+        wcInStock: selectedVariation.isInStock,
+        wcIsPurchasable: selectedVariation.isPurchasable,
+      }
+    : product;
 
   const relatedProducts = useMemo(() => {
     const preferredIds = [
@@ -212,7 +304,7 @@ export function ProductDetailPage({
   const whatsappUrl = buildWhatsAppOrderUrl(
     `Assalam-o-Alaikum Karar Matab! I would like to order:\n- ${product.name}${
       variantNote ? ` (${variantNote})` : ''
-    } x${qty} (${formatStorePrice(product.price * qty, currency)})\nPlease confirm Cash on Delivery.`
+    } x${qty} (${formatStorePrice(displayPrice * qty, currency)})\nPlease confirm Cash on Delivery.`
   );
 
   return (
@@ -348,9 +440,9 @@ export function ProductDetailPage({
                 >
                   {product.category} {product.subcategory ? `· ${product.subcategory}` : ''}
                 </button>
-                {product.sku && (
+                {displaySku && (
                   <span className="text-[11px] font-mono text-gray-500 dark:text-gray-400">
-                    SKU: {product.sku}
+                    SKU: {displaySku}
                   </span>
                 )}
               </div>
@@ -382,7 +474,7 @@ export function ProductDetailPage({
               <span className="font-semibold text-gray-800 dark:text-white tabular-nums">
                 {(product.rating || 4.8).toFixed(1)}
               </span>
-              <span className="text-gray-400">({reviews.length || product.reviewCount || 12} reviews)</span>
+              <span className="text-gray-400">({reviews.length || product.reviewCount || 0} reviews)</span>
               <span aria-hidden="true">·</span>
               <span
                 className={`font-bold ${
@@ -394,20 +486,20 @@ export function ProductDetailPage({
                 }`}
               >
                 {isOutOfStock
-                  ? 'Out of Stock'
+                  ? stockText || 'Out of Stock'
                   : isLowStock
-                  ? `Low Stock — Only ${stockCount} Left`
-                  : `In Stock (${stockCount} Ready to Dispatch)`}
+                  ? stockText || `Low Stock — Only ${stockCount} Left`
+                  : stockText || `In Stock (${stockCount} Ready to Dispatch)`}
               </span>
             </div>
 
             <div className="flex items-baseline gap-3 py-2 border-y border-gray-100 dark:border-emerald-900/60">
               <span className="text-2xl sm:text-3xl font-extrabold text-[#054223] dark:text-emerald-300 tabular-nums">
-                {formatStorePrice(product.price, currency)}
+                {formatStorePrice(displayPrice, currency)}
               </span>
-              {product.originalPrice && (
+              {displayOriginalPrice && displayOriginalPrice > displayPrice && (
                 <span className="text-sm text-gray-400 line-through tabular-nums">
-                  {formatStorePrice(product.originalPrice, currency)}
+                  {formatStorePrice(displayOriginalPrice, currency)}
                 </span>
               )}
               {savingsPercent > 0 && (
@@ -417,8 +509,53 @@ export function ProductDetailPage({
 
             <p className="text-sm text-gray-700 dark:text-gray-300 leading-relaxed">{product.description}</p>
 
-            {/* Available Sizes / Pack Options */}
-            {product.sizes && product.sizes.length > 0 && (
+            {/* Live WooCommerce Variations */}
+            {wcVariationsLoading && (
+              <div className="flex items-center gap-2 text-xs text-gray-500">
+                <Loader2 className="w-3.5 h-3.5 animate-spin text-[#074d1b]" />
+                <span>Loading product options...</span>
+              </div>
+            )}
+            {wcVariations.length > 0 && (
+              <div className="space-y-1.5">
+                <p className="text-xs font-bold text-gray-700 dark:text-gray-200">
+                  Select Option:{' '}
+                  <span className="text-[#074d1b] dark:text-[#facc15]">
+                    {selectedVariation?.label || 'Choose a variant'}
+                  </span>
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  {wcVariations.map((v) => {
+                    const active = v.id === selectedVariationId;
+                    const vOut = !v.isInStock || !v.isPurchasable;
+                    return (
+                      <button
+                        key={v.id}
+                        type="button"
+                        onClick={() => {
+                          setSelectedVariationId(v.id);
+                          setQty(1);
+                          if (v.image) setSelectedImage(v.image);
+                        }}
+                        className={`px-3 py-1.5 rounded-lg border text-xs font-bold transition-colors cursor-pointer ${
+                          active
+                            ? 'bg-[#074d1b] text-white border-[#074d1b]'
+                            : vOut
+                            ? 'bg-gray-100 dark:bg-[#13241b] text-gray-400 border-gray-200 line-through'
+                            : 'bg-white dark:bg-[#13241b] text-gray-800 dark:text-gray-200 border-gray-300 dark:border-emerald-900 hover:border-[#074d1b]'
+                        }`}
+                      >
+                        {v.label} · {formatStorePrice(v.price, currency)}
+                        {vOut ? ' (Out)' : ''}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {/* Available Sizes / Pack Options (when not using live WC variations) */}
+            {wcVariations.length === 0 && product.sizes && product.sizes.length > 0 && (
               <div className="space-y-1.5">
                 <p className="text-xs font-bold text-gray-700 dark:text-gray-200">
                   Pack Size: <span className="text-[#074d1b] dark:text-[#facc15]">{selectedSize}</span>
@@ -512,12 +649,22 @@ export function ProductDetailPage({
                   onClick={(e) => {
                     const imgEl = e.currentTarget.closest('section')?.querySelector('img') || e.currentTarget;
                     const r = imgEl.getBoundingClientRect();
-                    onAddToCart(product, qty, variantNote, { left: r.left, top: r.top, width: r.width, height: r.height });
+                    onAddToCart(
+                      effectiveProduct,
+                      qty,
+                      variantNote,
+                      { left: r.left, top: r.top, width: r.width, height: r.height },
+                      wcVariationArg
+                    );
                   }}
                   className="btn-sheen flex-1 py-3 px-4 rounded-xl bg-[#074d1b] hover:bg-[#053b14] disabled:opacity-45 text-white font-bold text-sm flex items-center justify-center gap-2 transition-colors cursor-pointer"
                 >
                   <ShoppingBag className="w-4 h-4" />
-                  <span>Add to Bag — {formatStorePrice(product.price * qty, currency)}</span>
+                  <span>
+                    {isOutOfStock
+                      ? 'Out of Stock'
+                      : `Add to Bag — ${formatStorePrice(displayPrice * qty, currency)}`}
+                  </span>
                 </motion.button>
 
                 <button
@@ -544,7 +691,7 @@ export function ProductDetailPage({
                   <button
                     type="button"
                     disabled={isOutOfStock}
-                    onClick={() => onBuyNow(product, qty, variantNote)}
+                    onClick={() => onBuyNow(effectiveProduct, qty, variantNote, wcVariationArg)}
                     className="btn-sheen py-2.5 px-4 rounded-xl bg-[#dcb555] hover:bg-[#e5bf60] disabled:opacity-45 text-[#142611] font-extrabold text-xs sm:text-sm flex items-center justify-center gap-1.5 cursor-pointer"
                   >
                     <Zap className="w-4 h-4" />
@@ -557,23 +704,27 @@ export function ProductDetailPage({
                   onClick={() => {
                     const defaultMsg = `Assalam-o-Alaikum Karar Matab! I would like to order:\n- ${product.name}${
                       variantNote ? ` (${variantNote})` : ''
-                    } x${qty} (${formatStorePrice(product.price * qty, currency)})\nPlease confirm my order.`;
+                    } x${qty} (${formatStorePrice(displayPrice * qty, currency)})\nPlease confirm my order.`;
                     if (onOpenOnlineSend) {
                       onOpenOnlineSend({
                         title: `Order ${product.name}`,
                         defaultMessage: defaultMsg,
                         items: [
                           {
-                            id: product.id,
+                            id: selectedVariation ? `${product.id}-v${selectedVariation.id}` : product.id,
                             name: product.name,
                             subtitle: variantNote || product.subtitle,
-                            price: product.price,
-                            originalPrice: product.originalPrice,
-                            image: product.image,
+                            price: displayPrice,
+                            originalPrice: displayOriginalPrice,
+                            image: effectiveProduct.image,
                             quantity: qty,
+                            wcProductId: product.wcProductId,
+                            wcVariationId: selectedVariation?.id,
+                            wcVariationLabel: selectedVariation?.label,
+                            wcAttributes: selectedVariation?.attributes,
                           },
                         ],
-                        total: product.price * qty,
+                        total: displayPrice * qty,
                         clearCartOnPlace: false,
                       });
                     } else {

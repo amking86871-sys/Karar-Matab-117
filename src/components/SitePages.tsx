@@ -44,6 +44,7 @@ import {
   Product,
   formatStorePrice,
 } from '../data/products';
+import { trackWcOrder } from '../lib/woocommerceStoreApi';
 import { supabase } from '../lib/supabase';
 import { CategoryRecord, submitContactMessage, trackSupabaseOrder } from '../lib/supabaseService';
 import {
@@ -297,6 +298,28 @@ export function SitePages({
     setTrackingLookupBusy(true);
     setTrackingSearched(true);
     try {
+      // 1. If this matches a WooCommerce order (numeric ID with stored order key or email), fetch live WC status first
+      if (/^\d+$/.test(cleaned)) {
+        const localMatch = orders.find(
+          (o) =>
+            o.orderId.replace(/^#/, '').trim() === cleaned ||
+            (o.wcOrderId && String(o.wcOrderId) === cleaned)
+        );
+        const lookupEmail = localMatch?.email || '';
+        const lookupKey = localMatch?.wcOrderKey || '';
+        if (lookupEmail || lookupKey) {
+          const wcRes = await trackWcOrder(cleaned, {
+            email: lookupEmail || undefined,
+            orderKey: lookupKey || undefined,
+          });
+          if (wcRes.ok && wcRes.order) {
+            setRemoteTrackedOrder(wcRes.order);
+            return;
+          }
+        }
+      }
+
+      // 2. Fallback: Supabase / local Express tracking
       const supaOrd = await trackSupabaseOrder(cleaned);
       if (supaOrd) {
         setRemoteTrackedOrder(supaOrd);

@@ -43,6 +43,21 @@ export interface Product {
   wcProductId?: number;
   wcInStock?: boolean;
   wcStockStatus?: string;
+  wcIsPurchasable?: boolean;
+  wcLowStockRemaining?: number | null;
+  categories?: string[];
+  wcAttributes?: Array<{
+    name: string;
+    taxonomy?: string;
+    hasVariations?: boolean;
+    options: string[];
+  }>;
+  wcAddToCartLimit?: {
+    min: number;
+    max: number;
+    multipleOf: number;
+  };
+  wcCurrencyCode?: string;
 }
 
 export interface BasketDeal {
@@ -233,18 +248,77 @@ export const DEFAULT_STORE_CONFIG: StoreConfig = {
   dealMediaItems: DEFAULT_DEAL_MEDIA_ITEMS,
 };
 
+export interface WcCurrencyConfig {
+  code: string;
+  symbol: string;
+  minorUnit: number;
+  decimalSeparator: string;
+  thousandSeparator: string;
+  prefix: string;
+  suffix: string;
+}
+
+let activeWcCurrency: WcCurrencyConfig = {
+  code: 'PKR',
+  symbol: 'Rs.',
+  minorUnit: 0,
+  decimalSeparator: '.',
+  thousandSeparator: ',',
+  prefix: 'Rs. ',
+  suffix: '',
+};
+
+export function setWcCurrencyConfig(cfg: Partial<WcCurrencyConfig>): void {
+  if (!cfg || typeof cfg !== 'object') return;
+  activeWcCurrency = {
+    code: String(cfg.code || activeWcCurrency.code || 'PKR').toUpperCase(),
+    symbol: String(cfg.symbol || activeWcCurrency.symbol || 'Rs.'),
+    minorUnit:
+      typeof cfg.minorUnit === 'number' && Number.isFinite(cfg.minorUnit)
+        ? Math.max(0, Math.min(4, Math.floor(cfg.minorUnit)))
+        : activeWcCurrency.minorUnit,
+    decimalSeparator: String(cfg.decimalSeparator || '.'),
+    thousandSeparator: String(cfg.thousandSeparator ?? ','),
+    prefix: cfg.prefix !== undefined ? String(cfg.prefix) : `${cfg.symbol || activeWcCurrency.symbol} `,
+    suffix: cfg.suffix !== undefined ? String(cfg.suffix) : '',
+  };
+}
+
+export function getWcCurrencyConfig(): WcCurrencyConfig {
+  return activeWcCurrency;
+}
+
 export const CURRENCY_RATES: Record<'PKR' | 'USD' | 'AED', { symbol: string; multiplier: number }> = {
   PKR: { symbol: 'Rs.', multiplier: 1 },
   USD: { symbol: '$', multiplier: 0.0036 },
   AED: { symbol: 'AED', multiplier: 0.0132 },
 };
 
+function formatWithSeparators(value: number, decimals: number, decSep: string, thouSep: string): string {
+  const fixed = value.toFixed(decimals);
+  const [intPart, fracPart] = fixed.split('.');
+  const formattedInt = intPart.replace(/\B(?=(\d{3})+(?!\d))/g, thouSep);
+  return fracPart ? `${formattedInt}${decSep}${fracPart}` : formattedInt;
+}
+
 export function formatStorePrice(amountPkr: number, currency: 'PKR' | 'USD' | 'AED' = 'PKR'): string {
+  const safe = Number.isFinite(amountPkr) ? amountPkr : 0;
   const cfg = CURRENCY_RATES[currency] || CURRENCY_RATES.PKR;
   if (currency === 'PKR') {
-    return `Rs. ${Math.round(amountPkr).toLocaleString()}`;
+    const wc = activeWcCurrency;
+    const isWhole = Math.abs(safe - Math.round(safe)) < 0.005;
+    const decimals = wc.code === 'PKR' ? (isWhole ? 0 : Math.min(2, wc.minorUnit)) : wc.minorUnit;
+    const numStr = formatWithSeparators(
+      decimals === 0 ? Math.round(safe) : safe,
+      decimals,
+      wc.decimalSeparator,
+      wc.thousandSeparator
+    );
+    const prefix = wc.code === 'PKR' ? (wc.prefix || 'Rs. ') : (wc.prefix || `${wc.symbol} `);
+    const suffix = wc.suffix || '';
+    return `${prefix}${numStr}${suffix}`.trim();
   }
-  const converted = amountPkr * cfg.multiplier;
+  const converted = safe * cfg.multiplier;
   return `${cfg.symbol} ${converted.toFixed(2)}`;
 }
 

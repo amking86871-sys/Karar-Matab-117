@@ -26,7 +26,15 @@ import {
   CreditCard,
   Banknote,
   Smartphone,
+  Loader2,
+  ExternalLink,
 } from 'lucide-react';
+import {
+  formatPaymentMethodLabel,
+  type WcCartTotals,
+  type WcShippingRate,
+  type WcCartCoupon,
+} from '../lib/woocommerceStoreApi';
 import {
   BASKET_PICK_OPTIONS,
   BasketDeal,
@@ -58,11 +66,22 @@ export interface CartItem {
   quantity: number;
   customItems?: string[];
   wcProductId?: number;
+  wcVariationId?: number;
+  wcVariationLabel?: string;
+  wcAttributes?: Array<{ attribute: string; value: string }>;
   wcCartItemKey?: string;
+  maxStock?: number;
 }
 
 export interface PlacedOrder {
   orderId: string;
+  wcOrderId?: number;
+  wcOrderKey?: string;
+  wcStatus?: string;
+  source?: 'woocommerce' | 'supabase' | 'local';
+  currency?: string;
+  paymentMethodId?: string;
+  paymentRedirectUrl?: string;
   customerName: string;
   phone: string;
   email?: string;
@@ -152,7 +171,7 @@ export function OnlineOrderModal({
   onPlaceOrder: (
     order: Omit<PlacedOrder, 'orderId' | 'createdAt' | 'status'>,
     clearCart?: boolean
-  ) => PlacedOrder;
+  ) => PlacedOrder | Promise<PlacedOrder | null>;
   onNotify: (msg: string) => void;
   onOpenPaymentPage?: (draft: {
     method: 'jazzcash' | 'easypaisa' | 'bank' | 'card';
@@ -236,17 +255,24 @@ export function OnlineOrderModal({
         typeof context.total === 'number'
           ? context.total
           : context.items.reduce((sum, i) => sum + i.price * i.quantity, 0);
-      const created = onPlaceOrder(
-        {
-          customerName: cleanName,
-          phone: cleanPhone,
-          city: cleanCity,
-          address: `Online WhatsApp Order (${cleanCity})`,
-          items: context.items,
-          total: computedTotal,
-        },
-        context.clearCartOnPlace ?? true
+      const created = await Promise.resolve(
+        onPlaceOrder(
+          {
+            customerName: cleanName,
+            phone: cleanPhone,
+            city: cleanCity,
+            address: `Online WhatsApp Order (${cleanCity})`,
+            items: context.items,
+            total: computedTotal,
+          },
+          context.clearCartOnPlace ?? true
+        )
       );
+      if (!created) {
+        setIsSending(false);
+        setError('Order could not be placed. Please check stock and try again.');
+        return;
+      }
       placedOrderId = created.orderId;
     }
 
@@ -530,6 +556,14 @@ export function CartDrawer({
   onNotify,
   onOpenOnlineSend,
   onOpenPaymentPage,
+  wcActive = false,
+  wcCartTotals = null,
+  wcPaymentMethods = [],
+  wcShippingRates = [],
+  wcAppliedCoupons = [],
+  onApplyWcCoupon,
+  onRemoveWcCoupon,
+  onSelectWcShippingRate,
 }: {
   isOpen: boolean;
   onClose: () => void;
@@ -548,7 +582,7 @@ export function CartDrawer({
   onPlaceOrder: (
     order: Omit<PlacedOrder, 'orderId' | 'createdAt' | 'status'>,
     clearCart?: boolean
-  ) => PlacedOrder;
+  ) => PlacedOrder | Promise<PlacedOrder | null>;
   onToggleSaveProduct: (product: Product) => void;
   onMoveSavedToCart: (product: Product) => void;
   onTrackOrder: (orderId?: string) => void;
@@ -567,6 +601,14 @@ export function CartDrawer({
     total?: number;
     items?: CartItem[];
   }) => void;
+  wcActive?: boolean;
+  wcCartTotals?: WcCartTotals | null;
+  wcPaymentMethods?: string[];
+  wcShippingRates?: WcShippingRate[];
+  wcAppliedCoupons?: WcCartCoupon[];
+  onApplyWcCoupon?: (code: string) => Promise<{ ok: boolean; error?: string }>;
+  onRemoveWcCoupon?: (code: string) => Promise<{ ok: boolean; error?: string }>;
+  onSelectWcShippingRate?: (packageId: number, rateId: string) => Promise<void>;
 }) {
   const [activeTab, setActiveTab] = useState<'bag' | 'saved' | 'orders'>('bag');
   const [step, setStep] = useState<'cart' | 'checkout' | 'success'>('cart');
@@ -575,6 +617,9 @@ export function CartDrawer({
   const [appliedPromo, setAppliedPromo] = useState<string | null>(null);
   const [promoError, setPromoError] = useState('');
   const [copiedWhatsApp, setCopiedWhatsApp] = useState(false);
+  const [selectedWcGatewayId, setSelectedWcGatewayId] = useState<string>('cod');
+  const [isSubmittingOrder, setIsSubmittingOrder] = useState(false);
+  const submitLockRef = useRef(false);
 
   const savedCheckoutDefaults = (() => {
     try {
@@ -629,37 +674,68 @@ export function CartDrawer({
   }, [openToCheckoutSignal]);
 
   const bagCount = items.reduce((sum, item) => sum + item.quantity, 0);
-  const subtotal = items.reduce((sum, item) => sum + item.price * item.quantity, 0);
+  const localSubtotal = items.reduce((sum, item) => sum + item.price * item.quantity, 0);
 
   const [customDiscountAmount, setCustomDiscountAmount] = useState<number | null>(null);
 
-  let discount = customDiscountAmount != null ? customDiscountAmount : 0;
+  let localDiscount = customDiscountAmount != null ? customDiscountAmount : 0;
   if (customDiscountAmount == null) {
     if (appliedPromo === 'HIKMAT10') {
-      discount = Math.round(subtotal * 0.1);
+      localDiscount = Math.round(localSubtotal * 0.1);
     } else if (appliedPromo === 'KARAR200') {
-      discount = Math.min(subtotal, 200);
+      localDiscount = Math.min(localSubtotal, 200);
     }
   }
 
+  const useWcTotals = Boolean(wcActive && wcCartTotals && items.length > 0 && wcCartTotals.subtotal > 0);
+  const subtotal = useWcTotals ? wcCartTotals!.subtotal : localSubtotal;
+  const discount = useWcTotals ? wcCartTotals!.discount : localDiscount;
   const discountedSubtotal = Math.max(0, subtotal - discount);
-  const deliveryFee =
-    subtotal === 0
-      ? 0
-      : shippingMethod === 'express'
-      ? expressShippingFee
-      : appliedPromo === 'FREESHIP' || subtotal >= freeDeliveryThreshold
-      ? 0
-      : standardShippingFee;
-  const taxAmount = Math.round(discountedSubtotal * (Math.max(0, taxRatePercent) / 100));
-  const total = discountedSubtotal + deliveryFee + taxAmount;
+  const deliveryFee = useWcTotals
+    ? wcCartTotals!.shipping
+    : localSubtotal === 0
+    ? 0
+    : shippingMethod === 'express'
+    ? expressShippingFee
+    : appliedPromo === 'FREESHIP' || localSubtotal >= freeDeliveryThreshold
+    ? 0
+    : standardShippingFee;
+  const taxAmount = useWcTotals
+    ? wcCartTotals!.tax
+    : Math.round(discountedSubtotal * (Math.max(0, taxRatePercent) / 100));
+  const total = useWcTotals ? wcCartTotals!.total : discountedSubtotal + deliveryFee + taxAmount;
   const remainingForFree = Math.max(0, freeDeliveryThreshold - subtotal);
   const progressPercent = Math.min(100, Math.round((subtotal / freeDeliveryThreshold) * 100));
+  const activeCouponLabel =
+    wcActive && wcAppliedCoupons.length > 0
+      ? wcAppliedCoupons.map((c) => c.code).join(', ')
+      : appliedPromo;
+
+  // Keep selected WooCommerce gateway valid when WooCommerce returns enabled gateways
+  React.useEffect(() => {
+    if (!wcActive || wcPaymentMethods.length === 0) return;
+    if (!wcPaymentMethods.includes(selectedWcGatewayId)) {
+      const preferred = wcPaymentMethods.includes('cod') ? 'cod' : wcPaymentMethods[0];
+      setSelectedWcGatewayId(preferred);
+    }
+  }, [wcActive, wcPaymentMethods, selectedWcGatewayId]);
 
   const applyPromoCode = async (rawCode: string) => {
     const code = rawCode.trim().toUpperCase();
     if (!code) {
       setPromoError('Please enter a promo code.');
+      return;
+    }
+    if (wcActive && onApplyWcCoupon) {
+      const res = await onApplyWcCoupon(code);
+      if (res.ok) {
+        setAppliedPromo(code);
+        setPromoInput(code);
+        setPromoError('');
+        onNotify(`Coupon ${code} applied!`);
+      } else {
+        setPromoError(res.error || 'Coupon could not be applied.');
+      }
       return;
     }
     const result = await validateCoupon(code, subtotal);
@@ -741,25 +817,41 @@ export function CartDrawer({
     setCheckoutStep(2);
   };
 
-  const paymentLabel =
-    paymentMethod === 'cod'
-      ? 'Cash on Delivery'
-      : paymentMethod === 'wallet'
-      ? `JazzCash / Easypaisa${onlineAccountNumber.trim() ? ` (${onlineAccountNumber.trim()})` : ''}`
-      : `Bank Transfer (IBFT)${onlineAccountNumber.trim() ? ` (${onlineAccountNumber.trim()})` : ''}`;
+  const effectiveWcPaymentMode = wcActive && wcPaymentMethods.length > 0;
+  const paymentLabel = effectiveWcPaymentMode
+    ? formatPaymentMethodLabel(selectedWcGatewayId)
+    : paymentMethod === 'cod'
+    ? 'Cash on Delivery'
+    : paymentMethod === 'wallet'
+    ? `JazzCash / Easypaisa${onlineAccountNumber.trim() ? ` (${onlineAccountNumber.trim()})` : ''}`
+    : `Bank Transfer (IBFT)${onlineAccountNumber.trim() ? ` (${onlineAccountNumber.trim()})` : ''}`;
 
-  const handleCheckoutSubmit = (sendViaWhatsAppNow = false) => {
+  const handleCheckoutSubmit = async (sendViaWhatsAppNow = false) => {
+    if (submitLockRef.current) return;
     if (!name.trim() || !phone.trim() || !city.trim() || !addressLine1.trim()) {
       setError('Please complete your shipping information.');
       setCheckoutStep(1);
       return;
     }
-    if (paymentMethod !== 'cod' && onlineAccountNumber.replace(/[^0-9]/g, '').length < 7) {
+    if (email.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
+      setError('Please enter a valid email address.');
+      setCheckoutStep(1);
+      return;
+    }
+    if (!effectiveWcPaymentMode && paymentMethod !== 'cod' && onlineAccountNumber.replace(/[^0-9]/g, '').length < 7) {
       setError('Please enter your mobile / account number for online payment.');
       setCheckoutStep(2);
       return;
     }
+    if (items.length === 0) {
+      setError('Your cart is empty.');
+      return;
+    }
+
     setError('');
+    submitLockRef.current = true;
+    setIsSubmittingOrder(true);
+
     const formattedAddress = [
       addressLine1.trim(),
       addressLine2.trim(),
@@ -771,59 +863,88 @@ export function CartDrawer({
       .join(', ');
 
     const effectivePhone =
-      paymentMethod !== 'cod' && onlineAccountNumber.trim()
+      !effectiveWcPaymentMode && paymentMethod !== 'cod' && onlineAccountNumber.trim()
         ? onlineAccountNumber.trim()
         : phone.trim();
 
-    const order = onPlaceOrder(
-      {
-        customerName: name.trim(),
-        phone: effectivePhone,
-        email: email.trim() || undefined,
-        country,
-        postalCode: postalCode.trim() || undefined,
-        city: city.trim(),
-        address: formattedAddress,
-        billingAddress: sameBillingAddress ? formattedAddress : billingAddress.trim() || formattedAddress,
-        shippingMethod: shippingMethod === 'express' ? 'Express Courier' : 'Standard Courier',
-        paymentMethod: paymentLabel,
-        subtotal,
-        discount,
-        tax: taxAmount,
-        shippingFee: deliveryFee,
-        couponCode: appliedPromo || undefined,
-        items,
-        total,
-      },
-      true
-    );
+    const selectedShippingRate = wcShippingRates.find((r) => r.selected);
 
-    if (sendViaWhatsAppNow) {
-      const lines = items.map(
-        (i) => `- ${i.name} x${i.quantity} (Rs. ${(i.price * i.quantity).toLocaleString()})`
+    try {
+      const orderResult = await Promise.resolve(
+        onPlaceOrder(
+          {
+            customerName: name.trim(),
+            phone: effectivePhone,
+            email: email.trim() || undefined,
+            country,
+            postalCode: postalCode.trim() || undefined,
+            city: city.trim(),
+            address: addressLine1.trim(),
+            billingAddress: sameBillingAddress
+              ? addressLine1.trim()
+              : billingAddress.trim() || addressLine1.trim(),
+            shippingMethod:
+              effectiveWcPaymentMode && selectedShippingRate
+                ? selectedShippingRate.name
+                : shippingMethod === 'express'
+                ? 'Express Courier'
+                : 'Standard Courier',
+            paymentMethod: paymentLabel,
+            paymentMethodId: effectiveWcPaymentMode ? selectedWcGatewayId : paymentMethod,
+            subtotal,
+            discount,
+            tax: taxAmount,
+            shippingFee: deliveryFee,
+            couponCode: activeCouponLabel || undefined,
+            items,
+            total,
+            notes: [addressLine2.trim(), province].filter(Boolean).join(', ') || undefined,
+          },
+          true
+        )
       );
-      const waText = [
-        `Assalam-o-Alaikum Karar Matab!`,
-        `Order #${order.orderId} Confirmed (${paymentLabel})`,
-        `Name: ${name.trim()}`,
-        `Mobile / Account No: ${effectivePhone}`,
-        onlineTxnRef.trim() ? `Transaction / Ref ID: ${onlineTxnRef.trim()}` : '',
-        `City: ${city.trim()}`,
-        `Address: ${formattedAddress}`,
-        `Items:\n${lines.join('\n')}`,
-        `Total Payable: Rs. ${total.toLocaleString()}`,
-      ]
-        .filter(Boolean)
-        .join('\n');
-      launchWhatsAppLink(buildWhatsAppOrderUrl(waText));
-    }
 
-    setSubmittedPaymentLabel(paymentLabel);
-    setCompletedOrder(order);
-    setAppliedPromo(null);
-    setPromoInput('');
-    setCheckoutStep(1);
-    setStep('success');
+      if (!orderResult) {
+        setError('Order could not be completed. Please review your details and try again.');
+        return;
+      }
+
+      if (sendViaWhatsAppNow && !effectiveWcPaymentMode) {
+        const lines = items.map(
+          (i) => `- ${i.name} x${i.quantity} (${formatStorePrice(i.price * i.quantity, currency)})`
+        );
+        const waText = [
+          `Assalam-o-Alaikum Karar Matab!`,
+          `Order #${orderResult.orderId} Confirmed (${paymentLabel})`,
+          `Name: ${name.trim()}`,
+          `Mobile / Account No: ${effectivePhone}`,
+          onlineTxnRef.trim() ? `Transaction / Ref ID: ${onlineTxnRef.trim()}` : '',
+          `City: ${city.trim()}`,
+          `Address: ${formattedAddress}`,
+          `Items:\n${lines.join('\n')}`,
+          `Total Payable: ${formatStorePrice(total, currency)}`,
+        ]
+          .filter(Boolean)
+          .join('\n');
+        launchWhatsAppLink(buildWhatsAppOrderUrl(waText));
+      }
+
+      setSubmittedPaymentLabel(orderResult.paymentMethod || paymentLabel);
+      setCompletedOrder(orderResult);
+      setAppliedPromo(null);
+      setPromoInput('');
+      setCheckoutStep(1);
+      setStep('success');
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : 'Could not place your order right now. Please try again.'
+      );
+    } finally {
+      submitLockRef.current = false;
+      setIsSubmittingOrder(false);
+    }
   };
 
   const resetAndClose = () => {
@@ -950,7 +1071,18 @@ export function CartDrawer({
                     </p>
                   </div>
 
-                  <div className="flex items-center gap-2.5 shrink-0">
+                  <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+                    {liveCompletedOrder.paymentRedirectUrl && (
+                      <a
+                        href={liveCompletedOrder.paymentRedirectUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="px-4 py-2.5 rounded-full bg-[#dcb555] hover:bg-[#e5bf60] text-[#142611] font-extrabold text-xs inline-flex items-center gap-1.5 transition-colors"
+                      >
+                        <span>Complete Payment</span>
+                        <ExternalLink className="w-3.5 h-3.5" />
+                      </a>
+                    )}
                     <button
                       type="button"
                       onClick={() => {
@@ -1236,37 +1368,59 @@ export function CartDrawer({
 
                   <div className="space-y-2">
                     <h3 className="text-xs font-bold text-gray-900 dark:text-white">Shipping Method</h3>
-                    <div className="grid sm:grid-cols-2 gap-2.5">
-                      {[
-                        {
-                          id: 'standard' as const,
-                          title: 'Standard Courier (2–4 Days)',
-                          feeText:
-                            subtotal >= freeDeliveryThreshold || appliedPromo === 'FREESHIP'
-                              ? 'FREE'
-                              : formatStorePrice(standardShippingFee, currency),
-                        },
-                        {
-                          id: 'express' as const,
-                          title: 'Express Next-Day Dispatch',
-                          feeText: formatStorePrice(expressShippingFee, currency),
-                        },
-                      ].map((sm) => (
-                        <button
-                          key={sm.id}
-                          type="button"
-                          onClick={() => setShippingMethod(sm.id)}
-                          className={`p-3 rounded-xl border text-left flex items-center justify-between text-xs cursor-pointer transition-colors ${
-                            shippingMethod === sm.id
-                              ? 'border-[#074d1b] bg-[#f4faf5] dark:bg-emerald-950/60 font-bold text-[#054223] dark:text-emerald-200'
-                              : 'border-gray-200 dark:border-emerald-900 text-gray-700 dark:text-gray-300'
-                          }`}
-                        >
-                          <span>{sm.title}</span>
-                          <span className="tabular-nums font-extrabold">{sm.feeText}</span>
-                        </button>
-                      ))}
-                    </div>
+                    {wcActive && wcShippingRates.length > 0 ? (
+                      <div className="grid sm:grid-cols-2 gap-2.5">
+                        {wcShippingRates.map((rate) => (
+                          <button
+                            key={`${rate.packageId}-${rate.rateId}`}
+                            type="button"
+                            onClick={() => void onSelectWcShippingRate?.(rate.packageId, rate.rateId)}
+                            className={`p-3 rounded-xl border text-left flex items-center justify-between text-xs cursor-pointer transition-colors ${
+                              rate.selected
+                                ? 'border-[#074d1b] bg-[#f4faf5] dark:bg-emerald-950/60 font-bold text-[#054223] dark:text-emerald-200'
+                                : 'border-gray-200 dark:border-emerald-900 text-gray-700 dark:text-gray-300'
+                            }`}
+                          >
+                            <span>{rate.name}</span>
+                            <span className="tabular-nums font-extrabold">
+                              {rate.price === 0 ? 'FREE' : formatStorePrice(rate.price, currency)}
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    ) : (
+                      <div className="grid sm:grid-cols-2 gap-2.5">
+                        {[
+                          {
+                            id: 'standard' as const,
+                            title: 'Standard Courier (2–4 Days)',
+                            feeText:
+                              subtotal >= freeDeliveryThreshold || appliedPromo === 'FREESHIP'
+                                ? 'FREE'
+                                : formatStorePrice(standardShippingFee, currency),
+                          },
+                          {
+                            id: 'express' as const,
+                            title: 'Express Next-Day Dispatch',
+                            feeText: formatStorePrice(expressShippingFee, currency),
+                          },
+                        ].map((sm) => (
+                          <button
+                            key={sm.id}
+                            type="button"
+                            onClick={() => setShippingMethod(sm.id)}
+                            className={`p-3 rounded-xl border text-left flex items-center justify-between text-xs cursor-pointer transition-colors ${
+                              shippingMethod === sm.id
+                                ? 'border-[#074d1b] bg-[#f4faf5] dark:bg-emerald-950/60 font-bold text-[#054223] dark:text-emerald-200'
+                                : 'border-gray-200 dark:border-emerald-900 text-gray-700 dark:text-gray-300'
+                            }`}
+                          >
+                            <span>{sm.title}</span>
+                            <span className="tabular-nums font-extrabold">{sm.feeText}</span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
                   </div>
 
                   <div className="space-y-2">
@@ -1318,29 +1472,82 @@ export function CartDrawer({
               {/* STEP 2: PAYMENT */}
               {checkoutStep === 2 && (
                 <div className="space-y-4">
-                  <h3 className="text-xs font-bold text-gray-900">Select Payment Method</h3>
+                  <h3 className="text-xs font-bold text-gray-900 dark:text-white">Select Payment Method</h3>
 
-                  <div className="space-y-2.5">
-                    {[
-                      {
-                        id: 'cod' as const,
-                        title: 'Cash on Delivery (COD)',
-                        desc: 'Pay in cash upon parcel arrival anywhere in Pakistan',
-                        icon: <Banknote className="w-4 h-4 text-[#074d1b]" />,
-                      },
-                      {
-                        id: 'wallet' as const,
-                        title: 'JazzCash / Easypaisa',
-                        desc: 'Add your number & send order on dedicated online payment page →',
-                        icon: <Smartphone className="w-4 h-4 text-[#074d1b]" />,
-                      },
-                      {
-                        id: 'bank' as const,
-                        title: 'Direct Bank Transfer (IBFT)',
-                        desc: 'Meezan Bank Ltd — open dedicated online payment page →',
-                        icon: <CreditCard className="w-4 h-4 text-[#074d1b]" />,
-                      },
-                    ].map((opt) => {
+                  {effectiveWcPaymentMode ? (
+                    <div className="space-y-2.5">
+                      {wcPaymentMethods.map((gwId) => {
+                        const active = selectedWcGatewayId === gwId;
+                        const isCod = gwId === 'cod';
+                        const isBank = gwId === 'bacs' || gwId === 'cheque';
+                        return (
+                          <button
+                            key={gwId}
+                            type="button"
+                            onClick={() => {
+                              setSelectedWcGatewayId(gwId);
+                              setError('');
+                            }}
+                            className={`w-full text-left p-4 rounded-xl border transition-all flex items-start gap-3 cursor-pointer ${
+                              active
+                                ? 'border-[#074d1b] bg-[#f4faf5] ring-1 ring-[#074d1b]/30'
+                                : 'border-gray-200 bg-white hover:border-gray-300'
+                            }`}
+                          >
+                            <div
+                              className={`mt-0.5 w-4 h-4 rounded-full border flex items-center justify-center shrink-0 ${
+                                active ? 'border-[#074d1b]' : 'border-gray-300'
+                              }`}
+                            >
+                              {active && <span className="w-2 h-2 rounded-full bg-[#074d1b]" />}
+                            </div>
+                            <div className="flex-1">
+                              <div className="flex items-center gap-2">
+                                {isCod ? (
+                                  <Banknote className="w-4 h-4 text-[#074d1b]" />
+                                ) : isBank ? (
+                                  <CreditCard className="w-4 h-4 text-[#074d1b]" />
+                                ) : (
+                                  <Smartphone className="w-4 h-4 text-[#074d1b]" />
+                                )}
+                                <span className="text-xs font-bold text-gray-900">
+                                  {formatPaymentMethodLabel(gwId)}
+                                </span>
+                              </div>
+                              <p className="text-[11px] text-gray-500 mt-1">
+                                {isCod
+                                  ? 'Pay in cash when your parcel arrives.'
+                                  : isBank
+                                  ? 'Order will be placed on hold until bank transfer is confirmed in WooCommerce.'
+                                  : 'Processed securely via WooCommerce checkout gateway.'}
+                              </p>
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  ) : (
+                    <div className="space-y-2.5">
+                      {[
+                        {
+                          id: 'cod' as const,
+                          title: 'Cash on Delivery (COD)',
+                          desc: 'Pay in cash upon parcel arrival anywhere in Pakistan',
+                          icon: <Banknote className="w-4 h-4 text-[#074d1b]" />,
+                        },
+                        {
+                          id: 'wallet' as const,
+                          title: 'JazzCash / Easypaisa',
+                          desc: 'Add your number & send order on dedicated online payment page →',
+                          icon: <Smartphone className="w-4 h-4 text-[#074d1b]" />,
+                        },
+                        {
+                          id: 'bank' as const,
+                          title: 'Direct Bank Transfer (IBFT)',
+                          desc: 'Meezan Bank Ltd — open dedicated online payment page →',
+                          icon: <CreditCard className="w-4 h-4 text-[#074d1b]" />,
+                        },
+                      ].map((opt) => {
                       const active = paymentMethod === opt.id;
                       const openDedicatedNextPage = (method: 'jazzcash' | 'bank') => {
                         if (!onOpenPaymentPage) return false;
@@ -1420,9 +1627,10 @@ export function CartDrawer({
                         </button>
                       );
                     })}
-                  </div>
+                    </div>
+                  )}
 
-                  {paymentMethod !== 'cod' && (
+                  {!effectiveWcPaymentMode && paymentMethod !== 'cod' && (
                     <motion.div
                       initial={{ opacity: 0, y: 6 }}
                       animate={{ opacity: 1, y: 0 }}
@@ -1491,7 +1699,7 @@ export function CartDrawer({
                     <button
                       type="button"
                       onClick={() => {
-                        if (paymentMethod !== 'cod' && onOpenPaymentPage) {
+                        if (!effectiveWcPaymentMode && paymentMethod !== 'cod' && onOpenPaymentPage) {
                           const formattedAddress = [
                             addressLine1.trim(),
                             addressLine2.trim(),
@@ -1523,7 +1731,7 @@ export function CartDrawer({
                       className="py-3 rounded-xl bg-[#074d1b] hover:bg-[#053b14] text-white font-bold text-sm flex items-center justify-center gap-2 transition-colors cursor-pointer"
                     >
                       <span>
-                        {paymentMethod === 'cod'
+                        {effectiveWcPaymentMode || paymentMethod === 'cod'
                           ? 'Continue to Review'
                           : 'Continue to Online Payment'}
                       </span>
@@ -1573,29 +1781,36 @@ export function CartDrawer({
                     <p className="text-gray-700 font-medium">{paymentLabel}</p>
                   </div>
 
+                  {error && (
+                    <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-xs font-semibold text-red-700">
+                      {error}
+                    </div>
+                  )}
+
                   <div className="grid grid-cols-[auto_1fr] gap-3 pt-2">
                     <button
                       type="button"
+                      disabled={isSubmittingOrder}
                       onClick={() => setCheckoutStep(2)}
-                      className="px-4 py-3 rounded-xl border border-gray-200 text-gray-700 font-bold text-xs hover:bg-gray-50 cursor-pointer"
+                      className="px-4 py-3 rounded-xl border border-gray-200 text-gray-700 font-bold text-xs hover:bg-gray-50 disabled:opacity-50 cursor-pointer"
                     >
                       ← Back
                     </button>
-                    <SendAnimatedButton
+                    <button
                       type="button"
-                      fullWidth
-                      variant="emerald"
-                      size="md"
-                      label={`Confirm Order (Rs. ${total.toLocaleString()})`}
-                      sentLabel="Sent!"
-                      hasError={Boolean(error)}
-                      onClick={() => {
-                        window.setTimeout(() => {
-                          handleCheckoutSubmit(paymentMethod !== 'cod');
-                        }, 880);
-                      }}
-                      className="btn-sheen"
-                    />
+                      disabled={isSubmittingOrder}
+                      onClick={() => void handleCheckoutSubmit(!effectiveWcPaymentMode && paymentMethod !== 'cod')}
+                      className="btn-sheen py-3 px-4 rounded-xl bg-[#074d1b] hover:bg-[#053b14] disabled:opacity-60 text-white font-extrabold text-sm flex items-center justify-center gap-2 cursor-pointer transition-colors"
+                    >
+                      {isSubmittingOrder ? (
+                        <>
+                          <Loader2 className="w-4 h-4 animate-spin" />
+                          <span>Placing Order...</span>
+                        </>
+                      ) : (
+                        <span>Confirm Order ({formatStorePrice(total, currency)})</span>
+                      )}
+                    </button>
                   </div>
                 </div>
               )}
@@ -1652,7 +1867,7 @@ export function CartDrawer({
                 )}
                 {discount > 0 && (
                   <div className="flex justify-between text-[#074d1b] dark:text-emerald-400 font-semibold">
-                    <span>Discount ({appliedPromo})</span>
+                    <span>Discount ({activeCouponLabel || 'Coupon'})</span>
                     <span className="tabular-nums">-{formatStorePrice(discount, currency)}</span>
                   </div>
                 )}
@@ -1905,18 +2120,46 @@ export function CartDrawer({
                             <Tag className="w-3.5 h-3.5 text-[#074d1b]" />
                             <span>Apply Promo Code</span>
                           </div>
-                          {appliedPromo && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setAppliedPromo(null);
-                                setPromoInput('');
-                                setPromoError('');
-                              }}
-                              className="text-[11px] font-semibold text-red-600 hover:underline cursor-pointer"
-                            >
-                              Remove ({appliedPromo})
-                            </button>
+                          {wcActive && wcAppliedCoupons.length > 0 ? (
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              {wcAppliedCoupons.map((c) => (
+                                <button
+                                  key={c.code}
+                                  type="button"
+                                  onClick={async () => {
+                                    if (!onRemoveWcCoupon) return;
+                                    const res = await onRemoveWcCoupon(c.code);
+                                    if (res.ok) {
+                                      if (appliedPromo === c.code.toUpperCase()) {
+                                        setAppliedPromo(null);
+                                        setPromoInput('');
+                                      }
+                                      setPromoError('');
+                                      onNotify(`Coupon ${c.code} removed.`);
+                                    } else {
+                                      setPromoError(res.error || 'Could not remove coupon.');
+                                    }
+                                  }}
+                                  className="text-[11px] font-semibold text-red-600 hover:underline cursor-pointer"
+                                >
+                                  Remove ({c.code})
+                                </button>
+                              ))}
+                            </div>
+                          ) : (
+                            appliedPromo && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setAppliedPromo(null);
+                                  setPromoInput('');
+                                  setPromoError('');
+                                }}
+                                className="text-[11px] font-semibold text-red-600 hover:underline cursor-pointer"
+                              >
+                                Remove ({appliedPromo})
+                              </button>
+                            )
                           )}
                         </div>
 
@@ -1934,7 +2177,7 @@ export function CartDrawer({
                                 applyPromoCode(promoInput);
                               }
                             }}
-                            placeholder="ENTER CODE (E.G. HIKMAT10)"
+                            placeholder={wcActive ? 'ENTER WOOCOMMERCE COUPON' : 'ENTER CODE (E.G. HIKMAT10)'}
                             className="flex-1 min-w-0 px-3 py-2 text-xs border border-gray-300 rounded-lg uppercase tracking-wide placeholder:text-gray-400 focus:outline-none focus:border-[#074d1b]"
                           />
                           <button
@@ -1948,25 +2191,27 @@ export function CartDrawer({
 
                         {promoError && <p className="text-[11px] text-red-600 font-medium">{promoError}</p>}
 
-                        <div className="flex flex-wrap gap-2">
-                          {(['HIKMAT10', 'KARAR200', 'FREESHIP'] as const).map((code) => {
-                            const isSelected = appliedPromo === code;
-                            return (
-                              <button
-                                key={code}
-                                type="button"
-                                onClick={() => applyPromoCode(code)}
-                                className={`px-2.5 py-1 rounded-md border text-[11px] font-bold tracking-wide transition-colors cursor-pointer ${
-                                  isSelected
-                                    ? 'bg-[#e9f8e6] border-[#074d1b] text-[#054223]'
-                                    : 'bg-white border-gray-200 text-gray-600 hover:border-[#074d1b] hover:text-[#054223]'
-                                }`}
-                              >
-                                {code}
-                              </button>
-                            );
-                          })}
-                        </div>
+                        {!wcActive && (
+                          <div className="flex flex-wrap gap-2">
+                            {(['HIKMAT10', 'KARAR200', 'FREESHIP'] as const).map((code) => {
+                              const isSelected = appliedPromo === code;
+                              return (
+                                <button
+                                  key={code}
+                                  type="button"
+                                  onClick={() => applyPromoCode(code)}
+                                  className={`px-2.5 py-1 rounded-md border text-[11px] font-bold tracking-wide transition-colors cursor-pointer ${
+                                    isSelected
+                                      ? 'bg-[#e9f8e6] border-[#074d1b] text-[#054223]'
+                                      : 'bg-white border-gray-200 text-gray-600 hover:border-[#074d1b] hover:text-[#054223]'
+                                  }`}
+                                >
+                                  {code}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        )}
                       </div>
                     </>
                   )}
@@ -1984,7 +2229,7 @@ export function CartDrawer({
                       </div>
                       {discount > 0 && (
                         <div className="flex justify-between text-[#074d1b] dark:text-emerald-400 text-xs">
-                          <span>Discount ({appliedPromo})</span>
+                          <span>Discount ({activeCouponLabel || 'Coupon'})</span>
                           <span className="font-semibold tabular-nums">- {formatStorePrice(discount, currency)}</span>
                         </div>
                       )}

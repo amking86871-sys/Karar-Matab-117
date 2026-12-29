@@ -36,6 +36,10 @@ const ALLOWED_QUERY_KEYS = new Set([
   'include',
   'exclude',
   'type',
+  'attributes',
+  'attribute',
+  'attribute_term',
+  'catalog_visibility',
 ]);
 
 function sendJson(res: ServerResponse, statusCode: number, body: Record<string, unknown>) {
@@ -97,6 +101,9 @@ function resolveAllowedRoute(method: string, pathStr: string): string | null {
     if (
       clean === 'products' ||
       clean === 'products/categories' ||
+      clean === 'products/attributes' ||
+      clean === 'products/brands' ||
+      /^products\/attributes\/\d+\/terms$/.test(clean) ||
       /^products\/\d+$/.test(clean) ||
       clean === 'cart' ||
       clean === 'checkout'
@@ -113,6 +120,8 @@ function resolveAllowedRoute(method: string, pathStr: string): string | null {
       clean === 'cart/remove-item' ||
       clean === 'cart/apply-coupon' ||
       clean === 'cart/remove-coupon' ||
+      clean === 'cart/select-shipping-rate' ||
+      clean === 'cart/update-customer' ||
       clean === 'checkout'
     ) {
       return clean;

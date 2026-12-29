@@ -150,11 +150,21 @@ import {
 } from './components/OrderNotifications';
 import { supabase } from './lib/supabase';
 import {
+  WcCartCoupon,
+  WcCartState,
+  WcCartTotals,
+  WcShippingRate,
   addWcCartItem,
-  createWcCodOrder,
+  applyWcCoupon,
+  createWcOrder,
+  ensureWcCartSession,
+  fetchMyWcOrders,
   fetchWcStoreCategories,
   fetchWcStoreProducts,
+  formatPaymentMethodLabel,
   removeWcCartItem,
+  removeWcCoupon,
+  selectWcShippingRate,
   updateWcCartItem,
 } from './lib/woocommerceStoreApi';
 import {
@@ -372,6 +382,21 @@ export default function App() {
     authToken && user?.email?.toLowerCase() === 'mushahidrafiqe744@gmail.com'
   );
   const wcStoreActiveRef = useRef<boolean>(false);
+  const wcCheckoutInFlightRef = useRef<boolean>(false);
+  const [wcActive, setWcActive] = useState<boolean>(false);
+  const [wcCartTotals, setWcCartTotals] = useState<WcCartTotals | null>(null);
+  const [wcPaymentMethods, setWcPaymentMethods] = useState<string[]>([]);
+  const [wcShippingRates, setWcShippingRates] = useState<WcShippingRate[]>([]);
+  const [wcAppliedCoupons, setWcAppliedCoupons] = useState<WcCartCoupon[]>([]);
+  const [wcOrdersNote, setWcOrdersNote] = useState<string | null>(null);
+
+  const applyWcCartState = useCallback((next: WcCartState) => {
+    setCart(next.items);
+    setWcCartTotals(next.totals);
+    setWcPaymentMethods(next.paymentMethods);
+    setWcShippingRates(next.shippingRates);
+    setWcAppliedCoupons(next.coupons);
+  }, []);
 
   const [blogs, setBlogs] = useState<BlogArticle[]>(() => {
     try {
@@ -743,16 +768,34 @@ export default function App() {
 
   const refreshCatalog = useCallback(async () => {
     try {
-      // 1. Try WooCommerce Store API via secure same-origin proxy (/api/wc-store/*)
+      // 1. Primary source of truth: WooCommerce Store API via secure proxy (/api/wc-store/*)
       const wcRes = await fetchWcStoreProducts(100);
-      if (wcRes.ok && wcRes.products.length > 0) {
+      if (wcRes.ok) {
         wcStoreActiveRef.current = true;
+        setWcActive(true);
         setCatalog(wcRes.products);
+        // Hydrate live WooCommerce cart session (totals, shipping rates, enabled gateways)
+        const cartSession = await ensureWcCartSession();
+        if (cartSession.ok && cartSession.cart) {
+          applyWcCartState(cartSession.cart);
+        }
         return;
       }
-      wcStoreActiveRef.current = false;
 
-      // 2. Graceful fallback: Supabase catalog
+      // If WooCommerce IS configured but returned a transient/upstream error, do not silently replace with competing Supabase data
+      if (!wcRes.notConfigured) {
+        wcStoreActiveRef.current = true;
+        setWcActive(true);
+        if (wcRes.error) {
+          showToast(`WooCommerce sync issue: ${wcRes.error}`);
+        }
+        return;
+      }
+
+      wcStoreActiveRef.current = false;
+      setWcActive(false);
+
+      // 2. Fallback only when WOOCOMMERCE_URL is not configured
       const supaProducts = await fetchSupabaseProducts();
       if (supaProducts && supaProducts.length > 0) {
         setCatalog(supaProducts);
@@ -768,18 +811,39 @@ export default function App() {
         }
       }
     } catch {
-      wcStoreActiveRef.current = false;
-      // Keep bundled fallback catalog
+      if (!wcStoreActiveRef.current) {
+        setWcActive(false);
+      }
     }
-  }, []);
+  }, [applyWcCartState]);
+
+  const refreshWcCustomerOrders = useCallback(
+    async (tokenOverride?: string | null) => {
+      const token = tokenOverride ?? authToken;
+      if (!token) return;
+      const wcRes = await fetchMyWcOrders(token);
+      if (wcRes.ok) {
+        setOrders(wcRes.orders);
+        setWcOrdersNote(null);
+      } else if (wcRes.restNotConfigured) {
+        setWcOrdersNote(
+          'Showing orders saved in this browser. Add WOOCOMMERCE_CONSUMER_KEY & SECRET on the server for full WooCommerce order sync across devices.'
+        );
+      } else if (wcRes.error) {
+        setWcOrdersNote(wcRes.error);
+      }
+    },
+    [authToken]
+  );
 
   const refreshCategories = useCallback(async () => {
     try {
       const wcCats = await fetchWcStoreCategories();
-      if (wcCats.ok && wcCats.categories.length > 0) {
+      if (wcCats.ok) {
         setLiveCategories(wcCats.categories);
         return;
       }
+      if (!wcCats.notConfigured) return;
       const cats = await fetchSupabaseCategories();
       if (cats && cats.length > 0) {
         setLiveCategories(cats);
@@ -1065,16 +1129,19 @@ export default function App() {
           triggerDailyRewardOnAuthRef.current(loggedUser);
         }
 
-        // Fetch customer's orders from Supabase
-        const userOrders = await fetchUserOrders(session.user.id);
-        if (userOrders.length > 0) {
-          setOrders(userOrders);
-        }
-
-        // Fetch customer's saved cart from Supabase
-        const remoteCart = await fetchUserCart(session.user.id);
-        if (remoteCart.length > 0) {
-          setCart(remoteCart);
+        // Fetch customer's orders: prefer WooCommerce when active, fallback to Supabase
+        if (wcStoreActiveRef.current) {
+          void refreshWcCustomerOrders(session.access_token);
+        } else {
+          const userOrders = await fetchUserOrders(session.user.id);
+          if (userOrders.length > 0) {
+            setOrders(userOrders);
+          }
+          // Only hydrate Supabase saved cart when WooCommerce cart is not primary
+          const remoteCart = await fetchUserCart(session.user.id);
+          if (remoteCart.length > 0) {
+            setCart(remoteCart);
+          }
         }
       } else if (event === 'SIGNED_OUT') {
         if (loginRewardTimerRef.current) {
@@ -1246,14 +1313,30 @@ export default function App() {
     product: Product,
     qty = 1,
     variantNote?: string,
-    sourceRect?: FlightSourceRect
+    sourceRect?: FlightSourceRect,
+    wcVariation?: {
+      id: number;
+      label: string;
+      attributes: Array<{ attribute: string; value: string }>;
+      maxStock?: number;
+    }
   ) => {
-    if (product.wcInStock === false || (typeof product.stock === 'number' && product.stock <= 0)) {
+    if (
+      product.wcInStock === false ||
+      product.wcIsPurchasable === false ||
+      (typeof product.stock === 'number' && product.stock <= 0)
+    ) {
       showToast(`"${product.name}" is currently out of stock.`);
       return;
     }
 
-    const itemId = variantNote ? `${product.id}::${variantNote}` : product.id;
+    const itemId = wcVariation
+      ? `${product.id}::v${wcVariation.id}`
+      : variantNote
+      ? `${product.id}::${variantNote}`
+      : product.id;
+    const prevCartSnapshot = cart;
+
     setCart((prev) => {
       const existing = prev.find((i) => i.id === itemId);
       if (existing) {
@@ -1264,12 +1347,16 @@ export default function App() {
         {
           id: itemId,
           name: product.name,
-          subtitle: variantNote || product.subtitle,
+          subtitle: wcVariation?.label || variantNote || product.subtitle,
           price: product.price,
           originalPrice: product.originalPrice,
           image: product.image,
           quantity: qty,
           wcProductId: product.wcProductId,
+          wcVariationId: wcVariation?.id,
+          wcVariationLabel: wcVariation?.label,
+          wcAttributes: wcVariation?.attributes,
+          maxStock: wcVariation?.maxStock ?? product.wcAddToCartLimit?.max,
         },
       ];
     });
@@ -1282,20 +1369,30 @@ export default function App() {
     });
 
     if (wcStoreActiveRef.current && product.wcProductId) {
-      addWcCartItem(product.wcProductId, qty).then((res) => {
-        if (res.ok && res.itemKey) {
-          setCart((prev) =>
-            prev.map((i) => (i.id === itemId ? { ...i, wcCartItemKey: res.itemKey } : i))
-          );
-        } else if (!res.ok && res.error) {
-          showToast(res.error);
+      const targetWcId = wcVariation?.id || product.wcProductId;
+      addWcCartItem(targetWcId, qty, wcVariation?.attributes).then((res) => {
+        if (res.ok && res.cart) {
+          applyWcCartState(res.cart);
+        } else if (!res.ok) {
+          setCart(prevCartSnapshot);
+          showToast(res.error || 'Could not add item to WooCommerce cart.');
         }
       });
     }
   };
 
-  const handleBuyNow = (product: Product, qty = 1, variantNote?: string) => {
-    handleAddToCart(product, qty, variantNote);
+  const handleBuyNow = (
+    product: Product,
+    qty = 1,
+    variantNote?: string,
+    wcVariation?: {
+      id: number;
+      label: string;
+      attributes: Array<{ attribute: string; value: string }>;
+      maxStock?: number;
+    }
+  ) => {
+    handleAddToCart(product, qty, variantNote, undefined, wcVariation);
     setOpenToCheckoutSignal((n) => n + 1);
     setIsCartOpen(true);
   };
@@ -1335,6 +1432,7 @@ export default function App() {
   const handleUpdateQty = (id: string, delta: number) => {
     const target = cart.find((i) => i.id === id);
     const nextQty = target ? target.quantity + delta : 0;
+    const prevSnapshot = cart;
     setCart((prev) =>
       prev
         .map((item) => (item.id === id ? { ...item, quantity: item.quantity + delta } : item))
@@ -1342,10 +1440,22 @@ export default function App() {
     );
     if (wcStoreActiveRef.current && target?.wcCartItemKey) {
       if (nextQty <= 0) {
-        void removeWcCartItem(target.wcCartItemKey);
+        void removeWcCartItem(target.wcCartItemKey).then((res) => {
+          if (res.ok && res.cart) {
+            applyWcCartState(res.cart);
+          } else if (!res.ok) {
+            setCart(prevSnapshot);
+            showToast(res.error || 'Could not remove item from WooCommerce cart.');
+          }
+        });
       } else {
         void updateWcCartItem(target.wcCartItemKey, nextQty).then((res) => {
-          if (!res.ok && res.error) showToast(res.error);
+          if (res.ok && res.cart) {
+            applyWcCartState(res.cart);
+          } else if (!res.ok) {
+            setCart(prevSnapshot);
+            showToast(res.error || 'Could not update quantity in WooCommerce cart.');
+          }
         });
       }
     }
@@ -1353,11 +1463,55 @@ export default function App() {
 
   const handleRemoveFromCart = (id: string) => {
     const target = cart.find((i) => i.id === id);
+    const prevSnapshot = cart;
     setCart((prev) => prev.filter((item) => item.id !== id));
     if (wcStoreActiveRef.current && target?.wcCartItemKey) {
-      void removeWcCartItem(target.wcCartItemKey);
+      void removeWcCartItem(target.wcCartItemKey).then((res) => {
+        if (res.ok && res.cart) {
+          applyWcCartState(res.cart);
+        } else if (!res.ok) {
+          setCart(prevSnapshot);
+          showToast(res.error || 'Could not remove item from WooCommerce cart.');
+        }
+      });
     }
   };
+
+  const handleApplyWcCoupon = useCallback(
+    async (code: string) => {
+      const res = await applyWcCoupon(code);
+      if (res.ok && res.cart) {
+        applyWcCartState(res.cart);
+        return { ok: true };
+      }
+      return { ok: false, error: res.error || 'Invalid coupon code.' };
+    },
+    [applyWcCartState]
+  );
+
+  const handleRemoveWcCoupon = useCallback(
+    async (code: string) => {
+      const res = await removeWcCoupon(code);
+      if (res.ok && res.cart) {
+        applyWcCartState(res.cart);
+        return { ok: true };
+      }
+      return { ok: false, error: res.error || 'Could not remove coupon.' };
+    },
+    [applyWcCartState]
+  );
+
+  const handleSelectWcShippingRate = useCallback(
+    async (packageId: number, rateId: string) => {
+      const res = await selectWcShippingRate(packageId, rateId);
+      if (res.ok && res.cart) {
+        applyWcCartState(res.cart);
+      } else if (res.error) {
+        showToast(res.error);
+      }
+    },
+    [applyWcCartState]
+  );
 
   const handleToggleSaveProduct = (product: Product, sourceRect?: FlightSourceRect) => {
     const exists = savedProducts.some((p) => p.id === product.id);
@@ -1390,13 +1544,96 @@ export default function App() {
     handleAddToCart(product, 1);
   };
 
-  const handlePlaceOrder = (
+  const handlePlaceOrder = async (
     orderData: Omit<PlacedOrder, 'orderId' | 'createdAt' | 'status'>,
     clearCart = true
-  ) => {
+  ): Promise<PlacedOrder | null> => {
+    const hasWcItems = orderData.items.some(
+      (it) => typeof it.wcProductId === 'number' && it.wcProductId > 0
+    );
+
+    // Primary path: WooCommerce is active & cart contains WooCommerce products.
+    // Await real WooCommerce order creation BEFORE clearing cart or showing confirmation — prevents duplicates and competing Supabase orders.
+    if (wcStoreActiveRef.current && hasWcItems) {
+      if (wcCheckoutInFlightRef.current) {
+        showToast('Your order is already being submitted. Please wait...');
+        return null;
+      }
+      wcCheckoutInFlightRef.current = true;
+      try {
+        const wcRes = await createWcOrder({
+          customerName: orderData.customerName,
+          email: orderData.email,
+          phone: orderData.phone,
+          address: orderData.address,
+          city: orderData.city,
+          country: orderData.country,
+          postalCode: orderData.postalCode,
+          billingAddress: orderData.billingAddress,
+          paymentMethodId: orderData.paymentMethodId || 'cod',
+          note: orderData.notes,
+          items: orderData.items,
+          couponCode: orderData.couponCode,
+        });
+
+        if (!wcRes.ok || !wcRes.orderNumber) {
+          showToast(wcRes.error || 'WooCommerce checkout failed. Your cart was kept intact.');
+          return null;
+        }
+
+        const wcStatusSlug = String(wcRes.status || 'processing').toLowerCase();
+        const mappedStatus: PlacedOrder['status'] =
+          wcStatusSlug === 'pending'
+            ? 'Pending payment'
+            : wcStatusSlug === 'on-hold'
+            ? 'On hold'
+            : wcStatusSlug === 'completed'
+            ? 'Completed'
+            : wcStatusSlug === 'cancelled'
+            ? 'Cancelled'
+            : wcStatusSlug === 'refunded'
+            ? 'Refunded'
+            : wcStatusSlug === 'failed'
+            ? 'Failed'
+            : 'Processing';
+
+        const realOrder: PlacedOrder = {
+          ...orderData,
+          orderId: wcRes.orderNumber,
+          wcOrderId: wcRes.orderId,
+          wcOrderKey: wcRes.orderKey,
+          wcStatus: wcStatusSlug,
+          source: 'woocommerce',
+          currency: storeConfig.currency,
+          paymentMethodId: wcRes.paymentMethod || orderData.paymentMethodId || 'cod',
+          paymentMethod:
+            orderData.paymentMethod || formatPaymentMethodLabel(wcRes.paymentMethod || 'cod'),
+          paymentRedirectUrl: wcRes.paymentRedirectUrl,
+          createdAt: new Date().toISOString(),
+          status: mappedStatus,
+          awaitingConfirmation: wcStatusSlug === 'pending',
+          notes: orderData.notes || 'Order placed directly in WooCommerce.',
+        };
+
+        pushRealtimeOrderNotification(realOrder, 'created');
+        if (clearCart) {
+          setCart([]);
+          setWcCartTotals(null);
+          setWcAppliedCoupons([]);
+        }
+        showToast(`WooCommerce Order #${realOrder.orderId} placed (${realOrder.status})!`);
+        void refreshCatalog();
+        return realOrder;
+      } finally {
+        wcCheckoutInFlightRef.current = false;
+      }
+    }
+
+    // Fallback path: ONLY used when WooCommerce Store API is NOT active
     const newOrder: PlacedOrder = {
       ...orderData,
       orderId: `KM-${Math.floor(1000 + Math.random() * 9000)}`,
+      source: supabase ? 'supabase' : 'local',
       createdAt: new Date().toISOString(),
       status: 'Confirmed',
       awaitingConfirmation: false,
@@ -1408,7 +1645,6 @@ export default function App() {
     }
     showToast(`Order #${newOrder.orderId} confirmed! Live order alert sent.`);
 
-    // 1. Persist to Supabase orders, order_items, payments, and update stock
     if (supabase) {
       supabase.auth.getUser().then(({ data }) => {
         createSupabaseOrder(newOrder, data.user?.id ?? null).then((res) => {
@@ -1421,37 +1657,6 @@ export default function App() {
       });
     }
 
-    // 2. Submit real WooCommerce COD order when WooCommerce Store API is active
-    const paymentLabel = String(newOrder.paymentMethod || 'Cash on Delivery').toLowerCase();
-    const isCodPayment =
-      !newOrder.paymentMethod ||
-      paymentLabel.includes('cash on delivery') ||
-      paymentLabel.includes('cod');
-    const hasWcItems = newOrder.items.some(
-      (it) => typeof it.wcProductId === 'number' && it.wcProductId > 0
-    );
-    if (wcStoreActiveRef.current && isCodPayment && hasWcItems) {
-      createWcCodOrder({
-        customerName: newOrder.customerName,
-        email: newOrder.email,
-        phone: newOrder.phone,
-        address: newOrder.address,
-        city: newOrder.city,
-        country: newOrder.country,
-        postalCode: newOrder.postalCode,
-        note: newOrder.notes,
-        items: newOrder.items,
-      }).then((wcRes) => {
-        if (wcRes.ok && wcRes.orderNumber) {
-          showToast(`WooCommerce Order #${wcRes.orderNumber} created (COD).`);
-          refreshCatalog();
-        } else if (!wcRes.ok && !wcRes.unavailable && wcRes.error) {
-          showToast(`Order saved locally; WooCommerce sync note: ${wcRes.error}`);
-        }
-      });
-    }
-
-    // 3. Persist order to local Express/SQLite API if running locally
     fetch('/api/orders', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -1468,7 +1673,7 @@ export default function App() {
         }
       })
       .catch(() => {
-        // Vercel static deployment uses Supabase directly
+        // Vercel static deployment uses WooCommerce/Supabase directly
       });
 
     return newOrder;
@@ -1491,25 +1696,29 @@ export default function App() {
     if (!q && !activeCategory) return [];
     const ranked = q ? rankSearchProducts(q, catalog) : catalog;
     if (!activeCategory) return ranked;
-    return ranked.filter((p) => p.category === activeCategory);
+    return ranked.filter(
+      (p) =>
+        p.category === activeCategory ||
+        (Array.isArray(p.categories) && p.categories.includes(activeCategory))
+    );
   }, [searchQuery, activeCategory, catalog]);
 
   const bundleDeals = useMemo(() => {
     const live = catalog.filter((p) => p.section === 'bundle');
-    return live.length > 0 ? live : BUNDLE_DEALS;
-  }, [catalog]);
+    return live.length > 0 ? live : wcActive ? catalog.slice(0, 3) : BUNDLE_DEALS;
+  }, [catalog, wcActive]);
   const superDeals = useMemo(() => {
     const live = catalog.filter((p) => p.section === 'super');
-    return live.length > 0 ? live : SUPER_DEALS;
-  }, [catalog]);
+    return live.length > 0 ? live : wcActive ? catalog.slice(0, 6) : SUPER_DEALS;
+  }, [catalog, wcActive]);
   const bestSellingTop = useMemo(() => {
     const live = catalog.filter((p) => p.section === 'bestselling-top');
-    return live.length > 0 ? live : BEST_SELLING_TOP;
-  }, [catalog]);
+    return live.length > 0 ? live : wcActive ? catalog.slice(0, 4) : BEST_SELLING_TOP;
+  }, [catalog, wcActive]);
   const flashOfferProducts = useMemo(() => {
     const live = catalog.filter((p) => p.section === 'flash-grid' || !p.section);
-    return live.length > 0 ? live : FLASH_OFFER_PRODUCTS;
-  }, [catalog]);
+    return live.length > 0 ? live : wcActive ? catalog : FLASH_OFFER_PRODUCTS;
+  }, [catalog, wcActive]);
 
   // Allocate distinct products across Featured, New Arrivals, Trending, and Recommended
   // so visitors do not see the same jars repeated across overlapping homepage rows.
@@ -3258,6 +3467,8 @@ export default function App() {
           }}
           onBackHome={() => goHome()}
           onOpenAuth={(mode) => openSitePage(mode === 'register' ? 'signup' : 'login')}
+          onRefreshOrders={wcActive ? () => refreshWcCustomerOrders() : undefined}
+          wcOrdersNote={wcActive ? wcOrdersNote : null}
           onNotify={showToast}
         />
       ) : activeCategoryPage ? (
@@ -4811,6 +5022,14 @@ export default function App() {
         onNotify={showToast}
         onOpenOnlineSend={(ctx) => setOnlineModalContext(ctx)}
         onOpenPaymentPage={(draft) => openPaymentPage(draft)}
+        wcActive={wcActive}
+        wcCartTotals={wcCartTotals}
+        wcPaymentMethods={wcPaymentMethods}
+        wcShippingRates={wcShippingRates}
+        wcAppliedCoupons={wcAppliedCoupons}
+        onApplyWcCoupon={wcActive ? handleApplyWcCoupon : undefined}
+        onRemoveWcCoupon={wcActive ? handleRemoveWcCoupon : undefined}
+        onSelectWcShippingRate={wcActive ? handleSelectWcShippingRate : undefined}
       />
 
       <OnlineOrderModal

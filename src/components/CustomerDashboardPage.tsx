@@ -48,6 +48,8 @@ export function CustomerDashboardPage({
   onBackHome,
   onOpenAuth,
   onNotify,
+  onRefreshOrders,
+  wcOrdersNote,
 }: {
   orders: PlacedOrder[];
   savedProducts: Product[];
@@ -63,6 +65,8 @@ export function CustomerDashboardPage({
   onBackHome: () => void;
   onOpenAuth?: (mode: 'login' | 'register') => void;
   onNotify: (msg: string) => void;
+  onRefreshOrders?: () => Promise<void> | void;
+  wcOrdersNote?: string | null;
 }) {
   const [tab, setTab] = useState<'orders' | 'wishlist' | 'addresses' | 'profile'>('orders');
   const [addresses, setAddresses] = useState<SavedCustomerAddress[]>(() => {
@@ -244,6 +248,24 @@ export function CustomerDashboardPage({
         {/* TAB 1: ORDERS */}
         {tab === 'orders' && (
           <div className="space-y-3">
+            {onRefreshOrders && (
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                {wcOrdersNote ? (
+                  <p className="text-[11px] text-amber-700 dark:text-amber-300">{wcOrdersNote}</p>
+                ) : (
+                  <span className="text-[11px] text-gray-500 dark:text-gray-400">
+                    Showing real WooCommerce order history &amp; live status.
+                  </span>
+                )}
+                <button
+                  type="button"
+                  onClick={() => void onRefreshOrders()}
+                  className="px-3 py-1 rounded-md border border-[#074d1b] dark:border-emerald-700 text-[#074d1b] dark:text-[#facc15] text-[11px] font-bold cursor-pointer hover:bg-emerald-50 dark:hover:bg-emerald-950"
+                >
+                  Refresh Orders
+                </button>
+              </div>
+            )}
             {orders.length === 0 ? (
               <div className="bg-white dark:bg-[#13241b] rounded-2xl border border-gray-200 dark:border-emerald-900 p-8 text-center space-y-3">
                 <ShoppingBag className="w-10 h-10 text-[#074d1b] dark:text-[#facc15] mx-auto" />
@@ -253,41 +275,76 @@ export function CustomerDashboardPage({
                 </p>
               </div>
             ) : (
-              orders.map((ord) => (
-                <div
-                  key={ord.orderId}
-                  className="bg-white dark:bg-[#13241b] rounded-xl border border-gray-200 dark:border-emerald-900 p-4 flex flex-wrap items-center justify-between gap-4"
-                >
-                  <div className="space-y-1 text-xs">
-                    <div className="flex items-center gap-2">
-                      <span className="font-extrabold text-sm text-[#054223] dark:text-emerald-300 tabular-nums">
-                        #{ord.orderId}
-                      </span>
-                      <span className="px-2 py-0.5 rounded-full bg-[#eef8eb] text-[#074d1b] text-[10px] font-bold">
-                        {ord.status}
-                      </span>
+              orders.map((ord) => {
+                const statusLower = String(ord.status || '').toLowerCase();
+                const badgeClass =
+                  statusLower === 'completed' || statusLower === 'delivered'
+                    ? 'bg-emerald-100 text-emerald-800'
+                    : statusLower === 'cancelled' || statusLower === 'failed' || statusLower === 'refunded'
+                    ? 'bg-red-100 text-red-700'
+                    : statusLower === 'pending payment' || statusLower === 'on hold'
+                    ? 'bg-amber-100 text-amber-800'
+                    : 'bg-[#eef8eb] text-[#074d1b]';
+                return (
+                  <div
+                    key={ord.orderId}
+                    className="bg-white dark:bg-[#13241b] rounded-xl border border-gray-200 dark:border-emerald-900 p-4 flex flex-wrap items-center justify-between gap-4"
+                  >
+                    <div className="space-y-1 text-xs">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-extrabold text-sm text-[#054223] dark:text-emerald-300 tabular-nums">
+                          #{ord.orderId}
+                        </span>
+                        <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${badgeClass}`}>
+                          {ord.status}
+                        </span>
+                        {ord.source === 'woocommerce' && (
+                          <span className="text-[10px] font-semibold text-gray-500 dark:text-gray-400">
+                            WooCommerce
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-gray-700 dark:text-gray-300">
+                        {ord.customerName} · {ord.city}
+                        {ord.paymentMethod ? ` · ${ord.paymentMethod}` : ''}
+                      </p>
+                      <p className="text-[11px] text-gray-500 dark:text-gray-400">
+                        {ord.items.map((i) => `${i.name} x${i.quantity}`).join(', ')}
+                      </p>
+                      {ord.trackingNumber && (
+                        <p className="text-[11px] font-semibold text-[#074d1b] dark:text-emerald-300">
+                          Tracking: {ord.trackingNumber}
+                          {ord.courierPartner ? ` (${ord.courierPartner})` : ''}
+                        </p>
+                      )}
                     </div>
-                    <p className="text-gray-700 dark:text-gray-300">
-                      {ord.customerName} · {ord.city} · {ord.address}
-                    </p>
-                    <p className="text-[11px] text-gray-500 dark:text-gray-400">
-                      {ord.items.map((i) => `${i.name} x${i.quantity}`).join(', ')}
-                    </p>
+                    <div className="text-right space-y-1.5">
+                      <p className="font-extrabold text-sm text-[#054223] dark:text-white tabular-nums">
+                        {formatStorePrice(ord.total, currency)}
+                      </p>
+                      <div className="flex items-center justify-end gap-2">
+                        {ord.paymentRedirectUrl && statusLower === 'pending payment' && (
+                          <a
+                            href={ord.paymentRedirectUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="px-3 py-1 rounded-md bg-[#dcb555] text-[#142611] text-[11px] font-bold"
+                          >
+                            Pay Now
+                          </a>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => onTrackOrder(ord.orderId)}
+                          className="px-3 py-1 rounded-md border border-[#074d1b] dark:border-emerald-700 text-[#074d1b] dark:text-[#facc15] text-[11px] font-bold cursor-pointer hover:bg-emerald-50 dark:hover:bg-emerald-950"
+                        >
+                          Live Tracking
+                        </button>
+                      </div>
+                    </div>
                   </div>
-                  <div className="text-right space-y-1.5">
-                    <p className="font-extrabold text-sm text-[#054223] dark:text-white tabular-nums">
-                      {formatStorePrice(ord.total, currency)}
-                    </p>
-                    <button
-                      type="button"
-                      onClick={() => onTrackOrder(ord.orderId)}
-                      className="px-3 py-1 rounded-md border border-[#074d1b] dark:border-emerald-700 text-[#074d1b] dark:text-[#facc15] text-[11px] font-bold cursor-pointer hover:bg-emerald-50 dark:hover:bg-emerald-950"
-                    >
-                      Live Tracking
-                    </button>
-                  </div>
-                </div>
-              ))
+                );
+              })
             )}
           </div>
         )}

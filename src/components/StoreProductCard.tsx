@@ -26,7 +26,16 @@ export function StoreProductCard({
     product.originalPrice && product.originalPrice > product.price
       ? Math.round(((product.originalPrice - product.price) / product.originalPrice) * 100)
       : 0;
-  const badgeLabel = discountPct > 0 ? `${discountPct}% OFF` : product.badge || '';
+  const isOutOfStock =
+    product.wcInStock === false ||
+    product.wcIsPurchasable === false ||
+    (typeof product.stock === 'number' && product.stock <= 0);
+  const isVariable = product.productType === 'variable' && Boolean(product.wcProductId);
+  const badgeLabel = isOutOfStock
+    ? 'Out of Stock'
+    : discountPct > 0
+    ? `${discountPct}% OFF`
+    : product.badge || '';
 
   return (
     <div
@@ -64,7 +73,11 @@ export function StoreProductCard({
           }`}
         >
           {badgeLabel && (
-            <span className="absolute top-1.5 left-1.5 z-10 rounded-md bg-[#c93b3b] text-white text-[9px] font-bold uppercase tracking-wide px-1.5 py-0.5 leading-none shadow-xs">
+            <span
+              className={`absolute top-1.5 left-1.5 z-10 rounded-md text-white text-[9px] font-bold uppercase tracking-wide px-1.5 py-0.5 leading-none shadow-xs ${
+                isOutOfStock ? 'bg-gray-700' : 'bg-[#c93b3b]'
+              }`}
+            >
               {badgeLabel}
             </span>
           )}
@@ -72,7 +85,9 @@ export function StoreProductCard({
             src={product.image}
             alt={product.name}
             loading="lazy"
-            className="w-[86%] h-[88%] object-contain object-center mix-blend-multiply dark:mix-blend-normal"
+            className={`w-[86%] h-[88%] object-contain object-center mix-blend-multiply dark:mix-blend-normal ${
+              isOutOfStock ? 'opacity-60 grayscale-[35%]' : ''
+            }`}
           />
         </div>
 
@@ -116,21 +131,35 @@ export function StoreProductCard({
       <div className="mt-2.5 flex items-center gap-1.5">
         <button
           type="button"
+          disabled={isOutOfStock}
           onClick={(e) => {
+            if (isOutOfStock) return;
+            if (isVariable) {
+              onOpenProduct(product);
+              return;
+            }
             const imgEl = e.currentTarget.closest('[data-product-card]')?.querySelector('img') || e.currentTarget;
             const r = imgEl.getBoundingClientRect();
             onAddToCart(product, { left: r.left, top: r.top, width: r.width, height: r.height });
           }}
-          className={`flex-1 rounded-md bg-[#033F12] text-white font-bold inline-flex items-center justify-center gap-1 cursor-pointer ${
-            compact ? 'py-1.5 text-[10.5px]' : 'py-1.5 text-[11.5px]'
-          }`}
+          className={`flex-1 rounded-md text-white font-bold inline-flex items-center justify-center gap-1 ${
+            isOutOfStock
+              ? 'bg-gray-400 cursor-not-allowed opacity-75'
+              : 'bg-[#033F12] cursor-pointer'
+          } ${compact ? 'py-1.5 text-[10.5px]' : 'py-1.5 text-[11.5px]'}`}
         >
-          <ShoppingBag className="w-3 h-3 text-[#FCE014]" />
-          <span>+ Add</span>
+          <ShoppingBag className={`w-3 h-3 ${isOutOfStock ? 'text-white' : 'text-[#FCE014]'}`} />
+          <span>{isOutOfStock ? 'Out of Stock' : isVariable ? 'Options' : '+ Add'}</span>
         </button>
         <button
           type="button"
+          disabled={isOutOfStock}
           onClick={(e) => {
+            if (isOutOfStock) return;
+            if (isVariable) {
+              onOpenProduct(product);
+              return;
+            }
             const imgEl = e.currentTarget.closest('[data-product-card]')?.querySelector('img') || e.currentTarget;
             const r = imgEl.getBoundingClientRect();
             if (onBuyNow) {
@@ -139,11 +168,13 @@ export function StoreProductCard({
               onOpenProduct(product);
             }
           }}
-          className={`shrink-0 rounded-md bg-[#FCE014] text-[#142314] font-extrabold cursor-pointer ${
-            compact ? 'px-2.5 py-1.5 text-[10.5px]' : 'px-3 py-1.5 text-[11.5px]'
-          }`}
+          className={`shrink-0 rounded-md font-extrabold ${
+            isOutOfStock
+              ? 'bg-gray-200 text-gray-500 cursor-not-allowed'
+              : 'bg-[#FCE014] text-[#142314] cursor-pointer'
+          } ${compact ? 'px-2.5 py-1.5 text-[10.5px]' : 'px-3 py-1.5 text-[11.5px]'}`}
         >
-          Buy
+          {isVariable ? 'View' : 'Buy'}
         </button>
       </div>
     </div>

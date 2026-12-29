@@ -20,6 +20,8 @@ import {
 import type { Product, StoreConfig } from './src/data/products.ts';
 import { registerWooCommerceRoutes, WC_STATUS_LIST } from './server-woocommerce.ts';
 import wcStoreProxyHandler from './api/wc-store.ts';
+import wcOrdersProxyHandler from './api/wc-orders.ts';
+import { createWcAdminHandler } from './api/wc-admin.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -1252,6 +1254,13 @@ async function startServer() {
   );
   app.use('/api/wc-store', (req: Request, res: Response) => {
     void wcStoreProxyHandler(req, res);
+  });
+  app.use('/api/wc-orders', (req: Request, res: Response) => {
+    void wcOrdersProxyHandler(req, res);
+  });
+  const wcAdminExpressHandler = createWcAdminHandler(() => true);
+  app.use('/api/wc-admin', requireAdminStrict, (req: Request, res: Response) => {
+    void wcAdminExpressHandler(req, res);
   });
   app.use(
     express.json({

@@ -107,7 +107,11 @@ export function CategoryPage({
   };
 
   const categoryProducts = useMemo(() => {
-    const list = catalog.filter((p) => p.category === categoryName);
+    const list = catalog.filter(
+      (p) =>
+        p.category === categoryName ||
+        (Array.isArray(p.categories) && p.categories.includes(categoryName))
+    );
     if (sortBy === 'price-asc') {
       return [...list].sort((a, b) => a.price - b.price);
     }
@@ -255,28 +259,41 @@ export function CategoryPage({
       <ScrollRevealSection className="py-7">
         <div className="max-w-[980px] mx-auto px-4">
           <div className="flex items-center justify-between mb-4">
-            <p className="text-sm text-gray-700 dark:text-gray-300 max-w-2xl leading-relaxed">{details.description}</p>
+            <p className="text-sm text-gray-700 dark:text-gray-300 max-w-2xl leading-relaxed">
+              {categoryMeta?.description || details.description}
+            </p>
             <span className="text-xs font-bold text-[#054223] dark:text-[#facc15] whitespace-nowrap ml-4 tabular-nums">
               {categoryProducts.length} Remedies Found
             </span>
           </div>
 
-          <StaggerGrid
-            key={`${categoryName}-${sortBy}`}
-            className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4"
-            stagger={0.05}
-          >
-            {categoryProducts.map((product) => (
-              <StaggerItem key={`catpage-${product.id}`}>
-                <StoreProductCard
-                  product={product}
-                  currency={currency}
-                  onOpenProduct={onOpenProduct}
-                  onAddToCart={(p) => onAddToCart(p)}
-                />
-              </StaggerItem>
-            ))}
-          </StaggerGrid>
+          {categoryProducts.length === 0 ? (
+            <div className="bg-white dark:bg-[#13241b] rounded-2xl border border-gray-200 dark:border-emerald-900 p-10 text-center space-y-2">
+              <p className="text-sm font-bold text-gray-900 dark:text-white">
+                No products available in {categoryName} right now
+              </p>
+              <p className="text-xs text-gray-500 dark:text-gray-400">
+                Try another category above or check back soon as new inventory arrives.
+              </p>
+            </div>
+          ) : (
+            <StaggerGrid
+              key={`${categoryName}-${sortBy}`}
+              className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4"
+              stagger={0.05}
+            >
+              {categoryProducts.map((product) => (
+                <StaggerItem key={`catpage-${product.id}`}>
+                  <StoreProductCard
+                    product={product}
+                    currency={currency}
+                    onOpenProduct={onOpenProduct}
+                    onAddToCart={(p) => onAddToCart(p)}
+                  />
+                </StaggerItem>
+              ))}
+            </StaggerGrid>
+          )}
         </div>
       </ScrollRevealSection>
 

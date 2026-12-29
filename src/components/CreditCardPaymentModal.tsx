@@ -28,7 +28,7 @@ export interface CreditCardPaymentModalProps {
   onPlaceOrder: (
     order: Omit<PlacedOrder, 'orderId' | 'createdAt' | 'status'>,
     clearCart?: boolean
-  ) => PlacedOrder;
+  ) => PlacedOrder | Promise<PlacedOrder | null>;
   onNotify: (msg: string) => void;
   onTrackOrder?: (orderId?: string) => void;
 }
@@ -152,20 +152,28 @@ export function CreditCardPaymentModal({
             },
           ];
 
-    const newOrder = onPlaceOrder(
-      {
-        customerName: cardHolder.trim(),
-        phone: customerPhone.trim() || '03001234567',
-        city: customerCity.trim() || 'Lahore',
-        address: `${customerAddress.trim()}, ${customerCity.trim()}`,
-        paymentMethod: `Credit / Debit Card (${cardBrand.toUpperCase()} · Verified Online)`,
-        items: effectiveItems,
-        total: finalAmount,
-        notes: `Card ending in •••• ${cleanDigits.slice(-4)} · 256-Bit Encrypted Online Auth`,
-        awaitingConfirmation: false,
-      },
-      cartItems.length > 0
+    const newOrder = await Promise.resolve(
+      onPlaceOrder(
+        {
+          customerName: cardHolder.trim(),
+          phone: customerPhone.trim() || '03001234567',
+          city: customerCity.trim() || 'Lahore',
+          address: `${customerAddress.trim()}, ${customerCity.trim()}`,
+          paymentMethod: `Credit / Debit Card (${cardBrand.toUpperCase()} · Verified Online)`,
+          items: effectiveItems,
+          total: finalAmount,
+          notes: `Card ending in •••• ${cleanDigits.slice(-4)} · 256-Bit Encrypted Online Auth`,
+          awaitingConfirmation: false,
+        },
+        cartItems.length > 0
+      )
     );
+
+    if (!newOrder) {
+      setPhase('form');
+      setErrorMsg('Order could not be placed. Please review your details and stock availability.');
+      return;
+    }
 
     setConfirmedOrder(newOrder);
     setPhase('success');
