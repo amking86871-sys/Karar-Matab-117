@@ -1551,9 +1551,10 @@ export default function App() {
       label: string;
       attributes: Array<{ attribute: string; value: string }>;
       maxStock?: number;
-    }
+    },
+    sourceRect?: FlightSourceRect
   ) => {
-    handleAddToCart(product, qty, variantNote, undefined, wcVariation);
+    handleAddToCart(product, qty, variantNote, sourceRect, wcVariation);
     setOpenToCheckoutSignal((n) => n + 1);
     setIsCartOpen(true);
   };
@@ -2608,7 +2609,7 @@ export default function App() {
             savedProductIds={savedProducts.map((p) => p.id)}
             onOpenProduct={(p) => openProductPage(p)}
             onAddToCart={(p, sourceRect) => handleAddToCart(p, 1, undefined, sourceRect)}
-            onBuyNow={(p) => handleBuyNow(p, 1)}
+            onBuyNow={(p, sourceRect) => handleBuyNow(p, 1, undefined, undefined, sourceRect)}
             onToggleSave={handleToggleSaveProduct}
           />
         );
@@ -3334,10 +3335,6 @@ export default function App() {
             <div className="relative flex items-center justify-center">
               <motion.button
                 ref={cartBtnRef}
-                key={`cart-btn-${cartLandPulse}`}
-                initial={cartLandPulse > 0 ? { scaleX: 1.09, scaleY: 0.9 } : false}
-                animate={{ scaleX: 1, scaleY: 1 }}
-                transition={{ type: 'spring', stiffness: 420, damping: 16 }}
                 whileHover={{ scale: 1.08 }}
                 whileTap={{ scale: 0.92 }}
                 onClick={() => setIsCartOpen(true)}
@@ -3348,17 +3345,43 @@ export default function App() {
                 <span aria-hidden="true" className="karar-comet-ring karar-comet-ring-emerald" />
 
                 {cartLandPulse > 0 && (
-                  <motion.span
-                    key={`cart-burst-${cartLandPulse}`}
-                    aria-hidden="true"
-                    initial={{ scale: 0.45, opacity: 0.65 }}
-                    animate={{ scale: 1.55, opacity: 0 }}
-                    transition={{ duration: 0.55, ease: 'easeOut' }}
-                    className="absolute inset-0 rounded-full border-2 border-emerald-400 pointer-events-none"
-                  />
+                  <>
+                    <motion.span
+                      key={`cart-burst-emerald-${cartLandPulse}`}
+                      aria-hidden="true"
+                      initial={{ scale: 0.45, opacity: 0.85 }}
+                      animate={{ scale: 1.75, opacity: 0 }}
+                      transition={{ duration: 0.62, ease: 'easeOut' }}
+                      className="absolute inset-0 rounded-full border-2 border-[#19b34a] pointer-events-none"
+                    />
+                    <motion.span
+                      key={`cart-burst-gold-${cartLandPulse}`}
+                      aria-hidden="true"
+                      initial={{ scale: 0.6, opacity: 0.7 }}
+                      animate={{ scale: 2.05, opacity: 0 }}
+                      transition={{ duration: 0.7, delay: 0.06, ease: 'easeOut' }}
+                      className="absolute inset-0 rounded-full border border-[#facc15] pointer-events-none"
+                    />
+                  </>
                 )}
 
-                <ShoppingCart className="w-[18px] h-[18px] text-[#0c4a22] dark:text-[#facc15] relative z-10 stroke-[2]" />
+                <motion.span
+                  key={`cart-squash-${cartLandPulse}`}
+                  initial={cartLandPulse > 0 ? { scale: 0.76, rotate: -14, y: 2 } : false}
+                  animate={
+                    cartLandPulse > 0
+                      ? {
+                          scale: [0.76, 1.3, 0.9, 1.08, 1],
+                          rotate: [0, -12, 10, -4, 0],
+                          y: [2, -3, 0, -1, 0],
+                        }
+                      : { scale: 1, rotate: 0, y: 0 }
+                  }
+                  transition={{ duration: 0.52, ease: [0.22, 1, 0.36, 1] }}
+                  className="relative z-10 flex items-center justify-center"
+                >
+                  <ShoppingCart className="w-[18px] h-[18px] text-[#0c4a22] dark:text-[#facc15] stroke-[2]" />
+                </motion.span>
                 <span className="absolute -top-0.5 -right-0.5 min-w-[18px] h-[18px] px-1 rounded-full bg-[#054223] text-white text-[10px] font-bold flex items-center justify-center tabular-nums shadow-xs z-20 border border-white dark:border-[#0b1610]">
                   <RollingBadgeCount value={totalCartCount} />
                 </span>
@@ -3700,10 +3723,13 @@ export default function App() {
           catalog={catalogWithReviews}
           categories={liveCategories}
           currency={storeConfig.currency}
+          savedProductIds={savedProducts.map((p) => p.id)}
           onBackHome={() => goHome()}
           onSelectCategory={(name) => openCategoryPage(name)}
           onOpenProduct={openProduct}
-          onAddToCart={(p) => handleAddToCart(p)}
+          onAddToCart={(p, sourceRect) => handleAddToCart(p, 1, undefined, sourceRect)}
+          onBuyNow={(p, sourceRect) => handleBuyNow(p, 1, undefined, undefined, sourceRect)}
+          onToggleSave={handleToggleSaveProduct}
           onBookRemedy={() => openSitePage('consult')}
           onOpenOnlineSend={(ctx) => setOnlineModalContext(ctx)}
         />
@@ -3786,7 +3812,7 @@ export default function App() {
           onNavigatePage={(p) => openSitePage(p)}
           onOpenCategory={(name) => openCategoryPage(name)}
           onOpenProduct={openProduct}
-          onAddToCart={(p) => handleAddToCart(p)}
+          onAddToCart={(p, sourceRect) => handleAddToCart(p, 1, undefined, sourceRect)}
           onAddCustomBasket={handleAddCustomBasket}
           onOpenOnlineSend={(ctx) => setOnlineModalContext(ctx)}
         />
@@ -4213,7 +4239,7 @@ export default function App() {
                       isSaved={savedProducts.some((p) => p.id === product.id)}
                       onOpenProduct={openProduct}
                       onAddToCart={(p, r) => handleAddToCart(p, 1, undefined, r)}
-                      onBuyNow={(p) => handleBuyNow(p, 1)}
+                      onBuyNow={(p, r) => handleBuyNow(p, 1, undefined, undefined, r)}
                       onToggleSave={handleToggleSaveProduct}
                     />
                   </StaggerItem>
@@ -4493,7 +4519,7 @@ export default function App() {
           savedProductIds={savedProducts.map((p) => p.id)}
           onOpenProduct={(p) => openProductPage(p)}
           onAddToCart={(p, sourceRect) => handleAddToCart(p, 1, undefined, sourceRect)}
-          onBuyNow={(p) => handleBuyNow(p, 1)}
+          onBuyNow={(p, sourceRect) => handleBuyNow(p, 1, undefined, undefined, sourceRect)}
           onToggleSave={handleToggleSaveProduct}
         />
       )}
@@ -4597,7 +4623,7 @@ export default function App() {
           savedProductIds={savedProducts.map((p) => p.id)}
           onOpenProduct={(p) => openProductPage(p)}
           onAddToCart={(p, sourceRect) => handleAddToCart(p, 1, undefined, sourceRect)}
-          onBuyNow={(p) => handleBuyNow(p, 1)}
+          onBuyNow={(p, sourceRect) => handleBuyNow(p, 1, undefined, undefined, sourceRect)}
           onToggleSave={handleToggleSaveProduct}
         />
       )}
@@ -4615,7 +4641,7 @@ export default function App() {
           savedProductIds={savedProducts.map((p) => p.id)}
           onOpenProduct={(p) => openProductPage(p)}
           onAddToCart={(p, sourceRect) => handleAddToCart(p, 1, undefined, sourceRect)}
-          onBuyNow={(p) => handleBuyNow(p, 1)}
+          onBuyNow={(p, sourceRect) => handleBuyNow(p, 1, undefined, undefined, sourceRect)}
           onToggleSave={handleToggleSaveProduct}
         />
       )}
@@ -4637,7 +4663,7 @@ export default function App() {
                   isSaved={savedProducts.some((p) => p.id === product.id)}
                   onOpenProduct={openProduct}
                   onAddToCart={(p, r) => handleAddToCart(p, 1, undefined, r)}
-                  onBuyNow={(p) => handleBuyNow(p, 1)}
+                  onBuyNow={(p, r) => handleBuyNow(p, 1, undefined, undefined, r)}
                   onToggleSave={handleToggleSaveProduct}
                 />
               </StaggerItem>
@@ -4660,7 +4686,7 @@ export default function App() {
           savedProductIds={savedProducts.map((p) => p.id)}
           onOpenProduct={(p) => openProductPage(p)}
           onAddToCart={(p, sourceRect) => handleAddToCart(p, 1, undefined, sourceRect)}
-          onBuyNow={(p) => handleBuyNow(p, 1)}
+          onBuyNow={(p, sourceRect) => handleBuyNow(p, 1, undefined, undefined, sourceRect)}
           onToggleSave={handleToggleSaveProduct}
         />
       )}

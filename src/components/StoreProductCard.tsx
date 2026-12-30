@@ -1,5 +1,6 @@
-import React, { useRef } from 'react';
-import { Heart, Star } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { Check, Heart, Star } from 'lucide-react';
+import { motion, useReducedMotion } from 'motion/react';
 import { Product, formatStorePrice } from '../data/products';
 import type { FlightSourceRect } from './FlyingProductOverlay';
 
@@ -28,7 +29,25 @@ export function StoreProductCard({
   onToggleSave?: (p: Product, rect?: FlightSourceRect) => void;
   compact?: boolean;
 }) {
+  const prefersReduced = useReducedMotion();
   const imgBoxRef = useRef<HTMLDivElement>(null);
+  const addedTimerRef = useRef<number | null>(null);
+  const [justAdded, setJustAdded] = useState(false);
+
+  useEffect(() => {
+    return () => {
+      if (addedTimerRef.current) window.clearTimeout(addedTimerRef.current);
+    };
+  }, []);
+
+  const triggerAddedFeedback = () => {
+    setJustAdded(true);
+    if (addedTimerRef.current) window.clearTimeout(addedTimerRef.current);
+    addedTimerRef.current = window.setTimeout(() => {
+      setJustAdded(false);
+    }, 900);
+  };
+
   const hasDiscount =
     typeof product.originalPrice === 'number' &&
     product.originalPrice > product.price &&
@@ -44,11 +63,20 @@ export function StoreProductCard({
     (typeof product.stock === 'number' && product.stock <= 0);
 
   return (
-    <div
+    <motion.div
       data-product-card="true"
-      className={`group w-full rounded-2xl bg-white dark:bg-[#0D2112] border border-gray-100 dark:border-emerald-900/60 shadow-[0_6px_24px_rgba(3,63,18,0.08)] hover:shadow-[0_10px_28px_rgba(3,63,18,0.14)] transition-shadow flex flex-col h-full ${
-        compact ? 'p-3' : 'p-3.5 sm:p-4'
-      }`}
+      whileHover={prefersReduced ? undefined : { y: -4 }}
+      animate={
+        justAdded && !prefersReduced
+          ? { scale: [1, 0.96, 1.03, 1] }
+          : { scale: 1 }
+      }
+      transition={{ type: 'spring', stiffness: 420, damping: 22 }}
+      className={`herbal-card-hover group w-full rounded-2xl bg-white dark:bg-[#0D2112] border transition-all flex flex-col h-full ${
+        justAdded
+          ? 'border-[#19b34a] ring-2 ring-[#19b34a]/35 shadow-[0_12px_28px_rgba(25,179,74,0.22)]'
+          : 'border-gray-100 dark:border-emerald-900/60 shadow-[0_6px_24px_rgba(3,63,18,0.08)]'
+      } ${compact ? 'p-3' : 'p-3.5 sm:p-4'}`}
     >
       <div className="relative">
         <button
@@ -124,8 +152,10 @@ export function StoreProductCard({
         </button>
 
         {onToggleSave && (
-          <button
+          <motion.button
             type="button"
+            whileHover={prefersReduced ? undefined : { scale: 1.1 }}
+            whileTap={prefersReduced ? undefined : { scale: 0.88 }}
             aria-label={isSaved ? 'Remove from saved' : 'Save product'}
             onClick={(e) => {
               e.stopPropagation();
@@ -138,43 +168,58 @@ export function StoreProductCard({
             }`}
           >
             <Heart className={`w-3.5 h-3.5 ${isSaved ? 'fill-current' : ''}`} />
-          </button>
+          </motion.button>
         )}
       </div>
 
       {(onAddToCart || onBuyNow) && (
         <div className="mt-auto pt-3 flex items-center gap-1.5">
           {onAddToCart && (
-            <button
+            <motion.button
               type="button"
+              whileHover={isOutOfStock || prefersReduced ? undefined : { scale: 1.03 }}
+              whileTap={isOutOfStock || prefersReduced ? undefined : { scale: 0.93 }}
               disabled={isOutOfStock}
               onClick={(e) => {
                 e.stopPropagation();
+                triggerAddedFeedback();
                 onAddToCart(product, getRect(imgBoxRef.current));
               }}
-              className={`flex-1 rounded-lg bg-[#074d1b] hover:bg-[#053b14] disabled:opacity-50 text-white font-bold transition-colors cursor-pointer ${
-                compact ? 'py-1.5 px-2 text-[11.5px]' : 'py-2 px-3 text-[12.5px]'
-              }`}
+              className={`btn-sheen flex-1 rounded-lg text-white font-bold transition-colors cursor-pointer inline-flex items-center justify-center gap-1 disabled:opacity-50 ${
+                justAdded ? 'bg-[#19b34a]' : 'bg-[#074d1b] hover:bg-[#053b14]'
+              } ${compact ? 'py-1.5 px-2 text-[11.5px]' : 'py-2 px-3 text-[12.5px]'}`}
             >
-              {isOutOfStock ? 'Out of Stock' : '+ Add'}
-            </button>
+              {isOutOfStock ? (
+                'Out of Stock'
+              ) : justAdded ? (
+                <>
+                  <Check className="w-3.5 h-3.5 stroke-[2.5]" />
+                  <span>Added</span>
+                </>
+              ) : (
+                '+ Add'
+              )}
+            </motion.button>
           )}
           {onBuyNow && !isOutOfStock && (
-            <button
+            <motion.button
               type="button"
+              whileHover={prefersReduced ? undefined : { scale: 1.04 }}
+              whileTap={prefersReduced ? undefined : { scale: 0.93 }}
               onClick={(e) => {
                 e.stopPropagation();
+                triggerAddedFeedback();
                 onBuyNow(product, getRect(imgBoxRef.current));
               }}
-              className={`rounded-lg bg-[#facc15] hover:bg-[#eab308] text-[#142611] font-extrabold transition-colors cursor-pointer ${
+              className={`btn-sheen rounded-lg bg-[#facc15] hover:bg-[#eab308] text-[#142611] font-extrabold transition-colors cursor-pointer ${
                 compact ? 'py-1.5 px-2.5 text-[11.5px]' : 'py-2 px-3.5 text-[12.5px]'
               }`}
             >
               Buy
-            </button>
+            </motion.button>
           )}
         </div>
       )}
-    </div>
+    </motion.div>
   );
 }

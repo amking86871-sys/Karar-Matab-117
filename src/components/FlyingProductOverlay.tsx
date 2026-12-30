@@ -26,7 +26,7 @@ export interface ToastNoticeState {
   onAction?: () => void;
 }
 
-const FLIGHT_SEC = 0.85;
+const FLIGHT_SEC = 0.78;
 const ARC_RATIO = 0.32;
 const EASE_IN_OUT_QUAD = (t: number) =>
   t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
@@ -62,25 +62,24 @@ function SingleFlight({
     const dx = dst.left + dst.width / 2 - (src.left + src.width / 2);
     const dy = dst.top + dst.height / 2 - (src.top + src.height / 2);
     const lift = ARC_RATIO * Math.hypot(dx, dy);
-    const endScale = Math.max(dst.width * 1.15, 22) / Math.max(40, src.width);
-    const startRadius = 12;
+    const endScale = Math.max(dst.width * 1.15, 24) / Math.max(40, src.width);
+    const startRadius = 14;
     const roundRadius = Math.min(src.width, src.height) / 2;
 
     const el = flyerRef.current;
     if (!el) return;
 
     let rafId = 0;
-    const pickupMs = 130;
+    const pickupMs = 120;
     const flightMs = FLIGHT_SEC * 1000;
     const startTime = performance.now();
 
     const tick = (now: number) => {
       const elapsed = now - startTime;
       if (elapsed < pickupMs) {
-        // Gentle card lift off the page
         const p = elapsed / pickupMs;
-        const sc = 1 + 0.05 * p;
-        el.style.transform = `translate3d(0px, 0px, 0) scale(${sc.toFixed(4)}) rotate(0deg)`;
+        const sc = 1 + 0.08 * p;
+        el.style.transform = `translate3d(0px, -4px, 0) scale(${sc.toFixed(4)}) rotate(0deg)`;
         el.style.borderRadius = `${startRadius}px`;
         el.style.opacity = '1';
       } else {
@@ -89,10 +88,10 @@ function SingleFlight({
         const k = Math.sin(Math.PI * t);
         const x = dx * t;
         const y = dy * t - lift * k;
-        const sc = 1.05 + (endScale - 1.05) * Math.pow(t, 1.35);
-        const rot = -7 * k;
+        const sc = 1.08 + (endScale - 1.08) * Math.pow(t, 1.3);
+        const rot = -8 * k;
         const rad = startRadius + (roundRadius - startRadius) * t * t;
-        const op = t > 0.85 ? Math.max(0, 1 - (t - 0.85) / 0.15) : 1;
+        const op = t > 0.84 ? Math.max(0, 1 - (t - 0.84) / 0.16) : 1;
 
         el.style.transform = `translate3d(${x.toFixed(1)}px, ${y.toFixed(1)}px, 0) scale(${sc.toFixed(4)}) rotate(${rot.toFixed(2)}deg)`;
         el.style.borderRadius = `${rad.toFixed(1)}px`;
@@ -125,7 +124,7 @@ function SingleFlight({
         transformOrigin: '50% 50%',
         willChange: 'transform, opacity, border-radius',
       }}
-      className="pointer-events-none z-[95] bg-white dark:bg-[#13241b] border border-emerald-200 dark:border-emerald-700 shadow-2xl overflow-hidden flex items-center justify-center p-1.5"
+      className="pointer-events-none z-[95] bg-white dark:bg-[#13241b] border-2 border-[#19b34a] ring-4 ring-[#19b34a]/25 shadow-[0_18px_40px_rgba(7,77,27,0.32)] overflow-hidden flex items-center justify-center p-1.5"
     >
       <img
         src={flight.image}

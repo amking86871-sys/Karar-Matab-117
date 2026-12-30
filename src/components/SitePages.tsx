@@ -55,6 +55,7 @@ import {
 } from './StoreModals';
 import { SendAnimatedButton } from './SendAnimatedButton';
 import { StoreProductCard } from './StoreProductCard';
+import type { FlightSourceRect } from './FlyingProductOverlay';
 import {
   AmbientBotanicalBackdrop,
   AnimatedImageReveal,
@@ -216,7 +217,7 @@ export function SitePages({
   onNavigatePage: (page: SitePageId) => void;
   onOpenCategory: (categoryName: string) => void;
   onOpenProduct: (product: Product) => void;
-  onAddToCart: (product: Product) => void;
+  onAddToCart: (product: Product, sourceRect?: FlightSourceRect) => void;
   onAddCustomBasket: (basket: BasketDeal, selectedNames: string[], discountedPrice: number) => void;
   onOpenOnlineSend?: (ctx: OnlineOrderContext) => void;
 }) {
@@ -646,7 +647,10 @@ export function SitePages({
                         <motion.button
                           whileHover={{ scale: 1.03 }}
                           whileTap={{ scale: 0.96 }}
-                          onClick={() => onAddToCart(bundle)}
+                          onClick={(e) => {
+                            const r = e.currentTarget.getBoundingClientRect();
+                            onAddToCart(bundle, { left: r.left, top: r.top, width: r.width, height: r.height });
+                          }}
                           className="btn-sheen bg-[#074d1b] hover:bg-[#053b14] text-white text-xs font-bold px-3.5 py-2 rounded-md cursor-pointer"
                         >
                           Add Bundle
@@ -673,7 +677,7 @@ export function SitePages({
                       currency={currency}
                       compact
                       onOpenProduct={onOpenProduct}
-                      onAddToCart={(p) => onAddToCart(p)}
+                      onAddToCart={(p, rect) => onAddToCart(p, rect)}
                     />
                   </StaggerItem>
                 ))}

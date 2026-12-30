@@ -202,14 +202,14 @@
   transform: translateY(0) scale(0.98);
 }
 
-/* Clean static product card wrapper (hover & lift disabled) */
+/* Herbal product card hover lift & emerald glow */
 .herbal-card-hover {
-  transition: none;
+  transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 240ms ease, border-color 220ms ease;
 }
 
 .herbal-card-hover:hover {
-  transform: none;
-  box-shadow: none;
+  transform: translateY(-4px);
+  box-shadow: 0 14px 28px -8px rgba(7, 77, 27, 0.16);
 }
 
 /* Crisp rotating conic-gradient arc rings for notification bell & cart buttons */

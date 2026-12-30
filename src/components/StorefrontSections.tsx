@@ -243,7 +243,7 @@ export function ProductShowcaseSection({
   savedProductIds?: string[];
   onOpenProduct: (p: Product) => void;
   onAddToCart: (p: Product, sourceRect?: FlightSourceRect) => void;
-  onBuyNow?: (p: Product) => void;
+  onBuyNow?: (p: Product, sourceRect?: FlightSourceRect) => void;
   onToggleSave?: (p: Product, sourceRect?: FlightSourceRect) => void;
 }) {
   const prefersReduced = useReducedMotion();
@@ -305,7 +305,7 @@ export function ProductShowcaseSection({
                 isSaved={savedProductIds.includes(product.id)}
                 onOpenProduct={onOpenProduct}
                 onAddToCart={onAddToCart}
-                onBuyNow={onBuyNow ? (p) => onBuyNow(p) : undefined}
+                onBuyNow={onBuyNow ? (p, rect) => onBuyNow(p, rect) : undefined}
                 onToggleSave={onToggleSave}
               />
             </StaggerItem>

@@ -27,6 +27,7 @@ import {
   StaggerGrid,
   StaggerItem,
 } from './MotionPrimitives';
+import type { FlightSourceRect } from './FlyingProductOverlay';
 
 const CATEGORY_DETAILS: Record<
   string,
@@ -79,10 +80,13 @@ export function CategoryPage({
   catalog = ALL_PRODUCTS,
   categories = HEALTH_CATEGORIES,
   currency = 'PKR',
+  savedProductIds = [],
   onBackHome,
   onSelectCategory,
   onOpenProduct,
   onAddToCart,
+  onBuyNow,
+  onToggleSave,
   onBookRemedy,
   onOpenOnlineSend,
 }: {
@@ -90,10 +94,13 @@ export function CategoryPage({
   catalog?: Product[];
   categories?: CategoryRecord[];
   currency?: 'PKR' | 'USD' | 'AED';
+  savedProductIds?: string[];
   onBackHome: () => void;
   onSelectCategory: (name: string) => void;
   onOpenProduct: (product: Product) => void;
-  onAddToCart: (product: Product) => void;
+  onAddToCart: (product: Product, sourceRect?: FlightSourceRect) => void;
+  onBuyNow?: (product: Product, sourceRect?: FlightSourceRect) => void;
+  onToggleSave?: (product: Product, sourceRect?: FlightSourceRect) => void;
   onBookRemedy: () => void;
   onOpenOnlineSend?: (ctx: OnlineOrderContext) => void;
 }) {
@@ -287,8 +294,11 @@ export function CategoryPage({
                   <StoreProductCard
                     product={product}
                     currency={currency}
+                    isSaved={savedProductIds.includes(product.id)}
                     onOpenProduct={onOpenProduct}
-                    onAddToCart={(p) => onAddToCart(p)}
+                    onAddToCart={(p, rect) => onAddToCart(p, rect)}
+                    onBuyNow={onBuyNow ? (p, rect) => onBuyNow(p, rect) : undefined}
+                    onToggleSave={onToggleSave ? (p, rect) => onToggleSave(p, rect) : undefined}
                   />
                 </StaggerItem>
               ))}

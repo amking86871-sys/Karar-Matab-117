@@ -129,7 +129,8 @@ export function ProductDetailPage({
       label: string;
       attributes: Array<{ attribute: string; value: string }>;
       maxStock?: number;
-    }
+    },
+    sourceRect?: FlightSourceRect
   ) => void;
   onToggleSave: (product: Product, sourceRect?: FlightSourceRect) => void;
   onOpenOnlineSend?: (ctx: OnlineOrderContext) => void;
@@ -733,15 +734,27 @@ export function ProductDetailPage({
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 {onBuyNow && (
-                  <button
+                  <motion.button
                     type="button"
+                    whileHover={{ scale: 1.015 }}
+                    whileTap={{ scale: 0.96 }}
                     disabled={isOutOfStock}
-                    onClick={() => onBuyNow(effectiveProduct, qty, variantNote, wcVariationArg)}
+                    onClick={(e) => {
+                      const imgEl = e.currentTarget.closest('section')?.querySelector('img') || e.currentTarget;
+                      const r = imgEl.getBoundingClientRect();
+                      onBuyNow(
+                        effectiveProduct,
+                        qty,
+                        variantNote,
+                        wcVariationArg,
+                        { left: r.left, top: r.top, width: r.width, height: r.height }
+                      );
+                    }}
                     className="btn-sheen py-2.5 px-4 rounded-xl bg-[#dcb555] hover:bg-[#e5bf60] disabled:opacity-45 text-[#142611] font-extrabold text-xs sm:text-sm flex items-center justify-center gap-1.5 cursor-pointer"
                   >
                     <Zap className="w-4 h-4" />
                     <span>Buy Now (Express Checkout)</span>
-                  </button>
+                  </motion.button>
                 )}
 
                 <button
