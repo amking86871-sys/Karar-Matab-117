@@ -424,13 +424,62 @@ function extractSubPath(req: ApiRequest): { path: string; searchParams: URLSearc
   };
 }
 
+function decodeWcEntities(input: string): string {
+  return String(input || '')
+    .replace(/&amp;/gi, '&')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#0?39;|&apos;|&#8217;|&#x2019;/gi, "'")
+    .replace(/&#8216;|&#x2018;/gi, "'")
+    .replace(/&#8220;|&#8221;/gi, '"')
+    .replace(/&#8211;|&#8212;/gi, '-')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&#(\d+);/g, (_m, n) => {
+      const code = Number(n);
+      return Number.isFinite(code) && code > 0 && code < 0x10ffff ? String.fromCodePoint(code) : '';
+    });
+}
+
+function stripAndDecodeWcText(input: unknown): string {
+  return decodeWcEntities(String(input || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim());
+}
+
+function sanitizeHttpsImageUrl(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'https:') return null;
+    if (parsed.username || parsed.password) return null;
+    if (isBlockedPrivateHost(parsed.hostname)) return null;
+    return parsed.toString();
+  } catch {
+    return null;
+  }
+}
+
+function slugifyProductName(raw: string): string {
+  return String(raw || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 120);
+}
+
 function formatAdminProduct(raw: any) {
   const images = Array.isArray(raw?.images) ? raw.images.map((i: any) => i?.src).filter(Boolean) : [];
-  const cats = Array.isArray(raw?.categories) ? raw.categories.map((c: any) => c?.name).filter(Boolean) : [];
+  const cats = Array.isArray(raw?.categories)
+    ? raw.categories.map((c: any) => stripAndDecodeWcText(c?.name)).filter(Boolean)
+    : [];
+  const metaData = Array.isArray(raw?.meta_data) ? raw.meta_data : [];
+  const localIdMeta = metaData.find((m: any) => String(m?.key || '') === '_karar_matab_id');
   return {
     id: `wc-${raw.id}`,
+    localId: localIdMeta?.value ? String(localIdMeta.value) : undefined,
     wcProductId: Number(raw.id),
-    name: String(raw.name || ''),
+    name: stripAndDecodeWcText(raw.name),
     slug: String(raw.slug || ''),
     sku: String(raw.sku || ''),
     type: String(raw.type || 'simple'),
@@ -446,8 +495,8 @@ function formatAdminProduct(raw: any) {
     categories: cats,
     image: images[0] || '/images/cat-pure-herbs.png',
     gallery: images,
-    shortDescription: String(raw.short_description || '').replace(/<[^>]+>/g, '').trim(),
-    description: String(raw.description || '').replace(/<[^>]+>/g, '').trim(),
+    shortDescription: stripAndDecodeWcText(raw.short_description),
+    description: stripAndDecodeWcText(raw.description),
     dateModified: raw.date_modified || null,
   };
 }
@@ -640,6 +689,154 @@ function createHandler(externalAdminCheck?: (req: IncomingMessage) => boolean) {
       });
     }
 
+    if (subPath === 'products' && method === 'POST') {
+      const bodyRes = await readBodyJson(req);
+      if (!bodyRes.ok) return sendJson(res, bodyRes.status, { error: bodyRes.error });
+
+      const d = bodyRes.data;
+      const name = typeof d.name === 'string' ? d.name.trim().slice(0, 200) : '';
+      if (!name) {
+        return sendJson(res, 400, { error: 'Product name is required.' });
+      }
+      const sku = typeof d.sku === 'string' ? d.sku.trim().slice(0, 80) : '';
+      const slug = typeof d.slug === 'string' && d.slug.trim() ? slugifyProductName(d.slug) : slugifyProductName(name);
+      const localId = typeof d.local_id === 'string' ? d.local_id.trim().slice(0, 120) : (typeof d.id === 'string' ? d.id.trim().slice(0, 120) : '');
+
+      // Duplicate guard: look up existing WooCommerce product by SKU or slug before creating
+      if (sku) {
+        const bySku = await wcRestFetch(`products?sku=${encodeURIComponent(sku)}&per_page=1`);
+        if (bySku.notConfigured) {
+          return sendJson(res, 503, { restConfigured: false, notConfigured: true, error: bySku.error });
+        }
+        if (bySku.ok && Array.isArray(bySku.data) && bySku.data.length > 0) {
+          const existing = bySku.data[0];
+          const updPayload: Record<string, unknown> = {
+            name,
+            meta_data: [
+              ...(localId ? [{ key: '_karar_matab_id', value: localId }] : []),
+              { key: '_karar_matab_sync_source', value: 'karar_matab' },
+              { key: '_karar_matab_sync_ts', value: String(Date.now()) },
+            ],
+          };
+          if (d.regular_price !== undefined) updPayload.regular_price = String(d.regular_price);
+          if (d.sale_price !== undefined) updPayload.sale_price = d.sale_price === null ? '' : String(d.sale_price);
+          if (typeof d.description === 'string') updPayload.description = d.description;
+          if (typeof d.short_description === 'string') updPayload.short_description = d.short_description;
+          const updRes = await wcRestFetch(`products/${existing.id}`, { method: 'PUT', body: updPayload });
+          return sendJson(res, 200, {
+            ok: true,
+            deduplicated: true,
+            product: formatAdminProduct(updRes.ok ? updRes.data : existing),
+          });
+        }
+      }
+      if (slug) {
+        const bySlug = await wcRestFetch(`products?slug=${encodeURIComponent(slug)}&per_page=1`);
+        if (bySlug.notConfigured) {
+          return sendJson(res, 503, { restConfigured: false, notConfigured: true, error: bySlug.error });
+        }
+        if (bySlug.ok && Array.isArray(bySlug.data) && bySlug.data.length > 0) {
+          const existing = bySlug.data[0];
+          return sendJson(res, 200, {
+            ok: true,
+            deduplicated: true,
+            product: formatAdminProduct(existing),
+          });
+        }
+      }
+
+      const regularNum = Number(d.regular_price ?? d.price ?? 0);
+      const saleRaw = d.sale_price !== undefined && d.sale_price !== null && String(d.sale_price).trim() !== ''
+        ? Number(d.sale_price)
+        : undefined;
+
+      const metaData: Array<{ key: string; value: string }> = [
+        { key: '_karar_matab_sync_source', value: 'karar_matab' },
+        { key: '_karar_matab_sync_ts', value: String(Date.now()) },
+      ];
+      if (localId) metaData.unshift({ key: '_karar_matab_id', value: localId });
+
+      const payload: Record<string, unknown> = {
+        name,
+        type: 'simple',
+        status: d.status === 'draft' || d.status === 'private' ? d.status : 'publish',
+        regular_price: Number.isFinite(regularNum) && regularNum >= 0 ? String(regularNum) : '0',
+        meta_data: metaData,
+      };
+      if (sku) payload.sku = sku;
+      if (slug) payload.slug = slug;
+      if (saleRaw !== undefined && Number.isFinite(saleRaw) && saleRaw >= 0 && saleRaw < regularNum) {
+        payload.sale_price = String(saleRaw);
+      }
+      if (typeof d.description === 'string') payload.description = d.description.slice(0, 10000);
+      if (typeof d.short_description === 'string') payload.short_description = d.short_description.slice(0, 2000);
+      if (d.stock_status === 'instock' || d.stock_status === 'outofstock' || d.stock_status === 'onbackorder') {
+        payload.stock_status = d.stock_status;
+      }
+      if (typeof d.stock_quantity === 'number' && Number.isFinite(d.stock_quantity)) {
+        payload.manage_stock = true;
+        payload.stock_quantity = Math.max(0, Math.floor(d.stock_quantity));
+      } else if (typeof d.manage_stock === 'boolean') {
+        payload.manage_stock = d.manage_stock;
+      }
+
+      const rawImages = Array.isArray(d.images)
+        ? d.images
+        : typeof d.image === 'string' && d.image
+        ? [d.image]
+        : [];
+      const safeImages = rawImages
+        .map((img: any) => sanitizeHttpsImageUrl(typeof img === 'string' ? img : img?.src))
+        .filter((u): u is string => Boolean(u))
+        .slice(0, 8)
+        .map((src) => ({ src }));
+      if (safeImages.length > 0) {
+        payload.images = safeImages;
+      }
+
+      const createRes = await wcRestFetch('products', { method: 'POST', body: payload });
+      if (!createRes.ok) {
+        return sendJson(res, createRes.status, {
+          restConfigured: !createRes.notConfigured,
+          notConfigured: Boolean(createRes.notConfigured),
+          error: createRes.error || 'Failed to create WooCommerce product.',
+        });
+      }
+      return sendJson(res, 201, { ok: true, product: formatAdminProduct(createRes.data) });
+    }
+
+    if (subPath === 'sync/products' && method === 'POST') {
+      const allRows: any[] = [];
+      let total = 0;
+      let totalPages = 1;
+      for (let page = 1; page <= Math.min(totalPages, 20); page++) {
+        const resPage = await wcRestFetch(`products?page=${page}&per_page=100`);
+        if (!resPage.ok) {
+          return sendJson(res, resPage.status, {
+            restConfigured: !resPage.notConfigured,
+            notConfigured: Boolean(resPage.notConfigured),
+            error: resPage.error || 'Failed to sync WooCommerce products.',
+          });
+        }
+        const rows = Array.isArray(resPage.data) ? resPage.data : [];
+        allRows.push(...rows);
+        if (page === 1) {
+          total = Number(resPage.headers?.get('x-wc-total') || rows.length);
+          totalPages = Math.max(1, Number(resPage.headers?.get('x-wc-totalpages') || 1));
+        }
+        if (rows.length < 100) break;
+      }
+      const syncedAt = new Date().toISOString();
+      return sendJson(res, 200, {
+        ok: true,
+        products: allRows.map(formatAdminProduct),
+        total: total || allRows.length,
+        totalPages,
+        syncedAt,
+        message: `Synced ${allRows.length} product(s) from WooCommerce.`,
+      });
+    }
+
     const productMatch = subPath.match(/^products\/(\d+)$/);
     if (productMatch && (method === 'PATCH' || method === 'PUT')) {
       const id = productMatch[1];
@@ -647,9 +844,17 @@ function createHandler(externalAdminCheck?: (req: IncomingMessage) => boolean) {
       if (!bodyRes.ok) return sendJson(res, bodyRes.status, { error: bodyRes.error });
 
       const d = bodyRes.data;
-      const payload: Record<string, unknown> = {};
+      const payload: Record<string, unknown> = {
+        meta_data: [
+          { key: '_karar_matab_sync_source', value: 'karar_matab' },
+          { key: '_karar_matab_sync_ts', value: String(Date.now()) },
+        ],
+      };
       if (typeof d.name === 'string' && d.name.trim()) payload.name = d.name.trim();
       if (typeof d.sku === 'string') payload.sku = d.sku.trim();
+      if (d.status === 'publish' || d.status === 'draft' || d.status === 'private' || d.status === 'pending') {
+        payload.status = d.status;
+      }
       if (d.regular_price !== undefined) payload.regular_price = String(d.regular_price);
       if (d.sale_price !== undefined) payload.sale_price = d.sale_price === null ? '' : String(d.sale_price);
       if (d.stock_status === 'instock' || d.stock_status === 'outofstock' || d.stock_status === 'onbackorder') {
@@ -662,10 +867,21 @@ function createHandler(externalAdminCheck?: (req: IncomingMessage) => boolean) {
       }
       if (typeof d.description === 'string') payload.description = d.description;
       if (typeof d.short_description === 'string') payload.short_description = d.short_description;
+      if (Array.isArray(d.images)) {
+        const safeImages = d.images
+          .map((img: any) => sanitizeHttpsImageUrl(typeof img === 'string' ? img : img?.src))
+          .filter((u): u is string => Boolean(u))
+          .slice(0, 8)
+          .map((src) => ({ src }));
+        if (safeImages.length > 0) payload.images = safeImages;
+      }
 
       const updRes = await wcRestFetch(`products/${id}`, { method: 'PUT', body: payload });
       if (!updRes.ok) {
-        return sendJson(res, updRes.status, { error: updRes.error || 'Failed to update WooCommerce product.' });
+        return sendJson(res, updRes.status, {
+          restConfigured: !updRes.notConfigured,
+          error: updRes.error || 'Failed to update WooCommerce product.',
+        });
       }
       return sendJson(res, 200, { ok: true, product: formatAdminProduct(updRes.data) });
     }
@@ -673,8 +889,14 @@ function createHandler(externalAdminCheck?: (req: IncomingMessage) => boolean) {
     if (productMatch && method === 'DELETE') {
       const id = productMatch[1];
       const delRes = await wcRestFetch(`products/${id}?force=false`, { method: 'DELETE' });
+      if (delRes.status === 404) {
+        return sendJson(res, 200, { ok: true, alreadyDeleted: true });
+      }
       if (!delRes.ok) {
-        return sendJson(res, delRes.status, { error: delRes.error || 'Failed to trash WooCommerce product.' });
+        return sendJson(res, delRes.status, {
+          restConfigured: !delRes.notConfigured,
+          error: delRes.error || 'Failed to trash WooCommerce product.',
+        });
       }
       return sendJson(res, 200, { ok: true });
     }

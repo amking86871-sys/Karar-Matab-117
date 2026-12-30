@@ -221,7 +221,7 @@ const VALID_SITE_PAGES: SitePageId[] = [
 ];
 
 export default function App() {
-  const [catalog, setCatalog] = useState<Product[]>(ALL_PRODUCTS);
+  const [catalog, setCatalog] = useState<Product[]>([]);
   const [storeConfig, setStoreConfig] = useState<StoreConfig>(() => {
     try {
       const saved = localStorage.getItem('karar_matab_store_config_v1');
@@ -326,14 +326,7 @@ export default function App() {
   });
   const [isPushSubscribed, setIsPushSubscribed] = useState<boolean>(false);
   const pwaUpdate = usePWAUpdate();
-  const [activeProductPage, setActiveProductPage] = useState<Product | null>(() => {
-    const hash = window.location.hash;
-    if (hash.startsWith('#product/')) {
-      const id = decodeURIComponent(hash.replace('#product/', ''));
-      return ALL_PRODUCTS.find((p) => p.id === id) || null;
-    }
-    return null;
-  });
+  const [activeProductPage, setActiveProductPage] = useState<Product | null>(null);
   const [activeSearchPageQuery, setActiveSearchPageQuery] = useState<string | null>(() => {
     const hash = window.location.hash;
     if (hash.startsWith('#search/')) {
@@ -785,30 +778,14 @@ export default function App() {
       if (wcRes.ok) {
         wcStoreActiveRef.current = true;
         setWcActive(true);
-        // Keep the full original Karar Matab storefront catalog AND merge all live WooCommerce products
-        // so every kararmatab370.vercel.app section stays populated alongside WooCommerce items.
-        const wcKeys = new Set<string>();
-        for (const p of wcRes.products) {
-          wcKeys.add(p.id);
-          if (p.slug) wcKeys.add(`slug:${p.slug.toLowerCase()}`);
-          if (p.name) wcKeys.add(`name:${p.name.trim().toLowerCase()}`);
-        }
-        const mergedCatalog: Product[] = [
-          ...ALL_PRODUCTS.filter(
-            (p) =>
-              !wcKeys.has(p.id) &&
-              !(p.slug && wcKeys.has(`slug:${p.slug.toLowerCase()}`)) &&
-              !(p.name && wcKeys.has(`name:${p.name.trim().toLowerCase()}`))
-          ),
-          ...wcRes.products,
-        ];
-        setCatalog(mergedCatalog);
+        const liveProducts: Product[] = wcRes.products;
+        setCatalog(liveProducts);
         // Hydrate live product deep links (e.g. #product/wc-13) once catalog arrives
         const hash = window.location.hash;
         if (hash.startsWith('#product/')) {
           const targetId = decodeURIComponent(hash.replace('#product/', ''));
-          const matched = mergedCatalog.find((p) => p.id === targetId);
-          if (matched) setActiveProductPage(matched);
+          const matched = liveProducts.find((p) => p.id === targetId) || null;
+          setActiveProductPage(matched);
         }
         // Hydrate live WooCommerce cart session (totals, shipping rates, enabled gateways)
         const cartSession = await ensureWcCartSession();
@@ -818,7 +795,7 @@ export default function App() {
         return;
       }
 
-      // If WooCommerce IS configured but returned a transient/upstream error, do not silently replace with competing Supabase data
+      // If WooCommerce IS configured but returned a transient/upstream error, do not silently replace with dummy data
       if (!wcRes.notConfigured) {
         wcStoreActiveRef.current = true;
         setWcActive(true);
@@ -831,18 +808,18 @@ export default function App() {
       wcStoreActiveRef.current = false;
       setWcActive(false);
 
-      // 2. Fallback only when WOOCOMMERCE_URL is not configured
+      // 2. Fallback only when WOOCOMMERCE_URL is not configured (real DB products only)
       const supaProducts = await fetchSupabaseProducts();
       if (supaProducts && supaProducts.length > 0) {
         setCatalog(supaProducts);
         return;
       }
 
-      // 3. Final fallback: local Express /api/products
-      const res = await fetch('/api/products');
+      // 3. Final fallback: local Express /api/products?realOnly=1 (never dummy seed items)
+      const res = await fetch('/api/products?realOnly=1');
       if (res.ok) {
         const data = (await res.json()) as { products?: Product[] };
-        if (Array.isArray(data.products) && data.products.length > 0) {
+        if (Array.isArray(data.products)) {
           setCatalog(data.products);
         }
       }
@@ -876,10 +853,22 @@ export default function App() {
     try {
       const wcCats = await fetchWcStoreCategories();
       if (wcCats.ok) {
-        const baseNames = new Set(HEALTH_CATEGORIES.map((c) => c.name.trim().toLowerCase()));
+        const normCat = (s: string) =>
+          s
+            .trim()
+            .toLowerCase()
+            .replace(/[\u2018\u2019']/g, "'")
+            .replace(/&#8217;|&#8216;|&rsquo;|&lsquo;/gi, "'");
+        const baseIds = new Set(HEALTH_CATEGORIES.map((c) => c.id.toLowerCase()));
+        const baseNames = new Set(HEALTH_CATEGORIES.map((c) => normCat(c.name)));
+        const seenIds = new Set(baseIds);
         const extraWcCats = wcCats.categories.filter((c) => {
-          const n = c.name.trim().toLowerCase();
-          return n.length > 0 && n !== 'uncategorized' && !baseNames.has(n);
+          const idKey = String(c.id || '').toLowerCase();
+          const nameKey = normCat(c.name || '');
+          if (!nameKey || nameKey === 'uncategorized') return false;
+          if (baseNames.has(nameKey) || (idKey && seenIds.has(idKey))) return false;
+          if (idKey) seenIds.add(idKey);
+          return true;
         });
         setLiveCategories([...HEALTH_CATEGORIES, ...extraWcCats]);
         return;
@@ -1110,14 +1099,21 @@ export default function App() {
     };
     const onCreated = handleOrderStream('created');
     const onUpdated = handleOrderStream('updated');
+    const onProductChanged = () => {
+      void refreshCatalog();
+    };
     es.addEventListener('order:created', onCreated as EventListener);
     es.addEventListener('order:updated', onUpdated as EventListener);
+    es.addEventListener('product:updated', onProductChanged as EventListener);
+    es.addEventListener('product:deleted', onProductChanged as EventListener);
     return () => {
       es.removeEventListener('order:created', onCreated as EventListener);
       es.removeEventListener('order:updated', onUpdated as EventListener);
+      es.removeEventListener('product:updated', onProductChanged as EventListener);
+      es.removeEventListener('product:deleted', onProductChanged as EventListener);
       es.close();
     };
-  }, [pushRealtimeOrderNotification]);
+  }, [pushRealtimeOrderNotification, refreshCatalog]);
 
   // Real-time Supabase subscriptions for orders, products, categories, settings, reviews, and blogs
   useEffect(() => {
@@ -1829,20 +1825,20 @@ export default function App() {
 
   const bundleDeals = useMemo(() => {
     const live = catalog.filter((p) => p.section === 'bundle');
-    return live.length > 0 ? live : wcActive ? catalog.slice(0, 3) : BUNDLE_DEALS;
-  }, [catalog, wcActive]);
+    return live.length > 0 ? live : catalog.slice(0, 3);
+  }, [catalog]);
   const superDeals = useMemo(() => {
     const live = catalog.filter((p) => p.section === 'super');
-    return live.length > 0 ? live : wcActive ? catalog.slice(0, 6) : SUPER_DEALS;
-  }, [catalog, wcActive]);
+    return live.length > 0 ? live : catalog.slice(0, 6);
+  }, [catalog]);
   const bestSellingTop = useMemo(() => {
     const live = catalog.filter((p) => p.section === 'bestselling-top');
-    return live.length > 0 ? live : wcActive ? catalog.slice(0, 4) : BEST_SELLING_TOP;
-  }, [catalog, wcActive]);
+    return live.length > 0 ? live : catalog.slice(0, 4);
+  }, [catalog]);
   const flashOfferProducts = useMemo(() => {
     const live = catalog.filter((p) => p.section === 'flash-grid' || !p.section);
-    return live.length > 0 ? live : wcActive ? catalog : FLASH_OFFER_PRODUCTS;
-  }, [catalog, wcActive]);
+    return live.length > 0 ? live : catalog;
+  }, [catalog]);
 
   // Allocate distinct products across Featured, New Arrivals, Trending, and Recommended
   // so visitors do not see the same jars repeated across overlapping homepage rows.
@@ -2007,7 +2003,7 @@ export default function App() {
         setActiveSitePage(VALID_SITE_PAGES.includes(id) ? id : null);
       } else if (hash.startsWith('#product/')) {
         const id = decodeURIComponent(hash.replace('#product/', ''));
-        const found = catalog.find((p) => p.id === id) || ALL_PRODUCTS.find((p) => p.id === id) || null;
+        const found = catalog.find((p) => p.id === id) || null;
         setActivePaymentPage(false);
         setActiveCategoryPage(null);
         setActiveSitePage(null);
@@ -4151,7 +4147,7 @@ export default function App() {
       )}
 
       {/* 6. TODAY'S DEALS (BUNDLE DEALS + SUPER DEALS) */}
-      {storeConfig.sections.todaysDeals && (
+      {storeConfig.sections.todaysDeals && (bundleDeals.length > 0 || superDeals.length > 0) && (
       <ScrollRevealSection id="todays-deals" className="relative overflow-hidden bg-[#fef4d0] dark:bg-[#142318] py-5">
         <AmbientBotanicalBackdrop variant="soft" />
         <div className="max-w-[980px] mx-auto px-4 relative z-10">
@@ -4170,67 +4166,28 @@ export default function App() {
             >
               <div className="flex items-center justify-between gap-2 mb-3">
                 <h3 className="font-display font-extrabold text-[19px] text-gray-900 dark:text-white">{t.bundleDeals}</h3>
-                <span className="bg-[#f7c547] text-[#221902] text-[12px] font-bold px-3.5 py-1 rounded-full whitespace-nowrap">
-                  Save More | Save {formatStorePrice(1000, storeConfig.currency)}+
-                </span>
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 {bundleDeals.slice(0, 3).map((bundle) => (
-                  <div
+                  <button
                     key={bundle.id}
+                    type="button"
                     data-product-card="true"
-                    className="relative flex flex-col justify-between rounded-lg bg-[#f9faf9] dark:bg-[#06140A] p-2.5"
+                    onClick={() => openProduct(bundle)}
+                    className="group flex flex-col rounded-lg bg-[#f9faf9] dark:bg-[#06140A] p-2.5 text-center cursor-pointer hover:shadow-sm transition-shadow"
                   >
-                    <button
-                      type="button"
-                      onClick={() => openProduct(bundle)}
-                      className="text-left cursor-pointer"
-                    >
-                      <div className="rounded-lg p-1.5 h-[92px] sm:h-[98px] flex items-center justify-center bg-[#f4f5f6] dark:bg-[#1a2e23] overflow-hidden">
-                        <img
-                          src={bundle.image}
-                          alt={bundle.name}
-                          className="w-[88%] h-[88%] object-contain mix-blend-multiply dark:mix-blend-normal"
-                        />
-                      </div>
-                      <p className="mt-2 line-clamp-1 text-[13px] font-bold text-[#142314] dark:text-white">
-                        {bundle.name}
-                      </p>
-                      <div className="mt-0.5 flex flex-wrap items-baseline gap-1.5 tabular-nums">
-                        <span className="font-extrabold text-[14.5px] text-[#033F12] dark:text-emerald-300">
-                          {formatStorePrice(bundle.price, storeConfig.currency)}
-                        </span>
-                        {bundle.originalPrice && (
-                          <span className="text-[11px] text-gray-400 line-through">
-                            {formatStorePrice(bundle.originalPrice, storeConfig.currency)}
-                          </span>
-                        )}
-                      </div>
-                    </button>
-                    <div className="mt-2 flex items-center gap-1.5">
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          const imgEl = e.currentTarget.closest('[data-product-card]')?.querySelector('img') || e.currentTarget;
-                          const r = imgEl.getBoundingClientRect();
-                          handleAddToCart(bundle, 1, undefined, { left: r.left, top: r.top, width: r.width, height: r.height });
-                        }}
-                        className="flex-1 rounded bg-[#033F12] py-1.5 text-[12px] font-bold text-white cursor-pointer"
-                      >
-                        + Add
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          handleAddToCart(bundle, 1);
-                          setIsCartOpen(true);
-                        }}
-                        className="rounded bg-[#FCE014] px-3 py-1.5 text-[12px] font-extrabold text-[#142314] cursor-pointer"
-                      >
-                        Buy
-                      </button>
+                    <div className="rounded-lg p-1.5 h-[112px] sm:h-[118px] w-full flex items-center justify-center bg-[#f4f5f6] dark:bg-[#1a2e23] overflow-hidden">
+                      <img
+                        src={bundle.image}
+                        alt={bundle.name}
+                        loading="lazy"
+                        className="w-[88%] h-[88%] object-contain mix-blend-multiply dark:mix-blend-normal transition-transform duration-300 group-hover:scale-105"
+                      />
                     </div>
-                  </div>
+                    <p className="mt-2 line-clamp-2 text-[13.5px] font-bold text-[#142314] dark:text-white leading-snug">
+                      {bundle.name}
+                    </p>
+                  </button>
                 ))}
               </div>
             </motion.div>
@@ -4245,72 +4202,28 @@ export default function App() {
             >
               <div className="flex items-center justify-between gap-2 mb-3">
                 <h3 className="font-display font-extrabold text-[19px] text-gray-900 dark:text-white">{t.superDeals}</h3>
-                <span className="bg-[#e61610] text-white text-[12px] font-bold px-3.5 py-1 rounded-full whitespace-nowrap">
-                  Up to 50% Off
-                </span>
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 {superDeals.slice(0, 3).map((deal) => (
-                  <div
+                  <button
                     key={deal.id}
+                    type="button"
                     data-product-card="true"
-                    className="relative flex flex-col justify-between rounded-lg bg-[#f9faf9] dark:bg-[#06140A] p-2.5"
+                    onClick={() => openProduct(deal)}
+                    className="group flex flex-col rounded-lg bg-[#f9faf9] dark:bg-[#06140A] p-2.5 text-center cursor-pointer hover:shadow-sm transition-shadow"
                   >
-                    <button
-                      type="button"
-                      onClick={() => openProduct(deal)}
-                      className="text-left cursor-pointer"
-                    >
-                      <div className="relative rounded-lg p-1.5 h-[92px] sm:h-[98px] flex items-center justify-center bg-[#f4f5f6] dark:bg-[#1a2e23] overflow-hidden">
-                        {deal.badge && (
-                          <span className="absolute top-1.5 left-1.5 bg-[#c93b3b] text-white text-[9.5px] font-bold px-1.5 py-0.5 rounded-md leading-none z-10 shadow-xs">
-                            {deal.badge}
-                          </span>
-                        )}
-                        <img
-                          src={deal.image}
-                          alt={deal.name}
-                          className="w-[88%] h-[88%] object-contain mix-blend-multiply dark:mix-blend-normal"
-                        />
-                      </div>
-                      <p className="mt-2 line-clamp-1 text-[13px] font-bold text-[#142314] dark:text-white">
-                        {deal.name}
-                      </p>
-                      <div className="mt-0.5 flex flex-wrap items-baseline gap-1.5 tabular-nums">
-                        <span className="font-extrabold text-[14.5px] text-[#033F12] dark:text-emerald-300">
-                          {formatStorePrice(deal.price, storeConfig.currency)}
-                        </span>
-                        {deal.originalPrice && (
-                          <span className="text-[11px] text-gray-400 line-through">
-                            {formatStorePrice(deal.originalPrice, storeConfig.currency)}
-                          </span>
-                        )}
-                      </div>
-                    </button>
-                    <div className="mt-2 flex items-center gap-1.5">
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          const imgEl = e.currentTarget.closest('[data-product-card]')?.querySelector('img') || e.currentTarget;
-                          const r = imgEl.getBoundingClientRect();
-                          handleAddToCart(deal, 1, undefined, { left: r.left, top: r.top, width: r.width, height: r.height });
-                        }}
-                        className="flex-1 rounded bg-[#033F12] py-1.5 text-[12px] font-bold text-white cursor-pointer"
-                      >
-                        + Add
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          handleAddToCart(deal, 1);
-                          setIsCartOpen(true);
-                        }}
-                        className="rounded bg-[#FCE014] px-3 py-1.5 text-[12px] font-extrabold text-[#142314] cursor-pointer"
-                      >
-                        Buy
-                      </button>
+                    <div className="relative rounded-lg p-1.5 h-[112px] sm:h-[118px] w-full flex items-center justify-center bg-[#f4f5f6] dark:bg-[#1a2e23] overflow-hidden">
+                      <img
+                        src={deal.image}
+                        alt={deal.name}
+                        loading="lazy"
+                        className="w-[88%] h-[88%] object-contain mix-blend-multiply dark:mix-blend-normal transition-transform duration-300 group-hover:scale-105"
+                      />
                     </div>
-                  </div>
+                    <p className="mt-2 line-clamp-2 text-[13.5px] font-bold text-[#142314] dark:text-white leading-snug">
+                      {deal.name}
+                    </p>
+                  </button>
                 ))}
               </div>
             </motion.div>
@@ -4490,7 +4403,7 @@ export default function App() {
       {renderCustomSections('middle')}
 
       {/* 9. BEST SELLING & BUY AGAIN / RECENTLY VIEWED */}
-      {storeConfig.sections.bestsellingAndRecent && (
+      {storeConfig.sections.bestsellingAndRecent && (bestSellingTop.length > 0 || recentlyViewedProducts.length > 0) && (
       <ScrollRevealSection className="bg-[#f4f6f5] dark:bg-[#0b1610] py-5">
         <div className="max-w-[980px] mx-auto px-4 grid grid-cols-1 lg:grid-cols-2 gap-4">
           {/* Left 4 cards */}
@@ -4506,58 +4419,24 @@ export default function App() {
             <StaggerGrid className="bg-white dark:bg-[#13241b] rounded-2xl p-2.5 grid grid-cols-2 sm:grid-cols-4 gap-2.5 shadow-[0_2px_14px_rgba(0,0,0,0.06)]" stagger={0.05}>
               {bestSellingTop.slice(0, 4).map((product) => (
                 <StaggerItem key={product.id}>
-                  <div
+                  <button
+                    type="button"
                     data-product-card="true"
-                    className="w-full h-full relative rounded-xl p-2 bg-[#f4f5f6] dark:bg-[#1a2e23] text-center flex flex-col justify-between"
+                    onClick={() => openProduct(product)}
+                    className="group w-full h-full rounded-xl p-2 bg-[#f4f5f6] dark:bg-[#1a2e23] text-center flex flex-col items-center cursor-pointer hover:shadow-xs transition-shadow"
                   >
-                    <button
-                      type="button"
-                      onClick={() => openProduct(product)}
-                      className="cursor-pointer flex flex-col items-center"
-                    >
-                      {product.badge && (
-                        <span className="absolute top-1.5 left-1.5 bg-[#c93b3b] text-white text-[8px] font-bold px-1.5 py-0.5 rounded-md leading-none z-10 shadow-xs">
-                          {product.badge}
-                        </span>
-                      )}
-                      <div className="w-full h-[68px] sm:h-[74px] flex items-center justify-center pt-2 mb-1">
-                        <img
-                          src={product.image}
-                          alt={product.name}
-                          className="w-[88%] h-[90%] object-contain mix-blend-multiply dark:mix-blend-normal"
-                        />
-                      </div>
-                      <p className="text-[11px] font-bold text-[#142314] dark:text-white leading-tight line-clamp-1">
-                        {product.name}
-                      </p>
-                      <p className="text-[11.5px] font-extrabold text-[#033F12] dark:text-emerald-300 mt-0.5 tabular-nums">
-                        {formatStorePrice(product.price, storeConfig.currency)}
-                      </p>
-                    </button>
-                    <div className="mt-1.5 flex items-center gap-1">
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          const imgEl = e.currentTarget.closest('[data-product-card]')?.querySelector('img') || e.currentTarget;
-                          const r = imgEl.getBoundingClientRect();
-                          handleAddToCart(product, 1, undefined, { left: r.left, top: r.top, width: r.width, height: r.height });
-                        }}
-                        className="flex-1 rounded bg-[#033F12] py-1 text-[10px] font-bold text-white cursor-pointer"
-                      >
-                        + Add
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          handleAddToCart(product, 1);
-                          setIsCartOpen(true);
-                        }}
-                        className="rounded bg-[#FCE014] px-2 py-1 text-[10px] font-extrabold text-[#142314] cursor-pointer"
-                      >
-                        Buy
-                      </button>
+                    <div className="w-full h-[84px] sm:h-[92px] flex items-center justify-center mb-1.5">
+                      <img
+                        src={product.image}
+                        alt={product.name}
+                        loading="lazy"
+                        className="w-[88%] h-[90%] object-contain mix-blend-multiply dark:mix-blend-normal transition-transform duration-300 group-hover:scale-105"
+                      />
                     </div>
-                  </div>
+                    <p className="text-[12px] font-bold text-[#142314] dark:text-white leading-tight line-clamp-2">
+                      {product.name}
+                    </p>
+                  </button>
                 </StaggerItem>
               ))}
             </StaggerGrid>
@@ -4575,56 +4454,24 @@ export default function App() {
             <StaggerGrid className="bg-white dark:bg-[#13241b] rounded-2xl p-2.5 grid grid-cols-2 sm:grid-cols-4 gap-2.5 shadow-[0_2px_14px_rgba(0,0,0,0.06)]" stagger={0.05}>
               {recentlyViewedProducts.map((product) => (
                 <StaggerItem key={`recent-${product.id}`}>
-                  <div
+                  <button
+                    type="button"
                     data-product-card="true"
-                    className="w-full h-full relative rounded-xl p-2 bg-[#f4f5f6] dark:bg-[#1a2e23] text-center flex flex-col justify-between"
+                    onClick={() => openProduct(product)}
+                    className="group w-full h-full rounded-xl p-2 bg-[#f4f5f6] dark:bg-[#1a2e23] text-center flex flex-col items-center cursor-pointer hover:shadow-xs transition-shadow"
                   >
-                    <button
-                      type="button"
-                      onClick={() => openProduct(product)}
-                      className="cursor-pointer flex flex-col items-center"
-                    >
-                      <span className="absolute top-1.5 left-1.5 bg-[#c93b3b] text-white text-[8px] font-bold px-1.5 py-0.5 rounded-md leading-none z-10 shadow-xs">
-                        {product.badge || 'FLASH DEAL'}
-                      </span>
-                      <div className="w-full h-[68px] sm:h-[74px] flex items-center justify-center pt-2 mb-1">
-                        <img
-                          src={product.image}
-                          alt={product.name}
-                          className="w-[88%] h-[90%] object-contain mix-blend-multiply dark:mix-blend-normal"
-                        />
-                      </div>
-                      <p className="text-[11px] font-bold text-[#142314] dark:text-white leading-tight line-clamp-1">
-                        {product.name}
-                      </p>
-                      <p className="text-[11.5px] font-extrabold text-[#033F12] dark:text-emerald-300 mt-0.5 tabular-nums">
-                        {formatStorePrice(product.price, storeConfig.currency)}
-                      </p>
-                    </button>
-                    <div className="mt-1.5 flex items-center gap-1">
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          const imgEl = e.currentTarget.closest('[data-product-card]')?.querySelector('img') || e.currentTarget;
-                          const r = imgEl.getBoundingClientRect();
-                          handleAddToCart(product, 1, undefined, { left: r.left, top: r.top, width: r.width, height: r.height });
-                        }}
-                        className="flex-1 rounded bg-[#033F12] py-1 text-[10px] font-bold text-white cursor-pointer"
-                      >
-                        + Add
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          handleAddToCart(product, 1);
-                          setIsCartOpen(true);
-                        }}
-                        className="rounded bg-[#FCE014] px-2 py-1 text-[10px] font-extrabold text-[#142314] cursor-pointer"
-                      >
-                        Buy
-                      </button>
+                    <div className="w-full h-[84px] sm:h-[92px] flex items-center justify-center mb-1.5">
+                      <img
+                        src={product.image}
+                        alt={product.name}
+                        loading="lazy"
+                        className="w-[88%] h-[90%] object-contain mix-blend-multiply dark:mix-blend-normal transition-transform duration-300 group-hover:scale-105"
+                      />
                     </div>
-                  </div>
+                    <p className="text-[12px] font-bold text-[#142314] dark:text-white leading-tight line-clamp-2">
+                      {product.name}
+                    </p>
+                  </button>
                 </StaggerItem>
               ))}
             </StaggerGrid>

@@ -1282,7 +1282,7 @@ async function startServer() {
 
   const orderStreamClients = new Set<Response>();
   const broadcastOrderEvent = (
-    eventName: 'order:created' | 'order:updated',
+    eventName: 'order:created' | 'order:updated' | 'product:updated' | 'product:deleted',
     payload: Record<string, unknown>
   ) => {
     const serialized = `event: ${eventName}\ndata: ${JSON.stringify(payload)}\n\n`;
@@ -1502,12 +1502,17 @@ async function startServer() {
   });
 
   /* --------------------------- PUBLIC STORE ROUTES ------------------------ */
-  app.get('/api/products', (_req: Request, res: Response) => {
+  const dummySeedIds = new Set(ALL_PRODUCTS.map((p) => p.id));
+
+  app.get('/api/products', (req: Request, res: Response) => {
+    const realOnly = req.query.realOnly === '1' || req.query.realOnly === 'true';
     const rows = db.prepare('SELECT * FROM products ORDER BY created_at ASC').all() as Record<
       string,
       unknown
     >[];
-    return res.json({ products: rows.map(rowToProduct) });
+    const mapped = rows.map(rowToProduct);
+    const products = realOnly ? mapped.filter((p) => !dummySeedIds.has(p.id)) : mapped;
+    return res.json({ products });
   });
 
   app.get('/api/settings', (_req: Request, res: Response) => {
@@ -1866,7 +1871,7 @@ async function startServer() {
   });
 
   /* --------------------------- ADMIN PROTECTED ROUTES --------------------- */
-  app.post('/api/products', requireAdmin, (req: Request, res: Response) => {
+  app.post('/api/products', requireAdmin, async (req: Request, res: Response) => {
     const body = req.body as Partial<Product>;
     if (!body.name || !body.category || body.price == null) {
       return res.status(400).json({ error: 'Product name, category, and price are required.' });
@@ -1893,7 +1898,7 @@ async function startServer() {
       rating: body.rating != null ? Number(body.rating) : 4.9,
       reviewCount: body.reviewCount != null ? Number(body.reviewCount) : 0,
       badge: body.badge,
-      image: body.image?.trim() || '/src/assets/images/best_pure_shilajit_1798115738409.jpg',
+      image: body.image?.trim() || '/images/cat-pure-herbs.png',
       gallery: Array.isArray(body.gallery) ? body.gallery.filter(isValidUrlOrLocalPath) : undefined,
       videoUrl: body.videoUrl?.trim() || undefined,
       shortDescription: body.shortDescription?.trim() || '',
@@ -1914,10 +1919,14 @@ async function startServer() {
       createdAt: new Date().toISOString(),
     };
     upsertProductRow(product);
-    return res.status(201).json({ product });
+    const wcSync = wooController ? await wooController.pushProductToWooIfConfigured(product) : null;
+    if (wcSync?.ok && wcSync.wcId && /^\d+$/.test(wcSync.wcId)) {
+      product.wcProductId = Number(wcSync.wcId);
+    }
+    return res.status(201).json({ product, wcSync });
   });
 
-  app.put('/api/products/:id', requireAdmin, (req: Request, res: Response) => {
+  app.put('/api/products/:id', requireAdmin, async (req: Request, res: Response) => {
     const id = String(req.params.id || '').trim();
     const existing = db.prepare('SELECT * FROM products WHERE id = ?').get(id) as
       | Record<string, unknown>
@@ -1941,13 +1950,25 @@ async function startServer() {
       stock: body.stock != null ? Number(body.stock) : prev.stock,
     };
     upsertProductRow(updated);
-    return res.json({ product: updated });
+    const wcSync = wooController ? await wooController.pushProductToWooIfConfigured(updated) : null;
+    if (wcSync?.ok && wcSync.wcId && /^\d+$/.test(wcSync.wcId)) {
+      updated.wcProductId = Number(wcSync.wcId);
+    }
+    return res.json({ product: updated, wcSync });
   });
 
-  app.delete('/api/products/:id', requireAdmin, (req: Request, res: Response) => {
+  app.delete('/api/products/:id', requireAdmin, async (req: Request, res: Response) => {
     const id = String(req.params.id || '').trim();
+    const existing = db.prepare('SELECT * FROM products WHERE id = ?').get(id) as
+      | Record<string, unknown>
+      | undefined;
+    const prev = existing ? rowToProduct(existing) : null;
+    const wcIdHint = prev?.wcProductId || (id.startsWith('wc-') && /^\d+$/.test(id.slice(3)) ? Number(id.slice(3)) : undefined);
+    const wcSync = wooController
+      ? await wooController.deleteProductInWooIfConfigured(id, wcIdHint)
+      : null;
     db.prepare('DELETE FROM products WHERE id = ?').run(id);
-    return res.json({ ok: true });
+    return res.json({ ok: true, wcSync });
   });
 
   app.post('/api/products/bulk-import', requireAdmin, (req: Request, res: Response) => {

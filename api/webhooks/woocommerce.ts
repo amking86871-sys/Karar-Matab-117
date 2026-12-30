@@ -9,9 +9,37 @@ export const config = {
 };
 
 const MAX_BODY_BYTES = 2 * 1024 * 1024; // 2 MB
-const SUPPORTED_TOPICS = new Set(['order.created', 'order.updated']);
+const SUPPORTED_ORDER_TOPICS = new Set(['order.created', 'order.updated']);
+const SUPPORTED_PRODUCT_TOPICS = new Set([
+  'product.created',
+  'product.updated',
+  'product.deleted',
+  'product.restored',
+]);
+const SUPPORTED_TOPICS = new Set([...SUPPORTED_ORDER_TOPICS, ...SUPPORTED_PRODUCT_TOPICS]);
 const IN_MEMORY_SEEN_KEYS = new Map<string, number>();
 const IN_MEMORY_TTL_MS = 10 * 60 * 1000;
+const ECHO_WINDOW_MS = 30 * 1000;
+
+interface ValidatedProduct {
+  wcProductId: string;
+  localId: string;
+  name: string;
+  slug: string;
+  sku: string;
+  status: string;
+  price: number;
+  regularPrice: number;
+  salePrice: number | null;
+  stockQuantity: number | null;
+  inStock: boolean;
+  category: string;
+  image: string;
+  gallery: string[];
+  description: string;
+  shortDescription: string;
+  dateModified: string;
+}
 
 interface ValidatedOrder {
   wcOrderId: string;
@@ -62,15 +90,115 @@ function safeEqualBase64(a: string, b: string): boolean {
   return crypto.timingSafeEqual(bufA, bufB);
 }
 
+function decodeHtmlEntities(input: string): string {
+  return String(input || '')
+    .replace(/&amp;/gi, '&')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#0?39;|&apos;|&#8217;|&#x2019;/gi, "'")
+    .replace(/&#8216;|&#x2018;/gi, "'")
+    .replace(/&#8220;|&#8221;/gi, '"')
+    .replace(/&#8211;|&#8212;/gi, '-')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&#(\d+);/g, (_m, n) => {
+      const code = Number(n);
+      return Number.isFinite(code) && code > 0 && code < 0x10ffff ? String.fromCodePoint(code) : '';
+    });
+}
+
 function cleanText(value: unknown, maxLen = 250): string {
   if (typeof value !== 'string') return '';
-  return value.replace(/[\u0000-\u001F\u007F]/g, ' ').trim().slice(0, maxLen);
+  return decodeHtmlEntities(value.replace(/<[^>]+>/g, ' ').replace(/[\u0000-\u001F\u007F]/g, ' ').replace(/\s+/g, ' ').trim()).slice(0, maxLen);
 }
 
 function cleanNumber(value: unknown): number {
   const n = Number(value);
   if (!Number.isFinite(n) || n < 0) return 0;
   return Math.round(n * 100) / 100;
+}
+
+function readMetaValue(payload: Record<string, unknown>, key: string): string {
+  const meta = Array.isArray(payload.meta_data) ? payload.meta_data : [];
+  const entry = meta.find(
+    (m: unknown) => m && typeof m === 'object' && String((m as Record<string, unknown>).key || '') === key
+  ) as Record<string, unknown> | undefined;
+  return entry && entry.value !== undefined && entry.value !== null ? String(entry.value).trim() : '';
+}
+
+function isEchoProductWebhook(payload: Record<string, unknown>): boolean {
+  const source = readMetaValue(payload, '_karar_matab_sync_source').toLowerCase();
+  if (source !== 'karar_matab') return false;
+  const tsRaw = Number(readMetaValue(payload, '_karar_matab_sync_ts'));
+  if (!Number.isFinite(tsRaw) || tsRaw <= 0) return false;
+  return Math.abs(Date.now() - tsRaw) <= ECHO_WINDOW_MS;
+}
+
+function validateProductPayload(
+  payload: Record<string, unknown>,
+  topic: string
+): { ok: true; product: ValidatedProduct } | { ok: false; error: string } {
+  const rawId = payload.id;
+  const wcProductId =
+    typeof rawId === 'number' && Number.isInteger(rawId) && rawId > 0
+      ? String(rawId)
+      : typeof rawId === 'string' && /^\d+$/.test(rawId.trim()) && Number(rawId.trim()) > 0
+      ? rawId.trim()
+      : '';
+
+  if (!wcProductId) {
+    return { ok: false, error: 'Invalid or missing WooCommerce product id.' };
+  }
+
+  const name = cleanText(payload.name, 200) || (topic === 'product.deleted' ? `Product #${wcProductId}` : '');
+  if (!name) {
+    return { ok: false, error: 'Product name is required.' };
+  }
+
+  const imagesRaw = Array.isArray(payload.images) ? payload.images : [];
+  const gallery = imagesRaw
+    .map((img) => {
+      if (!img || typeof img !== 'object') return '';
+      const src = String((img as Record<string, unknown>).src || '').trim();
+      return /^https:\/\//i.test(src) ? src : '';
+    })
+    .filter(Boolean)
+    .slice(0, 10);
+
+  const catsRaw = Array.isArray(payload.categories) ? payload.categories : [];
+  const firstCat = (catsRaw[0] && typeof catsRaw[0] === 'object' ? catsRaw[0] : {}) as Record<string, unknown>;
+  const regularPrice = cleanNumber(payload.regular_price || payload.price);
+  const price = cleanNumber(payload.price || payload.regular_price);
+  const saleRaw = payload.sale_price !== undefined && payload.sale_price !== '' && payload.sale_price !== null
+    ? cleanNumber(payload.sale_price)
+    : null;
+  const stockQty = typeof payload.stock_quantity === 'number' && Number.isFinite(payload.stock_quantity)
+    ? Math.max(0, Math.floor(payload.stock_quantity))
+    : null;
+  const localIdMeta = cleanText(readMetaValue(payload, '_karar_matab_id'), 120);
+
+  return {
+    ok: true,
+    product: {
+      wcProductId,
+      localId: localIdMeta || `wc-${wcProductId}`,
+      name,
+      slug: cleanText(payload.slug, 140),
+      sku: cleanText(payload.sku, 80),
+      status: cleanText(payload.status, 32).toLowerCase() || (topic === 'product.deleted' ? 'trash' : 'publish'),
+      price,
+      regularPrice: regularPrice || price,
+      salePrice: saleRaw !== null && saleRaw > 0 && saleRaw < (regularPrice || price) ? saleRaw : null,
+      stockQuantity: stockQty,
+      inStock: String(payload.stock_status || 'instock').toLowerCase() !== 'outofstock',
+      category: cleanText(firstCat.name, 80) || 'Uncategorized',
+      image: gallery[0] || '/images/cat-pure-herbs.png',
+      gallery,
+      description: cleanText(payload.description, 4000),
+      shortDescription: cleanText(payload.short_description, 1000),
+      dateModified: cleanText(payload.date_modified_gmt || payload.date_modified, 64) || new Date().toISOString(),
+    },
+  };
 }
 
 function mapWcStatus(slug: string): string {
@@ -362,6 +490,59 @@ async function upsertOrderInSupabase(
   return { ok: true };
 }
 
+async function upsertProductInSupabase(
+  supa: { url: string; serviceKey: string },
+  product: ValidatedProduct
+): Promise<{ ok: boolean; error?: string }> {
+  const res = await fetch(`${supa.url}/rest/v1/products?on_conflict=id`, {
+    method: 'POST',
+    headers: {
+      apikey: supa.serviceKey,
+      Authorization: `Bearer ${supa.serviceKey}`,
+      'Content-Type': 'application/json',
+      Prefer: 'resolution=merge-duplicates,return=minimal',
+    },
+    body: JSON.stringify({
+      id: product.localId,
+      name: product.name,
+      category: product.category,
+      price: product.price,
+      original_price: product.salePrice !== null ? product.regularPrice : null,
+      image: product.image,
+      gallery: product.gallery,
+      description: product.description || product.shortDescription,
+      stock: product.stockQuantity ?? (product.inStock ? 25 : 0),
+      sku: product.sku || null,
+      updated_at: new Date().toISOString(),
+    }),
+  });
+  if (!res.ok) {
+    // Do not fail webhook ack if optional Supabase products schema differs
+    return { ok: false, error: `Supabase product upsert returned ${res.status}` };
+  }
+  return { ok: true };
+}
+
+async function deleteProductInSupabase(
+  supa: { url: string; serviceKey: string },
+  product: ValidatedProduct
+): Promise<{ ok: boolean; error?: string }> {
+  const res = await fetch(
+    `${supa.url}/rest/v1/products?id=eq.${encodeURIComponent(product.localId)}`,
+    {
+      method: 'DELETE',
+      headers: {
+        apikey: supa.serviceKey,
+        Authorization: `Bearer ${supa.serviceKey}`,
+      },
+    }
+  );
+  if (!res.ok && res.status !== 404) {
+    return { ok: false, error: `Supabase product delete returned ${res.status}` };
+  }
+  return { ok: true };
+}
+
 export default async function handler(req: IncomingMessage, res: ServerResponse) {
   if (req.method !== 'POST') {
     res.setHeader('Allow', 'POST');
@@ -460,6 +641,85 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
       summary: `Ignored unsupported webhook topic: ${topic || 'none'}`,
     });
     return sendJson(res, 200, { ok: true, ignored: true, topic: topic || 'unknown' });
+  }
+
+  // Handle WooCommerce product sync topics (product.created, product.updated, product.deleted, product.restored)
+  if (SUPPORTED_PRODUCT_TOPICS.has(topic)) {
+    const payloadObj = parsed as Record<string, unknown>;
+    if (topic !== 'product.deleted' && isEchoProductWebhook(payloadObj)) {
+      const wcId = String(payloadObj.id || '');
+      await logAuditEvent(supa, {
+        eventKey: `echo:${eventKey}`,
+        deliveryId,
+        topic,
+        wcOrderId: wcId,
+        outcome: 'echo_skipped',
+        statusCode: 200,
+        summary: `Skipped echo ${topic} for WC product #${wcId} originating from Karar Matab.`,
+      });
+      return sendJson(res, 200, {
+        ok: true,
+        topic,
+        action: 'echo_skipped',
+        echoSkipped: true,
+        productId: wcId ? `wc-${wcId}` : '',
+      });
+    }
+
+    const pValidation = validateProductPayload(payloadObj, topic);
+    if (!pValidation.ok) {
+      await logAuditEvent(supa, {
+        eventKey: `invalid:${crypto.randomUUID()}`,
+        deliveryId,
+        topic,
+        outcome: 'invalid_payload',
+        statusCode: 422,
+        summary: `Invalid ${topic} payload: ${pValidation.error}`,
+      });
+      return sendJson(res, 422, { error: pValidation.error });
+    }
+
+    const product = pValidation.product;
+    const isDelete = topic === 'product.deleted' || product.status === 'trash';
+    const action = isDelete ? 'deleted' : topic === 'product.restored' ? 'restored' : 'upserted';
+
+    const pClaim = await claimEventKey(supa, {
+      eventKey,
+      deliveryId,
+      topic,
+      wcOrderId: product.wcProductId,
+      localOrderCode: product.localId,
+      outcome: 'processed',
+      statusCode: 200,
+      summary: `Webhook ${topic} #${product.wcProductId} (${product.name}) -> ${action}`,
+    });
+
+    if (pClaim === 'duplicate') {
+      return sendJson(res, 200, {
+        ok: true,
+        duplicate: true,
+        topic,
+        action: 'duplicate',
+        productId: product.localId,
+      });
+    }
+
+    let persisted = false;
+    if (supa) {
+      const dbRes = isDelete
+        ? await deleteProductInSupabase(supa, product)
+        : await upsertProductInSupabase(supa, product);
+      persisted = dbRes.ok;
+    }
+
+    return sendJson(res, 200, {
+      ok: true,
+      topic,
+      action,
+      productId: product.localId,
+      wcProductId: Number(product.wcProductId),
+      persisted,
+    });
   }
 
   const validation = validateOrderPayload(parsed as Record<string, unknown>);

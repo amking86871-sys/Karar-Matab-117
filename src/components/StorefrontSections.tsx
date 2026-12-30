@@ -525,48 +525,26 @@ export function AiRecommendedSection({
               <span>{headline}</span>
             </p>
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
-              {recs.map(({ product, reason }) => (
-                <div
+              {recs.map(({ product }) => (
+                <button
                   key={`ai-rec-${product.id}`}
-                  className="bg-white dark:bg-[#13241b] rounded-xl border border-[#b5dcb0] dark:border-emerald-800 p-3 flex flex-col justify-between shadow-xs"
+                  type="button"
+                  data-product-card="true"
+                  onClick={() => onOpenProduct(product)}
+                  className="bg-white dark:bg-[#13241b] rounded-xl border border-[#b5dcb0] dark:border-emerald-800 p-3 flex flex-col items-center text-center shadow-xs cursor-pointer group"
                 >
-                  <button
-                    type="button"
-                    onClick={() => onOpenProduct(product)}
-                    className="text-left cursor-pointer group"
-                  >
-                    <div className="h-24 bg-[#fafafa] dark:bg-[#0b1610] rounded-lg p-2 flex items-center justify-center mb-2">
-                      <img
-                        src={product.image}
-                        alt={product.name}
-                        className="max-h-20 object-contain group-hover:scale-105 transition-transform"
-                      />
-                    </div>
-                    <h3 className="text-xs font-extrabold text-gray-900 dark:text-white group-hover:text-[#074d1b] dark:group-hover:text-[#facc15]">
-                      {product.name}
-                    </h3>
-                    <p className="text-[11px] text-gray-600 dark:text-gray-300 mt-1 line-clamp-2 leading-relaxed">
-                      {reason}
-                    </p>
-                  </button>
-                  <div className="mt-2.5 pt-2 border-t border-gray-100 dark:border-emerald-900/60 flex items-center justify-between gap-2">
-                    <span className="text-xs font-extrabold text-[#054223] dark:text-emerald-300 tabular-nums">
-                      {formatStorePrice(product.price, currency)}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        const cardEl = e.currentTarget.closest('.bg-white, .dark\\:bg-\\[\\#13241b\\]') || e.currentTarget.parentElement?.parentElement;
-                        const imgEl = cardEl?.querySelector('img') || cardEl || e.currentTarget;
-                        const r = imgEl.getBoundingClientRect();
-                        onAddToCart(product, { left: r.left, top: r.top, width: r.width, height: r.height });
-                      }}
-                      className="btn-sheen px-2.5 py-1 rounded bg-[#074d1b] text-white text-[11px] font-bold cursor-pointer"
-                    >
-                      Add
-                    </button>
+                  <div className="w-full h-28 bg-[#fafafa] dark:bg-[#0b1610] rounded-lg p-2 flex items-center justify-center mb-2">
+                    <img
+                      src={product.image}
+                      alt={product.name}
+                      loading="lazy"
+                      className="max-h-24 object-contain group-hover:scale-105 transition-transform"
+                    />
                   </div>
-                </div>
+                  <h3 className="text-[13.5px] font-bold text-gray-900 dark:text-white group-hover:text-[#074d1b] dark:group-hover:text-[#facc15] line-clamp-2 leading-snug">
+                    {product.name}
+                  </h3>
+                </button>
               ))}
             </div>
           </div>
@@ -816,7 +794,7 @@ export function CustomerReviewsSection({
                   onChange={(e) => setSelectedProdId(e.target.value)}
                   className="w-full px-3 py-2 text-xs rounded-lg border border-gray-300 dark:border-emerald-800 bg-white dark:bg-[#0b1610] text-gray-900 dark:text-white"
                 >
-                  {(catalog.length > 0 ? catalog : ALL_PRODUCTS).map((p) => (
+                  {catalog.map((p) => (
                     <option key={p.id} value={p.id}>
                       {p.name}
                     </option>
@@ -910,7 +888,7 @@ export function CustomerReviewsSection({
                 style={{ transform: `translateX(-${(currentIndex * 100) / itemsPerView}%)` }}
               >
                 {safeReviews.map((rev, cardIdx) => {
-                  const product = catalog.find((p) => p.id === rev.productId) || ALL_PRODUCTS[0];
+                  const product = catalog.find((p) => p.id === rev.productId);
                   const iconTypeIdx = cardIdx % 4;
                   const cardIcon =
                     iconTypeIdx === 0 ? (

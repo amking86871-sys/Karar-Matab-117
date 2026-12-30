@@ -43,6 +43,16 @@ interface WooStatusPayload {
     itemCount: number;
     createdAt: string;
   } | null;
+  lastProductSync?: {
+    direction?: string;
+    entity?: string;
+    status: string;
+    summary: string;
+    itemCount: number;
+    createdAt: string;
+  } | null;
+  syncInProgress?: boolean;
+  supportedWebhookTopics?: string[];
   shippingTax: WooShippingTax;
 }
 
@@ -532,43 +542,73 @@ export function AdminWooCommerceSection({
             </div>
           </div>
 
-          <div className="grid sm:grid-cols-2 gap-2.5">
+          <div className="space-y-2.5">
             <button
               type="button"
-              disabled={busyAction !== null}
-              onClick={() => void runSyncAction('test', '/api/admin/woocommerce/test')}
-              className="px-3.5 py-2.5 rounded-xl bg-[#074d1b] hover:bg-[#053814] text-white text-xs font-bold inline-flex items-center justify-center gap-2 disabled:opacity-60 cursor-pointer"
+              disabled={busyAction !== null || Boolean(status?.syncInProgress)}
+              onClick={() => void runSyncAction('two-way-prod', '/api/admin/woocommerce/sync/products')}
+              className="w-full px-4 py-2.5 rounded-xl bg-[#033F12] hover:bg-[#053814] text-white text-xs font-extrabold inline-flex items-center justify-center gap-2 disabled:opacity-60 cursor-pointer"
             >
-              {busyAction === 'test' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <ShieldCheck className="w-3.5 h-3.5" />}
-              <span>Test WP Connection</span>
+              {busyAction === 'two-way-prod' || status?.syncInProgress ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <RefreshCw className="w-3.5 h-3.5" />
+              )}
+              <span>
+                {busyAction === 'two-way-prod' || status?.syncInProgress
+                  ? 'Syncing Products (Two-Way)…'
+                  : 'Sync Products (Two-Way)'}
+              </span>
             </button>
-            <button
-              type="button"
-              disabled={busyAction !== null}
-              onClick={() => void runSyncAction('pull-prod', '/api/admin/woocommerce/sync/pull-products')}
-              className="px-3.5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center justify-center gap-2 disabled:opacity-60 cursor-pointer"
-            >
-              {busyAction === 'pull-prod' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5" />}
-              <span>Pull Products from Woo</span>
-            </button>
-            <button
-              type="button"
-              disabled={busyAction !== null}
-              onClick={() => void runSyncAction('push-prod', '/api/admin/woocommerce/sync/push-products')}
-              className="px-3.5 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-[#142611] text-xs font-extrabold inline-flex items-center justify-center gap-2 disabled:opacity-60 cursor-pointer"
-            >
-              {busyAction === 'push-prod' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Upload className="w-3.5 h-3.5" />}
-              <span>Push Products to Woo</span>
-            </button>
-            <button
-              type="button"
-              disabled={busyAction !== null}
-              onClick={() => void runSyncAction('pull-orders', '/api/admin/woocommerce/sync/pull-orders')}
-              className="px-3.5 py-2.5 rounded-xl bg-gray-900 dark:bg-emerald-900 hover:bg-gray-800 text-white text-xs font-bold inline-flex items-center justify-center gap-2 disabled:opacity-60 cursor-pointer"
-            >
-              {busyAction === 'pull-orders' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <ShoppingBag className="w-3.5 h-3.5" />}
-              <span>Pull Orders from Woo</span>
-            </button>
+
+            <div className="grid sm:grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                disabled={busyAction !== null}
+                onClick={() => void runSyncAction('test', '/api/admin/woocommerce/test')}
+                className="px-3.5 py-2.5 rounded-xl bg-[#074d1b] hover:bg-[#053814] text-white text-xs font-bold inline-flex items-center justify-center gap-2 disabled:opacity-60 cursor-pointer"
+              >
+                {busyAction === 'test' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <ShieldCheck className="w-3.5 h-3.5" />}
+                <span>Test WP Connection</span>
+              </button>
+              <button
+                type="button"
+                disabled={busyAction !== null}
+                onClick={() => void runSyncAction('pull-prod', '/api/admin/woocommerce/sync/pull-products')}
+                className="px-3.5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center justify-center gap-2 disabled:opacity-60 cursor-pointer"
+              >
+                {busyAction === 'pull-prod' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5" />}
+                <span>Pull Products from Woo</span>
+              </button>
+              <button
+                type="button"
+                disabled={busyAction !== null}
+                onClick={() => void runSyncAction('push-prod', '/api/admin/woocommerce/sync/push-products')}
+                className="px-3.5 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-[#142611] text-xs font-extrabold inline-flex items-center justify-center gap-2 disabled:opacity-60 cursor-pointer"
+              >
+                {busyAction === 'push-prod' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Upload className="w-3.5 h-3.5" />}
+                <span>Push Products to Woo</span>
+              </button>
+              <button
+                type="button"
+                disabled={busyAction !== null}
+                onClick={() => void runSyncAction('pull-orders', '/api/admin/woocommerce/sync/pull-orders')}
+                className="px-3.5 py-2.5 rounded-xl bg-gray-900 dark:bg-emerald-900 hover:bg-gray-800 text-white text-xs font-bold inline-flex items-center justify-center gap-2 disabled:opacity-60 cursor-pointer"
+              >
+                {busyAction === 'pull-orders' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <ShoppingBag className="w-3.5 h-3.5" />}
+                <span>Pull Orders from Woo</span>
+              </button>
+            </div>
+
+            {status?.lastProductSync && (
+              <div className="rounded-lg bg-emerald-50/70 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-900 px-3 py-2 text-[11px] text-emerald-900 dark:text-emerald-200">
+                <span className="font-bold">Last Product Sync ({status.lastProductSync.status}):</span>{' '}
+                {status.lastProductSync.summary}{' '}
+                <span className="text-emerald-700/80 dark:text-emerald-300/75">
+                  ({new Date(status.lastProductSync.createdAt).toLocaleString()})
+                </span>
+              </div>
+            )}
           </div>
 
           <div className="rounded-xl bg-gray-50 dark:bg-[#0b1610] border border-gray-200 dark:border-emerald-900 p-3 space-y-1.5">
@@ -592,6 +632,8 @@ export function AdminWooCommerceSection({
               Supported topics: <span className="font-mono">product.created</span>,{' '}
               <span className="font-mono">product.updated</span>,{' '}
               <span className="font-mono">product.deleted</span>,{' '}
+              <span className="font-mono">product.restored</span>,{' '}
+              <span className="font-mono">order.created</span>,{' '}
               <span className="font-mono">order.updated</span>
             </div>
           </div>

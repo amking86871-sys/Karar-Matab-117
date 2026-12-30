@@ -1,7 +1,18 @@
 import crypto from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import type { Express, NextFunction, Request, Response } from 'express';
+import { ALL_PRODUCTS } from './src/data/products.ts';
 import type { Product } from './src/data/products.ts';
+
+const DUMMY_SEED_PRODUCT_IDS = new Set(ALL_PRODUCTS.map((p) => p.id));
+const ECHO_SUPPRESSION_MS = 30_000;
+const HASH_ECHO_SUPPRESSION_MS = 60_000;
+const SUPPORTED_PRODUCT_WEBHOOK_TOPICS = new Set([
+  'product.created',
+  'product.updated',
+  'product.deleted',
+  'product.restored',
+]);
 
 export const WC_STATUS_LIST = [
   'Pending payment',
@@ -54,7 +65,7 @@ export interface WooCommerceDeps {
   requireAdminStrict: (req: Request, res: Response, next: NextFunction) => unknown;
   verifyAdminBearer: (req: Request) => Promise<{ email: string; name: string } | null>;
   broadcastOrderEvent: (
-    eventName: 'order:created' | 'order:updated',
+    eventName: 'order:created' | 'order:updated' | 'product:updated' | 'product:deleted',
     payload: Record<string, unknown>
   ) => void;
 }
@@ -433,8 +444,25 @@ export function registerWooCommerceRoutes(app: Express, deps: WooCommerceDeps) {
       ON woocommerce_webhook_events (created_at DESC);
   `);
 
+  // Non-destructive column upgrades for existing SQLite databases (loop prevention & conflict tracking)
+  for (const ddl of [
+    "ALTER TABLE woocommerce_entity_map ADD COLUMN last_synced_hash TEXT DEFAULT ''",
+    "ALTER TABLE woocommerce_entity_map ADD COLUMN last_synced_at TEXT DEFAULT ''",
+    "ALTER TABLE woocommerce_entity_map ADD COLUMN last_sync_origin TEXT DEFAULT ''",
+    "ALTER TABLE woocommerce_entity_map ADD COLUMN wc_date_modified TEXT DEFAULT ''",
+  ]) {
+    try {
+      db.exec(ddl);
+    } catch {
+      // column already exists
+    }
+  }
+
+  const inFlightProductSyncs = new Set<string>();
+  let twoWaySyncInFlight: Promise<Record<string, unknown>> | null = null;
+
   const logSync = (
-    direction: 'pull' | 'push' | 'webhook' | 'csv-import' | 'csv-export' | 'test',
+    direction: 'pull' | 'push' | 'two-way' | 'webhook' | 'csv-import' | 'csv-export' | 'test',
     entity: 'products' | 'orders' | 'system',
     status: 'success' | 'error',
     summary: string,
@@ -462,10 +490,16 @@ export function registerWooCommerceRoutes(app: Express, deps: WooCommerceDeps) {
     return { ...DEFAULT_WOO_SHIPPING_TAX, ...saved };
   };
 
-  const callExternalWoo = async (
+  const callExternalWooWithMeta = async (
     apiPath: string,
     options: { method?: string; body?: unknown } = {}
-  ): Promise<{ ok: boolean; status: number; data: unknown; error?: string }> => {
+  ): Promise<{
+    ok: boolean;
+    status: number;
+    data: unknown;
+    headers?: Headers;
+    error?: string;
+  }> => {
     const cfg = getWooEnvConfig();
     if (!cfg.configured || !cfg.validUrl) {
       return {
@@ -489,10 +523,11 @@ export function registerWooCommerceRoutes(app: Express, deps: WooCommerceDeps) {
         headers: {
           Authorization: authHeader,
           Accept: 'application/json',
+          'User-Agent': 'KararMatabSync/1.0',
           ...(options.body ? { 'Content-Type': 'application/json' } : {}),
         },
         body: options.body ? JSON.stringify(options.body) : undefined,
-        signal: AbortSignal.timeout(12000),
+        signal: AbortSignal.timeout(15000),
       });
 
       const text = await response.text();
@@ -506,12 +541,12 @@ export function registerWooCommerceRoutes(app: Express, deps: WooCommerceDeps) {
       if (!response.ok) {
         const msg =
           typeof parsed === 'object' && parsed !== null && 'message' in parsed
-            ? String((parsed as { message: unknown }).message)
+            ? String((parsed as { message: unknown }).message).replace(/<[^>]+>/g, '').trim()
             : `WooCommerce responded with HTTP ${response.status}`;
-        return { ok: false, status: response.status, data: parsed, error: msg };
+        return { ok: false, status: response.status, data: parsed, headers: response.headers, error: msg };
       }
 
-      return { ok: true, status: response.status, data: parsed };
+      return { ok: true, status: response.status, data: parsed, headers: response.headers };
     } catch (err) {
       return {
         ok: false,
@@ -520,6 +555,156 @@ export function registerWooCommerceRoutes(app: Express, deps: WooCommerceDeps) {
         error: err instanceof Error ? err.message : 'Unable to reach WooCommerce store.',
       };
     }
+  };
+
+  const callExternalWoo = async (
+    apiPath: string,
+    options: { method?: string; body?: unknown } = {}
+  ): Promise<{ ok: boolean; status: number; data: unknown; error?: string }> => {
+    const r = await callExternalWooWithMeta(apiPath, options);
+    return { ok: r.ok, status: r.status, data: r.data, error: r.error };
+  };
+
+  const computeProductSyncHash = (p: {
+    name?: string;
+    sku?: string;
+    price?: number;
+    originalPrice?: number;
+    stock?: number;
+    category?: string;
+    description?: string;
+    shortDescription?: string;
+    image?: string;
+  }): string => {
+    const canonical = JSON.stringify({
+      name: String(p.name || '').trim(),
+      sku: String(p.sku || '').trim().toUpperCase(),
+      price: Number(p.price || 0),
+      originalPrice: Number(p.originalPrice || 0),
+      stock: Math.max(0, Math.floor(Number(p.stock ?? 0))),
+      category: String(p.category || '').trim().toLowerCase(),
+      shortDescription: String(p.shortDescription || '').trim(),
+      description: String(p.description || '').trim(),
+      image: String(p.image || '').trim(),
+    });
+    return crypto.createHash('sha256').update(canonical).digest('hex');
+  };
+
+  const readWcMetaValue = (wcProd: Record<string, unknown>, key: string): string => {
+    const meta = Array.isArray(wcProd.meta_data)
+      ? (wcProd.meta_data as Array<Record<string, unknown>>)
+      : [];
+    const hit = meta.find((m) => String(m?.key || '').trim() === key);
+    return hit && hit.value != null ? String(hit.value).trim() : '';
+  };
+
+  const decodeWcEntities = (raw: string): string =>
+    raw
+      .replace(/&amp;/g, '&')
+      .replace(/&lt;/g, '<')
+      .replace(/&gt;/g, '>')
+      .replace(/&quot;/g, '"')
+      .replace(/&#0?39;|&#8216;|&#8217;|&lsquo;|&rsquo;/gi, "'")
+      .replace(/&#8220;|&#8221;|&ldquo;|&rdquo;/gi, '"')
+      .replace(/&#8211;|&ndash;/gi, '–')
+      .replace(/&#8212;|&mdash;/gi, '—')
+      .replace(/&nbsp;/g, ' ')
+      .trim();
+
+  const findProductEntityMapByWcId = (wcId: string) =>
+    db
+      .prepare("SELECT * FROM woocommerce_entity_map WHERE local_type = 'product' AND wc_id = ? LIMIT 1")
+      .get(wcId) as
+      | {
+          local_id: string;
+          wc_id: string;
+          last_synced_hash?: string;
+          last_synced_at?: string;
+          last_sync_origin?: string;
+          wc_date_modified?: string;
+        }
+      | undefined;
+
+  const findProductEntityMapByLocalId = (localId: string) =>
+    db
+      .prepare("SELECT * FROM woocommerce_entity_map WHERE local_type = 'product' AND local_id = ? LIMIT 1")
+      .get(localId) as
+      | {
+          local_id: string;
+          wc_id: string;
+          last_synced_hash?: string;
+          last_synced_at?: string;
+          last_sync_origin?: string;
+          wc_date_modified?: string;
+        }
+      | undefined;
+
+  const writeProductEntityMap = (params: {
+    localId: string;
+    wcId: string;
+    hash: string;
+    origin: 'karar_matab' | 'woocommerce';
+    wcDateModified?: string;
+  }) => {
+    const now = new Date().toISOString();
+    db.prepare(
+      `INSERT INTO woocommerce_entity_map
+         (local_type, local_id, wc_id, updated_at, last_synced_hash, last_synced_at, last_sync_origin, wc_date_modified)
+       VALUES ('product', ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(local_type, local_id) DO UPDATE SET
+         wc_id = excluded.wc_id,
+         updated_at = excluded.updated_at,
+         last_synced_hash = excluded.last_synced_hash,
+         last_synced_at = excluded.last_synced_at,
+         last_sync_origin = excluded.last_sync_origin,
+         wc_date_modified = COALESCE(NULLIF(excluded.wc_date_modified, ''), woocommerce_entity_map.wc_date_modified)`
+    ).run(
+      params.localId,
+      params.wcId,
+      now,
+      params.hash,
+      now,
+      params.origin,
+      params.wcDateModified || ''
+    );
+  };
+
+  const deleteLocalProductByWcId = (wcId: string): { deleted: boolean; localId: string } => {
+    const cleanWcId = String(wcId || '').trim();
+    if (!cleanWcId) return { deleted: false, localId: '' };
+    const mapped = findProductEntityMapByWcId(cleanWcId);
+    const localId = mapped?.local_id || `wc-${cleanWcId}`;
+    const existing = db.prepare('SELECT id FROM products WHERE id = ?').get(localId) as { id: string } | undefined;
+    db.prepare('DELETE FROM products WHERE id = ?').run(localId);
+    db.prepare("DELETE FROM woocommerce_entity_map WHERE local_type = 'product' AND (wc_id = ? OR local_id = ?)").run(
+      cleanWcId,
+      localId
+    );
+    if (existing) {
+      broadcastOrderEvent('product:deleted', { productId: localId, wcProductId: Number(cleanWcId) || undefined });
+    }
+    return { deleted: Boolean(existing || mapped), localId };
+  };
+
+  const isEchoProductWebhook = (wcId: string, wcProd: Record<string, unknown>, incomingHash: string): boolean => {
+    if (wcId && inFlightProductSyncs.has(`wc:${wcId}`)) return true;
+
+    const source = readWcMetaValue(wcProd, '_karar_matab_sync_source');
+    const syncTs = Number(readWcMetaValue(wcProd, '_karar_matab_sync_ts') || 0);
+    if (source === 'karar_matab' && Number.isFinite(syncTs) && syncTs > 0 && Date.now() - syncTs < ECHO_SUPPRESSION_MS) {
+      return true;
+    }
+
+    if (wcId) {
+      const mapped = findProductEntityMapByWcId(wcId);
+      if (mapped && mapped.last_sync_origin === 'karar_matab' && mapped.last_synced_hash === incomingHash) {
+        const syncedMs = mapped.last_synced_at ? new Date(mapped.last_synced_at).getTime() : 0;
+        if (syncedMs > 0 && Date.now() - syncedMs < HASH_ECHO_SUPPRESSION_MS) {
+          return true;
+        }
+      }
+    }
+    return false;
   };
 
   // Allow either Admin Bearer JWT OR server-side WooCommerce Basic Auth keys
@@ -555,39 +740,81 @@ export function registerWooCommerceRoutes(app: Express, deps: WooCommerceDeps) {
     });
   };
 
-  const upsertWcProductLocally = (wcProd: Record<string, unknown>): Product => {
+  const upsertWcProductLocally = (
+    wcProd: Record<string, unknown>,
+    opts: { fromWebhook?: boolean } = {}
+  ): { product: Product; action: 'created' | 'updated' | 'skipped' } => {
     const wcId = String(wcProd.id || '').trim();
-    const mapped = wcId
-      ? (db
-          .prepare('SELECT local_id FROM woocommerce_entity_map WHERE local_type = ? AND wc_id = ?')
-          .get('product', wcId) as { local_id: string } | undefined)
-      : undefined;
+    const wcStatus = String(wcProd.status || 'publish').trim().toLowerCase();
+    const wcDateModified = String(wcProd.date_modified_gmt || wcProd.date_modified || '').trim();
 
+    // Handle trashed/draft deletion safely on webhook updates
+    if (wcStatus === 'trash') {
+      const res = deleteLocalProductByWcId(wcId);
+      const dummyProduct: Product = {
+        id: res.localId || `wc-${wcId}`,
+        name: decodeWcEntities(String(wcProd.name || 'Removed Product')),
+        category: 'Uncategorized',
+        price: 0,
+        image: '',
+        description: '',
+        benefits: [],
+        section: 'flash-grid',
+        wcProductId: Number(wcId) || undefined,
+      };
+      return { product: dummyProduct, action: 'skipped' };
+    }
+
+    const mapped = wcId ? findProductEntityMapByWcId(wcId) : undefined;
+    const metaLocalId = readWcMetaValue(wcProd, '_karar_matab_id');
     const sku = String(wcProd.sku || '').trim();
+    const existingByMeta = metaLocalId
+      ? (db.prepare('SELECT * FROM products WHERE id = ? LIMIT 1').get(metaLocalId) as
+          | Record<string, unknown>
+          | undefined)
+      : undefined;
     const existingBySku = sku
       ? (db.prepare('SELECT * FROM products WHERE UPPER(sku) = UPPER(?) LIMIT 1').get(sku) as
           | Record<string, unknown>
           | undefined)
       : undefined;
 
-    const existingId = mapped?.local_id || (existingBySku ? String(existingBySku.id) : '');
-    const slug = slugify(String(wcProd.slug || wcProd.name || `wc-${wcId}`));
+    const cleanName = decodeWcEntities(String(wcProd.name || 'WooCommerce Product').trim()) || 'WooCommerce Product';
+    const existingByName = !mapped && !existingByMeta && !existingBySku
+      ? (db.prepare('SELECT * FROM products WHERE LOWER(name) = LOWER(?) LIMIT 1').get(cleanName) as
+          | Record<string, unknown>
+          | undefined)
+      : undefined;
+
+    const existingRow = existingByMeta || existingBySku || existingByName;
+    const existingId = mapped?.local_id || (existingRow ? String(existingRow.id) : '');
+    const slug = slugify(String(wcProd.slug || cleanName || `wc-${wcId}`));
     const localId = existingId || (wcId ? `wc-${wcId}` : `wc-${crypto.randomBytes(4).toString('hex')}`);
 
     const cats = Array.isArray(wcProd.categories)
       ? (wcProd.categories as Array<Record<string, unknown>>)
       : [];
-    const primaryCat = String(cats[0]?.name || "Men's Vitality").trim() || "Men's Vitality";
+    const primaryCat = decodeWcEntities(String(cats[0]?.name || 'Herbal Remedies').trim()) || 'Herbal Remedies';
 
     const images = Array.isArray(wcProd.images)
       ? (wcProd.images as Array<Record<string, unknown>>)
           .map((img) => sanitizeImageUrl(img?.src, ''))
           .filter(Boolean)
       : [];
-    const primaryImg = images[0] || '/src/assets/images/best_pure_shilajit_1798115738409.jpg';
+    const primaryImg = images[0] || '';
 
-    const priceNum = Number(wcProd.sale_price || wcProd.price || wcProd.regular_price || 0);
-    const regularNum = Number(wcProd.regular_price || wcProd.price || priceNum);
+    const rawSale = wcProd.sale_price !== '' && wcProd.sale_price != null ? Number(wcProd.sale_price) : NaN;
+    const rawPrice = wcProd.price !== '' && wcProd.price != null ? Number(wcProd.price) : NaN;
+    const rawRegular = wcProd.regular_price !== '' && wcProd.regular_price != null ? Number(wcProd.regular_price) : NaN;
+    const priceNum = Number.isFinite(rawSale) && rawSale >= 0
+      ? rawSale
+      : Number.isFinite(rawPrice) && rawPrice >= 0
+      ? rawPrice
+      : Number.isFinite(rawRegular) && rawRegular >= 0
+      ? rawRegular
+      : 0;
+    const regularNum = Number.isFinite(rawRegular) && rawRegular >= 0 ? rawRegular : priceNum;
+
     const stockNum =
       wcProd.stock_quantity != null
         ? Math.max(0, Number(wcProd.stock_quantity) || 0)
@@ -595,47 +822,361 @@ export function registerWooCommerceRoutes(app: Express, deps: WooCommerceDeps) {
         ? 0
         : 25;
 
+    const shortDesc = decodeWcEntities(stripHtmlTags(wcProd.short_description));
+    const fullDesc = decodeWcEntities(stripHtmlTags(wcProd.description)) || shortDesc || cleanName;
+
     const product: Product = {
       id: localId,
-      name: String(wcProd.name || 'Imported Herbal Product').trim(),
+      wcProductId: Number(wcId) || undefined,
+      name: cleanName,
       slug,
       sku: sku || `KM-WC-${wcId || localId}`,
       productType: wcProd.type === 'variable' ? 'variable' : 'simple',
       category: primaryCat,
-      brand: 'Karar Matab Classical',
+      categories: cats.map((c) => decodeWcEntities(String(c?.name || '').trim())).filter(Boolean),
+      brand: 'Karar Matab',
       price: Number.isFinite(priceNum) && priceNum >= 0 ? priceNum : 0,
       originalPrice: regularNum > priceNum ? regularNum : undefined,
       rating: Number(wcProd.average_rating) || 4.8,
       reviewCount: Number(wcProd.rating_count) || 0,
       badge: wcProd.on_sale ? 'Sale' : wcProd.featured ? 'Featured' : undefined,
       image: primaryImg,
-      gallery: images.length > 0 ? images : [primaryImg],
-      shortDescription: stripHtmlTags(wcProd.short_description),
-      description: stripHtmlTags(wcProd.description) || stripHtmlTags(wcProd.short_description) || String(wcProd.name || ''),
+      gallery: images.length > 0 ? images : primaryImg ? [primaryImg] : [],
+      shortDescription: shortDesc,
+      description: fullDesc,
       benefits: Array.isArray(wcProd.tags)
         ? (wcProd.tags as Array<Record<string, unknown>>)
-            .map((t) => String(t?.name || '').trim())
+            .map((t) => decodeWcEntities(String(t?.name || '').trim()))
             .filter(Boolean)
             .slice(0, 6)
         : [],
       stock: stockNum,
+      wcInStock: wcProd.stock_status !== 'outofstock',
+      wcStockStatus: wcProd.stock_status === 'outofstock' ? 'Out of stock' : 'In stock',
       lowStockThreshold: 5,
       section: wcProd.featured ? 'super' : wcProd.on_sale ? 'flash-grid' : 'bestselling-top',
       isFeatured: Boolean(wcProd.featured),
       isNewArrival: true,
-      isTrending: Boolean(wcProd.featured),
+      isTrending: Boolean(wcProd.featured || wcProd.on_sale),
       createdAt: String(wcProd.date_created || new Date().toISOString()),
     };
 
+    const hash = computeProductSyncHash(product);
+
+    // Loop prevention: skip echoes triggered by our own outbound push
+    if (opts.fromWebhook && isEchoProductWebhook(wcId, wcProd, hash)) {
+      return { product, action: 'skipped' };
+    }
+
+    // Dedupe / no-op guard: skip identical rewrite
+    const hadRow = Boolean(db.prepare('SELECT id FROM products WHERE id = ?').get(localId));
+    if (
+      hadRow &&
+      mapped &&
+      mapped.last_synced_hash === hash &&
+      (!wcDateModified || mapped.wc_date_modified === wcDateModified)
+    ) {
+      return { product, action: 'skipped' };
+    }
+
     upsertProductRow(product);
     if (wcId) {
-      db.prepare(
-        `INSERT INTO woocommerce_entity_map (local_type, local_id, wc_id, updated_at)
-         VALUES ('product', ?, ?, ?)
-         ON CONFLICT(local_type, local_id) DO UPDATE SET wc_id = excluded.wc_id, updated_at = excluded.updated_at`
-      ).run(localId, wcId, new Date().toISOString());
+      writeProductEntityMap({
+        localId,
+        wcId,
+        hash,
+        origin: 'woocommerce',
+        wcDateModified,
+      });
     }
-    return product;
+
+    broadcastOrderEvent('product:updated', {
+      productId: localId,
+      wcProductId: Number(wcId) || undefined,
+      action: hadRow ? 'updated' : 'created',
+    });
+
+    return { product, action: hadRow ? 'updated' : 'created' };
+  };
+
+  const fetchAllExternalWcProducts = async (): Promise<{
+    ok: boolean;
+    products: Array<Record<string, unknown>>;
+    error?: string;
+    status?: number;
+  }> => {
+    const collected: Array<Record<string, unknown>> = [];
+    let page = 1;
+    let totalPages = 1;
+
+    while (page <= totalPages && page <= 20) {
+      const r = await callExternalWooWithMeta(`/products?per_page=100&page=${page}&status=publish`);
+      if (!r.ok || !Array.isArray(r.data)) {
+        return {
+          ok: false,
+          products: [],
+          status: r.status,
+          error: r.error || 'Could not fetch products from WooCommerce REST API.',
+        };
+      }
+      for (const item of r.data) {
+        if (item && typeof item === 'object') collected.push(item as Record<string, unknown>);
+      }
+      const headerPages = Number(r.headers?.get('x-wp-totalpages') || r.headers?.get('x-wc-totalpages') || 1);
+      totalPages = Number.isFinite(headerPages) && headerPages > 0 ? headerPages : 1;
+      if (r.data.length < 100) break;
+      page += 1;
+    }
+
+    return { ok: true, products: collected };
+  };
+
+  const pushLocalProductToWoo = async (
+    p: Product,
+    opts: { force?: boolean } = {}
+  ): Promise<{
+    ok: boolean;
+    action: 'created' | 'updated' | 'skipped' | 'error';
+    wcId?: string;
+    error?: string;
+  }> => {
+    const cfg = getWooEnvConfig();
+    if (!cfg.configured) {
+      return { ok: false, action: 'error', error: 'WooCommerce REST credentials are not configured.' };
+    }
+
+    if (inFlightProductSyncs.has(`local:${p.id}`)) {
+      return { ok: true, action: 'skipped' };
+    }
+    inFlightProductSyncs.add(`local:${p.id}`);
+
+    try {
+      const hash = computeProductSyncHash(p);
+      let mapped = findProductEntityMapByLocalId(p.id);
+      let remoteId = mapped?.wc_id || (p.wcProductId ? String(p.wcProductId) : '');
+
+      // Skip identical write unless explicitly forced
+      if (!opts.force && remoteId && mapped && mapped.last_synced_hash === hash) {
+        return { ok: true, action: 'skipped', wcId: remoteId };
+      }
+
+      // Duplicate prevention: search WooCommerce by SKU or slug before creating a brand-new product
+      if (!remoteId) {
+        if (p.sku) {
+          const skuLookup = await callExternalWoo(`/products?sku=${encodeURIComponent(p.sku)}&per_page=1`);
+          if (skuLookup.ok && Array.isArray(skuLookup.data) && skuLookup.data[0] && typeof skuLookup.data[0] === 'object') {
+            remoteId = String((skuLookup.data[0] as { id?: unknown }).id || '').trim();
+          }
+        }
+        if (!remoteId && p.slug) {
+          const slugLookup = await callExternalWoo(`/products?slug=${encodeURIComponent(p.slug)}&per_page=1`);
+          if (slugLookup.ok && Array.isArray(slugLookup.data) && slugLookup.data[0] && typeof slugLookup.data[0] === 'object') {
+            remoteId = String((slugLookup.data[0] as { id?: unknown }).id || '').trim();
+          }
+        }
+      }
+
+      if (remoteId) inFlightProductSyncs.add(`wc:${remoteId}`);
+
+      const regularPrice = p.originalPrice && p.originalPrice > p.price ? p.originalPrice : p.price;
+      const salePrice = p.originalPrice && p.originalPrice > p.price ? p.price : '';
+      const stockQty = Math.max(0, Math.floor(Number(p.stock ?? 0)));
+
+      const payload: Record<string, unknown> = {
+        name: p.name.trim(),
+        type: 'simple',
+        status: 'publish',
+        sku: (p.sku || p.id.toUpperCase()).trim(),
+        regular_price: String(regularPrice),
+        sale_price: salePrice === '' ? '' : String(salePrice),
+        description: p.description || '',
+        short_description: p.shortDescription || p.subtitle || '',
+        manage_stock: true,
+        stock_quantity: stockQty,
+        stock_status: stockQty > 0 ? 'instock' : 'outofstock',
+        featured: Boolean(p.isFeatured),
+        categories: p.category && p.category !== 'Uncategorized' ? [{ name: p.category }] : [],
+        images: p.image && /^https:\/\//i.test(p.image) ? [{ src: p.image, name: p.name }] : [],
+        meta_data: [
+          { key: '_karar_matab_id', value: p.id },
+          { key: '_karar_matab_sync_source', value: 'karar_matab' },
+          { key: '_karar_matab_sync_ts', value: String(Date.now()) },
+        ],
+      };
+
+      const endpoint = remoteId ? `/products/${encodeURIComponent(remoteId)}` : '/products';
+      const method = remoteId ? 'PUT' : 'POST';
+      const resp = await callExternalWoo(endpoint, { method, body: payload });
+
+      if (!resp.ok || !resp.data || typeof resp.data !== 'object' || !('id' in resp.data)) {
+        return {
+          ok: false,
+          action: 'error',
+          error: resp.error || `Failed to sync "${p.name}" to WooCommerce.`,
+        };
+      }
+
+      const wcData = resp.data as Record<string, unknown>;
+      const finalWcId = String(wcData.id);
+      const wcDateModified = String(wcData.date_modified_gmt || wcData.date_modified || '').trim();
+      writeProductEntityMap({
+        localId: p.id,
+        wcId: finalWcId,
+        hash,
+        origin: 'karar_matab',
+        wcDateModified,
+      });
+
+      return { ok: true, action: remoteId ? 'updated' : 'created', wcId: finalWcId };
+    } finally {
+      inFlightProductSyncs.delete(`local:${p.id}`);
+      const mappedNow = findProductEntityMapByLocalId(p.id);
+      if (mappedNow?.wc_id) inFlightProductSyncs.delete(`wc:${mappedNow.wc_id}`);
+    }
+  };
+
+  const deleteProductInWoo = async (localId: string, wcIdHint?: number): Promise<{
+    ok: boolean;
+    deletedRemote: boolean;
+    error?: string;
+  }> => {
+    const mapped = findProductEntityMapByLocalId(localId);
+    const wcId = mapped?.wc_id || (wcIdHint && wcIdHint > 0 ? String(wcIdHint) : '') || (localId.startsWith('wc-') ? localId.slice(3) : '');
+
+    if (wcId && /^\d+$/.test(wcId)) {
+      const cfg = getWooEnvConfig();
+      if (cfg.configured) {
+        inFlightProductSyncs.add(`wc:${wcId}`);
+        try {
+          // Safe trash deletion (force=false) instead of permanent destroy
+          const resp = await callExternalWoo(`/products/${encodeURIComponent(wcId)}?force=false`, {
+            method: 'DELETE',
+          });
+          if (!resp.ok && resp.status !== 404) {
+            return { ok: false, deletedRemote: false, error: resp.error || 'Failed to delete product in WooCommerce.' };
+          }
+        } finally {
+          inFlightProductSyncs.delete(`wc:${wcId}`);
+        }
+      }
+      db.prepare("DELETE FROM woocommerce_entity_map WHERE local_type = 'product' AND (wc_id = ? OR local_id = ?)").run(
+        wcId,
+        localId
+      );
+      broadcastOrderEvent('product:deleted', { productId: localId, wcProductId: Number(wcId) });
+      return { ok: true, deletedRemote: true };
+    }
+
+    db.prepare("DELETE FROM woocommerce_entity_map WHERE local_type = 'product' AND local_id = ?").run(localId);
+    broadcastOrderEvent('product:deleted', { productId: localId });
+    return { ok: true, deletedRemote: false };
+  };
+
+  const runTwoWayProductSync = async (): Promise<Record<string, unknown>> => {
+    if (twoWaySyncInFlight) return twoWaySyncInFlight;
+
+    twoWaySyncInFlight = (async () => {
+      const cfg = getWooEnvConfig();
+      if (!cfg.configured) {
+        return {
+          ok: false,
+          error: 'Configure WOOCOMMERCE_URL, WOOCOMMERCE_CONSUMER_KEY, and WOOCOMMERCE_CONSUMER_SECRET on the server first.',
+        };
+      }
+
+      let createdLocally = 0;
+      let updatedLocally = 0;
+      let deletedLocally = 0;
+      let createdInWoo = 0;
+      let updatedInWoo = 0;
+      let skipped = 0;
+      let failed = 0;
+      const errors: string[] = [];
+
+      // 1) Pull ALL published WooCommerce products (paginated)
+      const pullRes = await fetchAllExternalWcProducts();
+      if (!pullRes.ok) {
+        logSync('two-way', 'products', 'error', pullRes.error || 'Two-way pull failed.', 0);
+        return { ok: false, error: pullRes.error || 'Failed to fetch WooCommerce products.' };
+      }
+
+      const remoteWcIds = new Set<string>();
+      for (const item of pullRes.products) {
+        const wcId = String(item.id || '').trim();
+        if (wcId) remoteWcIds.add(wcId);
+        const result = upsertWcProductLocally(item, { fromWebhook: false });
+        if (result.action === 'created') createdLocally++;
+        else if (result.action === 'updated') updatedLocally++;
+        else skipped++;
+      }
+
+      // Remove stale mapped WC products that are no longer published in WooCommerce
+      const allMapped = db
+        .prepare("SELECT local_id, wc_id FROM woocommerce_entity_map WHERE local_type = 'product'")
+        .all() as Array<{ local_id: string; wc_id: string }>;
+      for (const row of allMapped) {
+        if (row.wc_id && !remoteWcIds.has(row.wc_id)) {
+          const del = deleteLocalProductByWcId(row.wc_id);
+          if (del.deleted) deletedLocally++;
+        }
+      }
+
+      // 2) Push real local products (skipping dummy seed IDs!) that aren't mapped or were updated locally
+      const localRows = db.prepare('SELECT * FROM products ORDER BY created_at DESC LIMIT 200').all() as Array<
+        Record<string, unknown>
+      >;
+      for (const row of localRows) {
+        const p = rowToProduct(row);
+        if (DUMMY_SEED_PRODUCT_IDS.has(p.id)) {
+          continue; // Never push dummy seed catalog items to WooCommerce
+        }
+        const mapped = findProductEntityMapByLocalId(p.id);
+        if (mapped && remoteWcIds.has(mapped.wc_id) && mapped.last_sync_origin === 'woocommerce') {
+          const currentHash = computeProductSyncHash(p);
+          if (currentHash === mapped.last_synced_hash) {
+            continue;
+          }
+        }
+        const pushRes = await pushLocalProductToWoo(p);
+        if (pushRes.action === 'created') createdInWoo++;
+        else if (pushRes.action === 'updated') updatedInWoo++;
+        else if (pushRes.action === 'skipped') skipped++;
+        else {
+          failed++;
+          if (pushRes.error && errors.length < 5) errors.push(pushRes.error);
+        }
+      }
+
+      const lastSyncedAt = new Date().toISOString();
+      const summary = `Two-way sync complete: pulled ${pullRes.products.length} from Woo (${createdLocally} new, ${updatedLocally} updated, ${deletedLocally} removed), pushed ${createdInWoo + updatedInWoo} to Woo (${createdInWoo} new, ${updatedInWoo} updated), ${skipped} unchanged, ${failed} failed.`;
+      logSync(
+        'two-way',
+        'products',
+        failed > 0 && createdLocally + updatedLocally + createdInWoo + updatedInWoo === 0 ? 'error' : 'success',
+        summary,
+        pullRes.products.length + createdInWoo + updatedInWoo
+      );
+
+      return {
+        ok: true,
+        direction: 'two-way',
+        pulled: pullRes.products.length,
+        createdLocally,
+        updatedLocally,
+        deletedLocally,
+        createdInWoo,
+        updatedInWoo,
+        skipped,
+        failed,
+        errors,
+        lastSyncedAt,
+        message: summary,
+      };
+    })().finally(() => {
+      twoWaySyncInFlight = null;
+    });
+
+    return twoWaySyncInFlight;
   };
 
   /* -------------------- PUBLIC SHIPPING / TAX CONFIG -------------------- */
@@ -683,6 +1224,10 @@ export function registerWooCommerceRoutes(app: Express, deps: WooCommerceDeps) {
       }
     }
 
+    const lastProductLog = db
+      .prepare("SELECT * FROM woocommerce_sync_log WHERE entity = 'products' ORDER BY created_at DESC LIMIT 1")
+      .get() as Record<string, unknown> | undefined;
+
     return res.json({
       connectedMode: cfg.configured ? 'live-wordpress' : 'standalone-wc-engine',
       configured: cfg.configured,
@@ -690,6 +1235,15 @@ export function registerWooCommerceRoutes(app: Express, deps: WooCommerceDeps) {
       storeHost: maskedHost,
       webhookConfigured: Boolean(cfg.webhookSecret),
       externalApiAuthConfigured: Boolean(cfg.apiKey && cfg.apiSecret),
+      syncInProgress: Boolean(twoWaySyncInFlight),
+      supportedWebhookTopics: [
+        'product.created',
+        'product.updated',
+        'product.deleted',
+        'product.restored',
+        'order.created',
+        'order.updated',
+      ],
       stats: {
         products: productCount,
         orders: orderCount,
@@ -704,6 +1258,15 @@ export function registerWooCommerceRoutes(app: Express, deps: WooCommerceDeps) {
             summary: String(lastLog.summary),
             itemCount: Number(lastLog.item_count || 0),
             createdAt: String(lastLog.created_at),
+          }
+        : null,
+      lastProductSync: lastProductLog
+        ? {
+            direction: String(lastProductLog.direction),
+            status: String(lastProductLog.status),
+            summary: String(lastProductLog.summary),
+            itemCount: Number(lastProductLog.item_count || 0),
+            createdAt: String(lastProductLog.created_at),
           }
         : null,
       shippingTax: getShippingTaxConfig(),
@@ -727,29 +1290,47 @@ export function registerWooCommerceRoutes(app: Express, deps: WooCommerceDeps) {
   });
 
   app.post(
+    '/api/admin/woocommerce/sync/products',
+    requireAdminStrict,
+    async (_req: Request, res: Response) => {
+      const result = await runTwoWayProductSync();
+      if (!result.ok) {
+        return res.status(400).json(result);
+      }
+      return res.json(result);
+    }
+  );
+
+  app.post(
     '/api/admin/woocommerce/sync/pull-products',
     requireAdminStrict,
     async (_req: Request, res: Response) => {
-      const result = await callExternalWoo('/products?per_page=100&status=publish');
-      if (!result.ok || !Array.isArray(result.data)) {
-        logSync('pull', 'products', 'error', result.error || 'Pull failed', 0);
-        return res.status(result.status >= 400 ? result.status : 502).json({
+      const pullRes = await fetchAllExternalWcProducts();
+      if (!pullRes.ok) {
+        logSync('pull', 'products', 'error', pullRes.error || 'Pull failed', 0);
+        return res.status(pullRes.status && pullRes.status >= 400 ? pullRes.status : 502).json({
           ok: false,
-          error: result.error || 'Could not pull products from WooCommerce.',
+          error: pullRes.error || 'Could not pull products from WooCommerce.',
         });
       }
-      let imported = 0;
-      for (const item of result.data) {
-        if (item && typeof item === 'object') {
-          upsertWcProductLocally(item as Record<string, unknown>);
-          imported++;
-        }
+      let created = 0;
+      let updated = 0;
+      let skipped = 0;
+      for (const item of pullRes.products) {
+        const result = upsertWcProductLocally(item, { fromWebhook: false });
+        if (result.action === 'created') created++;
+        else if (result.action === 'updated') updated++;
+        else skipped++;
       }
-      logSync('pull', 'products', 'success', `Pulled ${imported} products from WooCommerce.`, imported);
+      const summary = `Pulled ${pullRes.products.length} products from WooCommerce (${created} new, ${updated} updated, ${skipped} unchanged).`;
+      logSync('pull', 'products', 'success', summary, pullRes.products.length);
       return res.json({
         ok: true,
-        imported,
-        message: `Pulled ${imported} products from WooCommerce into Karar Matab.`,
+        imported: pullRes.products.length,
+        created,
+        updated,
+        skipped,
+        message: summary,
       });
     }
   );
@@ -766,58 +1347,30 @@ export function registerWooCommerceRoutes(app: Express, deps: WooCommerceDeps) {
         });
       }
 
-      const rows = db.prepare('SELECT * FROM products ORDER BY created_at DESC LIMIT 100').all() as Array<
+      const rows = db.prepare('SELECT * FROM products ORDER BY created_at DESC LIMIT 200').all() as Array<
         Record<string, unknown>
       >;
       let created = 0;
       let updated = 0;
+      let skipped = 0;
       let failed = 0;
 
       for (const row of rows) {
         const p = rowToProduct(row);
-        const mapped = db
-          .prepare("SELECT wc_id FROM woocommerce_entity_map WHERE local_type = 'product' AND local_id = ?")
-          .get(p.id) as { wc_id: string } | undefined;
-
-        const regularPrice = p.originalPrice && p.originalPrice > p.price ? p.originalPrice : p.price;
-        const salePrice = p.originalPrice && p.originalPrice > p.price ? p.price : '';
-
-        const payload = {
-          name: p.name,
-          type: 'simple',
-          sku: p.sku || p.id.toUpperCase(),
-          regular_price: String(regularPrice),
-          sale_price: salePrice === '' ? '' : String(salePrice),
-          description: p.description || '',
-          short_description: p.shortDescription || p.subtitle || '',
-          manage_stock: true,
-          stock_quantity: Math.max(0, Number(p.stock ?? 25)),
-          featured: Boolean(p.isFeatured),
-          categories: p.category ? [{ name: p.category }] : [],
-          images:
-            p.image && /^https?:\/\//i.test(p.image) ? [{ src: p.image, name: p.name }] : [],
-        };
-
-        const endpoint = mapped?.wc_id ? `/products/${encodeURIComponent(mapped.wc_id)}` : '/products';
-        const method = mapped?.wc_id ? 'PUT' : 'POST';
-        const resp = await callExternalWoo(endpoint, { method, body: payload });
-        if (resp.ok && resp.data && typeof resp.data === 'object' && 'id' in resp.data) {
-          const remoteId = String((resp.data as { id: unknown }).id);
-          db.prepare(
-            `INSERT INTO woocommerce_entity_map (local_type, local_id, wc_id, updated_at)
-             VALUES ('product', ?, ?, ?)
-             ON CONFLICT(local_type, local_id) DO UPDATE SET wc_id = excluded.wc_id, updated_at = excluded.updated_at`
-          ).run(p.id, remoteId, new Date().toISOString());
-          if (mapped?.wc_id) updated++;
-          else created++;
-        } else {
-          failed++;
+        if (DUMMY_SEED_PRODUCT_IDS.has(p.id)) {
+          skipped++;
+          continue; // Never push dummy seed catalog products
         }
+        const resPush = await pushLocalProductToWoo(p);
+        if (resPush.action === 'created') created++;
+        else if (resPush.action === 'updated') updated++;
+        else if (resPush.action === 'skipped') skipped++;
+        else failed++;
       }
 
-      const summary = `Pushed products: ${created} created, ${updated} updated, ${failed} failed.`;
+      const summary = `Pushed real products: ${created} created, ${updated} updated, ${skipped} skipped, ${failed} failed.`;
       logSync('push', 'products', failed > 0 && created + updated === 0 ? 'error' : 'success', summary, created + updated);
-      return res.json({ ok: true, created, updated, failed, message: summary });
+      return res.json({ ok: true, created, updated, skipped, failed, message: summary });
     }
   );
 
@@ -1363,23 +1916,21 @@ export function registerWooCommerceRoutes(app: Express, deps: WooCommerceDeps) {
     const topic = String(req.headers['x-wc-webhook-topic'] || '').toLowerCase();
     const payload = (req.body || {}) as Record<string, unknown>;
 
-    if (topic === 'product.created' || topic === 'product.updated') {
-      upsertWcProductLocally(payload);
-      logSync('webhook', 'products', 'success', `Webhook ${topic}: ${String(payload.name || payload.id)}`, 1);
+    if (topic === 'product.created' || topic === 'product.updated' || topic === 'product.restored') {
+      const result = upsertWcProductLocally(payload, { fromWebhook: true });
+      logSync(
+        'webhook',
+        'products',
+        'success',
+        `Webhook ${topic} (${result.action}): ${String(payload.name || payload.id)}`,
+        result.action === 'skipped' ? 0 : 1
+      );
+      return res.json({ ok: true, topic, action: result.action, productId: result.product.id });
     } else if (topic === 'product.deleted') {
       const wcId = String(payload.id || '');
-      const mapped = wcId
-        ? (db
-            .prepare("SELECT local_id FROM woocommerce_entity_map WHERE local_type = 'product' AND wc_id = ?")
-            .get(wcId) as { local_id: string } | undefined)
-        : undefined;
-      if (mapped?.local_id) {
-        db.prepare('DELETE FROM products WHERE id = ?').run(mapped.local_id);
-        db.prepare("DELETE FROM woocommerce_entity_map WHERE local_type = 'product' AND local_id = ?").run(
-          mapped.local_id
-        );
-      }
-      logSync('webhook', 'products', 'success', `Webhook product.deleted #${wcId}`, 1);
+      const del = deleteLocalProductByWcId(wcId);
+      logSync('webhook', 'products', 'success', `Webhook product.deleted #${wcId}`, del.deleted ? 1 : 0);
+      return res.json({ ok: true, topic, deleted: del.deleted, productId: del.localId });
     } else if (topic === 'order.updated' || topic === 'order.created') {
       const wcOrderId = String(payload.id || '');
       const localStatus = mapWcSlugToLocalStatus(String(payload.status || 'processing'));
@@ -1492,6 +2043,49 @@ export function registerWooCommerceRoutes(app: Express, deps: WooCommerceDeps) {
     const eventKey = deliveryId
       ? `wc:${topic || 'unknown'}:${deliveryId}`
       : `wc-hash:${crypto.createHash('sha256').update(topic || '').update(':').update(rawBody).digest('hex')}`;
+
+    if (SUPPORTED_PRODUCT_WEBHOOK_TOPICS.has(topic)) {
+      const wcId = String(payload.id || '').trim();
+      const alreadyProcessed = db
+        .prepare('SELECT event_key, local_order_id FROM woocommerce_webhook_events WHERE event_key = ?')
+        .get(eventKey) as { event_key: string; local_order_id: string } | undefined;
+      if (alreadyProcessed) {
+        return res.status(200).json({ ok: true, duplicate: true, topic, productId: alreadyProcessed.local_order_id });
+      }
+      if (!wcId) {
+        recordEvent(eventKey, 'invalid_payload', 422, `Invalid ${topic} payload: missing product id.`);
+        return res.status(422).json({ error: 'Missing WooCommerce product id.' });
+      }
+      if (topic === 'product.deleted') {
+        const del = deleteLocalProductByWcId(wcId);
+        recordEvent(eventKey, 'processed', 200, `Webhook product.deleted #${wcId}`, wcId, del.localId);
+        logSync('webhook', 'products', 'success', `Webhook product.deleted #${wcId}`, del.deleted ? 1 : 0);
+        return res.status(200).json({ ok: true, topic, deleted: del.deleted, productId: del.localId });
+      }
+      const resUpsert = upsertWcProductLocally(payload, { fromWebhook: true });
+      const outcome = resUpsert.action === 'skipped' ? 'echo_skipped' : 'processed';
+      recordEvent(
+        eventKey,
+        outcome,
+        200,
+        `Webhook ${topic} (${resUpsert.action}): ${resUpsert.product.name}`,
+        wcId,
+        resUpsert.product.id
+      );
+      logSync(
+        'webhook',
+        'products',
+        'success',
+        `Webhook ${topic} (${resUpsert.action}): ${resUpsert.product.name}`,
+        resUpsert.action === 'skipped' ? 0 : 1
+      );
+      return res.status(200).json({
+        ok: true,
+        topic,
+        action: resUpsert.action,
+        productId: resUpsert.product.id,
+      });
+    }
 
     if (topic !== 'order.created' && topic !== 'order.updated') {
       recordEvent(eventKey, 'ignored', 200, `Ignored unsupported topic: ${topic || 'none'}`);
@@ -1857,6 +2451,19 @@ export function registerWooCommerceRoutes(app: Express, deps: WooCommerceDeps) {
 
   return {
     getShippingTaxConfig,
+    pushLocalProductToWoo,
+    deleteProductInWoo,
+    runTwoWayProductSync,
+    pushProductToWooIfConfigured: (product: Product) => {
+      const cfg = getWooEnvConfig();
+      if (!cfg.configured || DUMMY_SEED_PRODUCT_IDS.has(product.id)) return Promise.resolve(null);
+      return pushLocalProductToWoo(product).catch(() => null);
+    },
+    deleteProductInWooIfConfigured: (localId: string, wcIdHint?: number) => {
+      const cfg = getWooEnvConfig();
+      if (!cfg.configured) return Promise.resolve(null);
+      return deleteProductInWoo(localId, wcIdHint).catch(() => null);
+    },
     pushOrderToWooIfConfigured: (orderRow: Record<string, unknown>) => {
       const cfg = getWooEnvConfig();
       const st = getShippingTaxConfig();

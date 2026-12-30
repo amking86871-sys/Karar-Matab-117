@@ -423,6 +423,77 @@ export function AdminDashboardPage({
   // Product editor modal/drawer state
   const [editingProduct, setEditingProduct] = useState<Partial<Product> | null>(null);
   const [productSearch, setProductSearch] = useState('');
+  const [productSyncState, setProductSyncState] = useState<'idle' | 'syncing' | 'synced' | 'not_configured' | 'error'>('idle');
+  const [productSyncMessage, setProductSyncMessage] = useState<string>('Ready to sync with WooCommerce');
+  const [lastProductSyncAt, setLastProductSyncAt] = useState<string | null>(null);
+
+  const handleSyncProducts = async () => {
+    if (!authToken || productSyncState === 'syncing') return;
+    setProductSyncState('syncing');
+    setProductSyncMessage('Syncing products between Karar Matab and WooCommerce…');
+    setAdminErrorBanner(null);
+    try {
+      const headers: Record<string, string> = {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${authToken}`,
+      };
+      // Prefer full two-way Express sync endpoint first
+      let res = await fetch('/api/admin/woocommerce/sync/products', { method: 'POST', headers });
+      let json = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        error?: string;
+        notConfigured?: boolean;
+        message?: string;
+        pulled?: number;
+        pushed?: number;
+        total?: number;
+        syncedAt?: string;
+      };
+
+      if (res.status === 404 || json.notConfigured) {
+        // Fallback to serverless WC REST proxy sync endpoint
+        res = await fetch('/api/wc-admin/sync/products', { method: 'POST', headers });
+        json = (await res.json().catch(() => ({}))) as typeof json;
+      }
+
+      if (res.ok && json.ok) {
+        const ts = json.syncedAt || new Date().toISOString();
+        setLastProductSyncAt(ts);
+        setProductSyncState('synced');
+        const msg =
+          json.message ||
+          `Synced ${json.total ?? json.pulled ?? catalog.length} product(s) with WooCommerce.`;
+        setProductSyncMessage(msg);
+        await onRefreshCatalog();
+        await loadAdminData();
+        onNotify(msg);
+        return;
+      }
+
+      if (json.notConfigured || res.status === 503) {
+        await onRefreshCatalog();
+        setProductSyncState('not_configured');
+        const msg =
+          json.error ||
+          'Add WOOCOMMERCE_CONSUMER_KEY & SECRET in Settings → Secrets for two-way write sync. Storefront refreshed via public Store API.';
+        setProductSyncMessage(msg);
+        onNotify('Storefront refreshed. Add WooCommerce REST secrets for two-way write sync.');
+        return;
+      }
+
+      const errMsg = json.error || `Sync failed (HTTP ${res.status}).`;
+      setProductSyncState('error');
+      setProductSyncMessage(errMsg);
+      setAdminErrorBanner(errMsg);
+      onNotify(errMsg);
+    } catch (err) {
+      const errMsg = err instanceof Error ? err.message : 'Network error during product sync.';
+      setProductSyncState('error');
+      setProductSyncMessage(errMsg);
+      setAdminErrorBanner(errMsg);
+      onNotify(errMsg);
+    }
+  };
   const [selectedCategoryFilter, setSelectedCategoryFilter] = useState('all');
   const [bulkImportText, setBulkImportText] = useState('');
   const [showBulkBox, setShowBulkBox] = useState(false);
@@ -729,6 +800,110 @@ export function AdminDashboardPage({
       }
     }
 
+    // For brand-new products, create in WooCommerce first when REST API v3 credentials are configured
+    if (!isExisting && authToken) {
+      try {
+        const priceVal = Number(editingProduct.price);
+        const origVal =
+          editingProduct.originalPrice != null ? Number(editingProduct.originalPrice) : undefined;
+        const regularPrice = origVal != null && origVal > priceVal ? origVal : priceVal;
+        const salePrice = origVal != null && origVal > priceVal ? priceVal : null;
+        const stockVal = Math.max(0, Number(editingProduct.stock ?? 0));
+        const imgUrl = fullProd.image && /^https:\/\//i.test(fullProd.image) ? fullProd.image : undefined;
+
+        const createRes = await fetch('/api/wc-admin/products', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${authToken}`,
+          },
+          body: JSON.stringify({
+            local_id: fullProd.id,
+            name: fullProd.name,
+            sku: fullProd.sku,
+            regular_price: regularPrice,
+            sale_price: salePrice,
+            manage_stock: true,
+            stock_quantity: stockVal,
+            stock_status: stockVal > 0 ? 'instock' : 'outofstock',
+            description: fullProd.description,
+            short_description: fullProd.shortDescription || '',
+            images: imgUrl ? [imgUrl] : undefined,
+          }),
+        });
+        const createJson = (await createRes.json().catch(() => ({}))) as {
+          ok?: boolean;
+          notConfigured?: boolean;
+          error?: string;
+          deduplicated?: boolean;
+          product?: { wcProductId?: number };
+        };
+
+        if (createRes.ok && createJson.ok) {
+          setEditingProduct(null);
+          setProductSyncState('synced');
+          setLastProductSyncAt(new Date().toISOString());
+          setProductSyncMessage(
+            createJson.deduplicated
+              ? `Linked existing WooCommerce product "${fullProd.name}".`
+              : `Created "${fullProd.name}" in WooCommerce & synced to storefront.`
+          );
+          await onRefreshCatalog();
+          await loadAdminData();
+          onNotify(
+            createJson.deduplicated
+              ? 'Matched existing WooCommerce product (no duplicate created).'
+              : 'New product created in WooCommerce & synced to Karar Matab!'
+          );
+          return;
+        }
+
+        if (!createJson.notConfigured && createRes.status !== 503 && createRes.status !== 404) {
+          const errMsg = `Failed to create product in WooCommerce: ${createJson.error || `HTTP ${createRes.status}`}`;
+          setAdminErrorBanner(errMsg);
+          onNotify(errMsg);
+          return;
+        }
+      } catch {
+        // Fall through to local/Express creation when serverless proxy is unreachable
+      }
+    }
+
+    // Try Express /api/products (auto-syncs to WooCommerce when server env secrets are set)
+    if (authToken) {
+      try {
+        const apiMethod = isExisting ? 'PUT' : 'POST';
+        const apiUrl = isExisting ? `/api/products/${encodeURIComponent(fullProd.id)}` : '/api/products';
+        const localRes = await fetch(apiUrl, {
+          method: apiMethod,
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${authToken}`,
+          },
+          body: JSON.stringify(fullProd),
+        });
+        if (localRes.ok) {
+          const localJson = (await localRes.json().catch(() => ({}))) as {
+            wcSync?: { ok?: boolean; action?: string; error?: string } | null;
+          };
+          setEditingProduct(null);
+          await onRefreshCatalog();
+          await loadAdminData();
+          if (localJson.wcSync?.ok) {
+            setProductSyncState('synced');
+            setLastProductSyncAt(new Date().toISOString());
+            setProductSyncMessage(`"${fullProd.name}" ${localJson.wcSync.action || 'synced'} with WooCommerce.`);
+            onNotify(`Product ${isExisting ? 'updated' : 'created'} in Karar Matab & WooCommerce!`);
+          } else {
+            onNotify(isExisting ? 'Product updated!' : 'New product saved!');
+          }
+          return;
+        }
+      } catch {
+        // Fall through to Supabase persistence below
+      }
+    }
+
     const saveRes = await saveSupabaseProduct(fullProd);
     if (!saveRes.ok) {
       const errMsg = `Failed to save product to Supabase: ${saveRes.error}`;
@@ -768,25 +943,45 @@ export function AdminDashboardPage({
     if (!authToken) return;
     setAdminErrorBanner(null);
 
-    if (id.startsWith('wc-')) {
-      const wcId = Number(id.slice(3));
-      if (Number.isInteger(wcId) && wcId > 0) {
-        const wcRes = await fetch(`/api/wc-admin/products/${wcId}`, {
-          method: 'DELETE',
-          headers: { Authorization: `Bearer ${authToken}` },
-        });
-        const wcJson = (await wcRes.json().catch(() => ({}))) as { ok?: boolean; error?: string };
-        if (!wcRes.ok || !wcJson.ok) {
-          const msg = `Failed to trash "${name}" in WooCommerce: ${wcJson.error || `HTTP ${wcRes.status}`}`;
-          setAdminErrorBanner(msg);
-          onNotify(msg);
-          return;
-        }
-        await onRefreshCatalog();
-        await loadAdminData();
-        onNotify(`Moved "${name}" to WooCommerce trash.`);
+    const matched = catalog.find((p) => p.id === id);
+    const mappedWcId =
+      matched?.wcProductId || (id.startsWith('wc-') ? Number(id.slice(3)) : 0);
+
+    if (Number.isInteger(mappedWcId) && mappedWcId > 0) {
+      const wcRes = await fetch(`/api/wc-admin/products/${mappedWcId}`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${authToken}` },
+      });
+      const wcJson = (await wcRes.json().catch(() => ({}))) as { ok?: boolean; error?: string };
+      if (!wcRes.ok || !wcJson.ok) {
+        const msg = `Failed to trash "${name}" in WooCommerce: ${wcJson.error || `HTTP ${wcRes.status}`}`;
+        setAdminErrorBanner(msg);
+        onNotify(msg);
         return;
       }
+      setProductSyncState('synced');
+      setLastProductSyncAt(new Date().toISOString());
+      setProductSyncMessage(`Moved "${name}" to WooCommerce trash safely.`);
+      await onRefreshCatalog();
+      await loadAdminData();
+      onNotify(`Moved "${name}" to WooCommerce trash.`);
+      return;
+    }
+
+    // Try Express DELETE /api/products/:id (safely trashes mapped WC product too)
+    try {
+      const delApi = await fetch(`/api/products/${encodeURIComponent(id)}`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${authToken}` },
+      });
+      if (delApi.ok) {
+        await onRefreshCatalog();
+        await loadAdminData();
+        onNotify(`Deleted "${name}".`);
+        return;
+      }
+    } catch {
+      // fall through to Supabase delete
     }
 
     const res = await deleteSupabaseProduct(id);
@@ -2141,6 +2336,57 @@ export function AdminDashboardPage({
         {/* TAB 2: PRODUCTS */}
         {activeTab === 'products' && (
           <div className="space-y-4">
+            {/* Two-Way WooCommerce Sync Controls & Status */}
+            <div className="bg-white dark:bg-[#13241b] rounded-2xl border border-emerald-200 dark:border-emerald-900 p-4 flex flex-wrap items-center justify-between gap-3">
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-xs font-extrabold text-[#033F12] dark:text-emerald-300">
+                    WooCommerce Sync Status:
+                  </span>
+                  <span
+                    className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold ${
+                      productSyncState === 'synced'
+                        ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/60 dark:text-emerald-200'
+                        : productSyncState === 'syncing'
+                        ? 'bg-amber-100 text-amber-800 dark:bg-amber-900/50 dark:text-amber-200'
+                        : productSyncState === 'error'
+                        ? 'bg-red-100 text-red-700 dark:bg-red-900/50 dark:text-red-200'
+                        : productSyncState === 'not_configured'
+                        ? 'bg-amber-50 text-amber-800 border border-amber-200 dark:bg-amber-950/40 dark:text-amber-200'
+                        : 'bg-gray-100 text-gray-700 dark:bg-emerald-950 dark:text-gray-200'
+                    }`}
+                  >
+                    {productSyncState === 'syncing'
+                      ? 'Syncing…'
+                      : productSyncState === 'synced'
+                      ? 'Synced'
+                      : productSyncState === 'error'
+                      ? 'Sync Error'
+                      : productSyncState === 'not_configured'
+                      ? 'Read-Only (Add Secrets)'
+                      : 'Ready'}
+                  </span>
+                  {lastProductSyncAt && (
+                    <span className="text-[11px] text-gray-500 dark:text-gray-400">
+                      Last synced: {new Date(lastProductSyncAt).toLocaleTimeString()}
+                    </span>
+                  )}
+                </div>
+                <p className="text-[11.5px] text-gray-600 dark:text-gray-300 mt-1">
+                  {productSyncMessage}
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={productSyncState === 'syncing'}
+                onClick={() => void handleSyncProducts()}
+                className="px-4 py-2 rounded-xl bg-[#033F12] hover:bg-[#074d1b] text-white text-xs font-extrabold inline-flex items-center gap-1.5 disabled:opacity-60 cursor-pointer shrink-0"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${productSyncState === 'syncing' ? 'animate-spin' : ''}`} />
+                <span>{productSyncState === 'syncing' ? 'Syncing…' : 'Sync Products'}</span>
+              </button>
+            </div>
+
             <div className="bg-white dark:bg-[#13241b] rounded-2xl border border-gray-200 dark:border-emerald-900 p-4 flex flex-wrap items-center justify-between gap-3">
               <div className="flex items-center gap-2 flex-1 min-w-[200px]">
                 <div className="relative flex-1">

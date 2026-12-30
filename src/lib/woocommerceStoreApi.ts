@@ -247,7 +247,14 @@ function stripHtml(html: string | undefined): string {
     .replace(/&lt;/g, '<')
     .replace(/&gt;/g, '>')
     .replace(/&quot;/g, '"')
-    .replace(/&#0?39;/g, "'")
+    .replace(/&#0?39;|&#8216;|&#8217;|&lsquo;|&rsquo;/gi, "'")
+    .replace(/&#8220;|&#8221;|&ldquo;|&rdquo;/gi, '"')
+    .replace(/&#8211;|&ndash;/gi, '–')
+    .replace(/&#8212;|&mdash;/gi, '—')
+    .replace(/&#(\d+);/g, (_m, code) => {
+      const n = Number(code);
+      return Number.isFinite(n) && n > 0 && n < 65535 ? String.fromCharCode(n) : '';
+    })
     .replace(/&nbsp;/g, ' ')
     .replace(/&#8360;|&#x20a8;/gi, 'Rs.')
     .replace(/\n{3,}/g, '\n\n')
