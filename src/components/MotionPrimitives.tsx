@@ -386,3 +386,37 @@ export function AnimatedImageReveal({
     />
   );
 }
+
+/* -------------------------------------------------------------------------- */
+/*          5. SCROLL-TRIGGERED PRODUCT ZOOM-OUT SPOTLIGHT REVEAL             */
+/* -------------------------------------------------------------------------- */
+export const PRODUCT_ZOOM_OUT_DURATION = 1.0;
+
+export function ProductZoomOutBlock({
+  children,
+  className = '',
+  delay = 0,
+}: {
+  children: React.ReactNode;
+  className?: string;
+  delay?: number;
+}) {
+  const prefersReduced = useReducedMotion();
+  return (
+    <motion.div
+      initial={prefersReduced ? false : { opacity: 0, scale: 1.15 }}
+      whileInView={{ opacity: 1, scale: 1 }}
+      viewport={{ once: true, amount: 'some' }}
+      transition={{
+        duration: prefersReduced ? 0 : PRODUCT_ZOOM_OUT_DURATION,
+        delay: prefersReduced ? 0 : delay,
+        ease: EASE_ZOOM_OUT,
+      }}
+      style={{ willChange: prefersReduced ? 'auto' : 'transform, opacity' }}
+      className={className}
+    >
+      {children}
+    </motion.div>
+  );
+}
+

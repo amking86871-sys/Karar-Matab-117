@@ -95,6 +95,7 @@ import {
   GlobalSweepLine,
   MaskedTextReveal,
   PageLoadCurtain,
+  ProductZoomOutBlock,
   ScrollRevealSection,
   StaggerGrid,
   StaggerItem,
@@ -2496,8 +2497,11 @@ export default function App() {
             currency={storeConfig.currency}
             lang={language}
             bgClass={bgClass}
+            savedProductIds={savedProducts.map((p) => p.id)}
             onOpenProduct={(p) => openProductPage(p)}
             onAddToCart={(p, sourceRect) => handleAddToCart(p, 1, undefined, sourceRect)}
+            onBuyNow={(p) => handleBuyNow(p, 1)}
+            onToggleSave={handleToggleSaveProduct}
           />
         );
       }
@@ -4440,8 +4444,11 @@ export default function App() {
           currency={storeConfig.currency}
           lang={language}
           bgClass="bg-white dark:bg-[#0e1b14]"
+          savedProductIds={savedProducts.map((p) => p.id)}
           onOpenProduct={(p) => openProductPage(p)}
           onAddToCart={(p, sourceRect) => handleAddToCart(p, 1, undefined, sourceRect)}
+          onBuyNow={(p) => handleBuyNow(p, 1)}
+          onToggleSave={handleToggleSaveProduct}
         />
       )}
 
@@ -4601,8 +4608,11 @@ export default function App() {
           currency={storeConfig.currency}
           lang={language}
           bgClass="bg-white dark:bg-[#0e1b14]"
+          savedProductIds={savedProducts.map((p) => p.id)}
           onOpenProduct={(p) => openProductPage(p)}
           onAddToCart={(p, sourceRect) => handleAddToCart(p, 1, undefined, sourceRect)}
+          onBuyNow={(p) => handleBuyNow(p, 1)}
+          onToggleSave={handleToggleSaveProduct}
         />
       )}
 
@@ -4616,33 +4626,43 @@ export default function App() {
           currency={storeConfig.currency}
           lang={language}
           bgClass="bg-[#f4f6f5] dark:bg-[#0b1610]"
+          savedProductIds={savedProducts.map((p) => p.id)}
           onOpenProduct={(p) => openProductPage(p)}
           onAddToCart={(p, sourceRect) => handleAddToCart(p, 1, undefined, sourceRect)}
+          onBuyNow={(p) => handleBuyNow(p, 1)}
+          onToggleSave={handleToggleSaveProduct}
         />
       )}
 
-      {/* 10. BESTSELLING HERBAL PRODUCTS & FLASH OFFERS (6-COLUMN GRID) */}
+      {/* 10. BESTSELLING HERBAL PRODUCTS & FLASH OFFERS */}
       {storeConfig.sections.flashGrid && (
-      <ScrollRevealSection id="flash-offers-grid" className="bg-[#fdf4d1] dark:bg-[#142318] py-5">
-        <div className="max-w-[980px] mx-auto px-4">
-          <h2 className="section-heading-lines font-display font-bold text-[19px] text-gray-900 dark:text-white text-center">
+      <section id="flash-offers-grid" className="bg-[#fdf4d1] dark:bg-[#142318] overflow-x-clip py-12 sm:py-16">
+        <div className="max-w-[1120px] mx-auto px-4 sm:px-6 lg:px-8">
+          <h2 className="section-heading-lines font-display font-bold text-[24px] sm:text-[28px] text-gray-900 dark:text-white text-center mb-8 sm:mb-10">
             <MaskedTextReveal>{t.bestSellingTitle}</MaskedTextReveal>
           </h2>
 
-          <StaggerGrid className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4 mt-4" stagger={0.045}>
-            {flashOfferProducts.map((product) => (
-              <StaggerItem key={product.id}>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6 sm:gap-8">
+            {flashOfferProducts.map((product, idx) => (
+              <ProductZoomOutBlock
+                key={product.id}
+                delay={Math.min((idx % 3) * 0.08, 0.24)}
+                className="h-full"
+              >
                 <StoreProductCard
                   product={product}
                   currency={storeConfig.currency}
+                  isSaved={savedProducts.some((p) => p.id === product.id)}
                   onOpenProduct={openProduct}
                   onAddToCart={(p, r) => handleAddToCart(p, 1, undefined, r)}
+                  onBuyNow={(p) => handleBuyNow(p, 1)}
+                  onToggleSave={handleToggleSaveProduct}
                 />
-              </StaggerItem>
+              </ProductZoomOutBlock>
             ))}
-          </StaggerGrid>
+          </div>
         </div>
-      </ScrollRevealSection>
+      </section>
       )}
 
       {/* RECOMMENDED PRODUCTS */}
@@ -4655,8 +4675,11 @@ export default function App() {
           currency={storeConfig.currency}
           lang={language}
           bgClass="bg-white dark:bg-[#0e1b14]"
+          savedProductIds={savedProducts.map((p) => p.id)}
           onOpenProduct={(p) => openProductPage(p)}
           onAddToCart={(p, sourceRect) => handleAddToCart(p, 1, undefined, sourceRect)}
+          onBuyNow={(p) => handleBuyNow(p, 1)}
+          onToggleSave={handleToggleSaveProduct}
         />
       )}
 

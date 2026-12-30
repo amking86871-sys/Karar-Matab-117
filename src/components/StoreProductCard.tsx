@@ -40,7 +40,9 @@ export function StoreProductCard({
   return (
     <div
       data-product-card="true"
-      className="relative rounded-xl bg-white dark:bg-[#0D2112] shadow-[0_2px_12px_rgba(0,0,0,0.06)] flex flex-col justify-between h-full p-3"
+      className={`relative rounded-2xl bg-white dark:bg-[#0D2112] shadow-[0_6px_24px_rgba(3,63,18,0.08)] flex flex-col justify-between h-full ${
+        compact ? 'p-3' : 'p-4 sm:p-5'
+      }`}
     >
       {/* Top-right wishlist heart */}
       {onToggleSave && (
@@ -68,13 +70,13 @@ export function StoreProductCard({
         className="text-left cursor-pointer flex-1 flex flex-col"
       >
         <div
-          className={`relative w-full overflow-hidden rounded-lg bg-[#f4f5f6] dark:bg-[#1a2e23] flex items-center justify-center p-1.5 ${
-            compact ? 'h-[104px]' : 'h-[134px] sm:h-[144px]'
+          className={`relative w-full overflow-hidden rounded-xl bg-[#f4f5f6] dark:bg-[#1a2e23] flex items-center justify-center p-2 ${
+            compact ? 'h-[104px]' : 'h-[164px] sm:h-[182px]'
           }`}
         >
           {badgeLabel && (
             <span
-              className={`absolute top-1.5 left-1.5 z-10 rounded-md text-white text-[10px] font-bold uppercase tracking-wide px-2 py-0.5 leading-none shadow-xs ${
+              className={`absolute top-2 left-2 z-10 rounded-md text-white text-[10.5px] font-bold uppercase tracking-wide px-2 py-0.5 leading-none shadow-xs ${
                 isOutOfStock ? 'bg-gray-700' : 'bg-[#c93b3b]'
               }`}
             >
@@ -91,12 +93,12 @@ export function StoreProductCard({
           />
         </div>
 
-        <div className="mt-2.5 flex items-center justify-between gap-1">
-          <span className="text-[10.5px] font-bold uppercase tracking-wide text-[#033F12]/75 dark:text-emerald-400 truncate">
+        <div className="mt-3 flex items-center justify-between gap-1">
+          <span className="text-[11px] font-bold uppercase tracking-wide text-[#033F12]/75 dark:text-emerald-400 truncate">
             {product.category || product.brand || 'Karar Matab'}
           </span>
           {(product.reviewCount ?? 0) > 0 && (
-            <span className="inline-flex items-center gap-0.5 text-[11px] shrink-0 tabular-nums text-gray-600 dark:text-gray-300">
+            <span className="inline-flex items-center gap-0.5 text-[11.5px] shrink-0 tabular-nums text-gray-600 dark:text-gray-300">
               <Star className="w-3 h-3 fill-[#d4a017] text-[#d4a017]" />
               <span className="font-bold">{(product.rating || 4.8).toFixed(1)}</span>
             </span>
@@ -104,23 +106,23 @@ export function StoreProductCard({
         </div>
 
         <h3
-          className={`font-display font-bold text-[#142314] dark:text-white line-clamp-1 mt-0.5 ${
-            compact ? 'text-[13px]' : 'text-[14.5px]'
+          className={`font-display font-bold text-[#142314] dark:text-white line-clamp-1 mt-1 ${
+            compact ? 'text-[13px]' : 'text-[16.5px]'
           }`}
         >
           {product.name}
         </h3>
 
-        <div className="mt-1 flex flex-wrap items-baseline gap-1.5 tabular-nums">
+        <div className="mt-1.5 flex flex-wrap items-baseline gap-2 tabular-nums">
           <span
             className={`font-extrabold text-[#033F12] dark:text-emerald-300 ${
-              compact ? 'text-[13.5px]' : 'text-[16px]'
+              compact ? 'text-[13.5px]' : 'text-[18.5px]'
             }`}
           >
             {formatStorePrice(product.price, currency)}
           </span>
           {product.originalPrice && product.originalPrice > product.price && (
-            <span className="text-[12px] text-gray-400 line-through">
+            <span className="text-[13px] text-gray-400 line-through">
               {formatStorePrice(product.originalPrice, currency)}
             </span>
           )}
@@ -128,7 +130,7 @@ export function StoreProductCard({
       </button>
 
       {/* Bottom Action Row (+ Add green + Buy yellow) matching kararmatab370.vercel.app */}
-      <div className="mt-3 flex items-center gap-1.5">
+      <div className="mt-3.5 flex items-center gap-2">
         <button
           type="button"
           disabled={isOutOfStock}
@@ -142,13 +144,13 @@ export function StoreProductCard({
             const r = imgEl.getBoundingClientRect();
             onAddToCart(product, { left: r.left, top: r.top, width: r.width, height: r.height });
           }}
-          className={`flex-1 rounded-md text-white font-bold inline-flex items-center justify-center gap-1 ${
+          className={`flex-1 rounded-lg text-white font-bold inline-flex items-center justify-center gap-1.5 ${
             isOutOfStock
               ? 'bg-gray-400 cursor-not-allowed opacity-75'
-              : 'bg-[#033F12] cursor-pointer'
-          } ${compact ? 'py-2 text-[12px]' : 'py-2 text-[13px]'}`}
+              : 'bg-[#033F12] hover:bg-[#074d1b] cursor-pointer transition-colors'
+          } ${compact ? 'py-2 text-[12px]' : 'py-2.5 text-[14px]'}`}
         >
-          <ShoppingBag className={`w-3.5 h-3.5 ${isOutOfStock ? 'text-white' : 'text-[#FCE014]'}`} />
+          <ShoppingBag className={`w-4 h-4 ${isOutOfStock ? 'text-white' : 'text-[#FCE014]'}`} />
           <span>{isOutOfStock ? 'Out of Stock' : isVariable ? 'Options' : '+ Add'}</span>
         </button>
         <button
@@ -168,11 +170,11 @@ export function StoreProductCard({
               onOpenProduct(product);
             }
           }}
-          className={`shrink-0 rounded-md font-extrabold ${
+          className={`shrink-0 rounded-lg font-extrabold ${
             isOutOfStock
               ? 'bg-gray-200 text-gray-500 cursor-not-allowed'
-              : 'bg-[#FCE014] text-[#142314] cursor-pointer'
-          } ${compact ? 'px-3 py-2 text-[12px]' : 'px-3.5 py-2 text-[13px]'}`}
+              : 'bg-[#FCE014] hover:bg-[#f0d30e] text-[#142314] cursor-pointer transition-colors'
+          } ${compact ? 'px-3 py-2 text-[12px]' : 'px-4 py-2.5 text-[14px]'}`}
         >
           {isVariable ? 'View' : 'Buy'}
         </button>
