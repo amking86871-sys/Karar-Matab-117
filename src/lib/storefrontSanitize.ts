@@ -92,13 +92,13 @@ export function isValidPublicReview(rev: ProductReview): boolean {
   if (!rawName || !rawComment) return false;
   // Never expose raw email addresses publicly
   if (EMAIL_PATTERN.test(rawName) || EMAIL_PATTERN.test(rawComment)) return false;
-  // Filter city-only or stub names like "Lahore" or "aLI"
+  // Filter city-only or stub names like "Lahore" or "test"
   const nameLower = rawName.toLowerCase();
   if (CITY_ONLY_NAMES.has(nameLower)) return false;
-  if (rawName.length < 4 && !/\s/.test(rawName)) return false;
-  // Filter minimal test comments & keyboard mash like "wow!mjkdvguh" or "GOOD"
+  if (rawName.length < 2) return false;
+  // Filter minimal test/mash comments while keeping real short customer feedback
   if (LOW_EFFORT_COMMENTS.has(rawComment.toLowerCase().replace(/[.!?]+$/g, ''))) return false;
-  if (rawComment.length < 15) return false;
+  if (rawComment.length < 4) return false;
   if (looksLikeKeyboardMash(rawComment)) return false;
   return true;
 }
@@ -111,8 +111,8 @@ export function sanitizePublicReviews(reviews: ProductReview[]): ProductReview[]
 export function validateReviewInput(authorName: string, comment: string): string | null {
   const cleanName = authorName.trim();
   const cleanComment = comment.trim();
-  if (cleanName.length < 3) {
-    return 'Please enter your full name (at least 3 characters).';
+  if (cleanName.length < 2) {
+    return 'Please enter your name (at least 2 characters).';
   }
   if (EMAIL_PATTERN.test(cleanName) || cleanName.includes('@')) {
     return 'Please enter your display name instead of an email address (it is shown publicly).';
@@ -120,8 +120,8 @@ export function validateReviewInput(authorName: string, comment: string): string
   if (CITY_ONLY_NAMES.has(cleanName.toLowerCase())) {
     return 'Please include your name, not just a city (e.g. Tariq Mahmood — Lahore).';
   }
-  if (cleanComment.length < 15) {
-    return 'Please share a brief helpful review (at least 15 characters).';
+  if (cleanComment.length < 4) {
+    return 'Please share your feedback (at least 4 characters).';
   }
   if (EMAIL_PATTERN.test(cleanComment)) {
     return 'Please do not include email addresses in your public review.';

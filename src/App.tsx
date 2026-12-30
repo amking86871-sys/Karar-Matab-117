@@ -772,19 +772,32 @@ export default function App() {
   }, [isSearchExpanded]);
 
   const refreshCatalog = useCallback(async () => {
+    const mergeWithDemoCatalog = (liveList: Product[]): Product[] => {
+      const liveIds = new Set(liveList.map((p) => p.id.toLowerCase()));
+      const liveKeys = new Set(
+        liveList.map((p) => (p.slug || p.name).trim().toLowerCase())
+      );
+      const demoExtras = ALL_PRODUCTS.filter(
+        (p) =>
+          !liveIds.has(p.id.toLowerCase()) &&
+          !liveKeys.has((p.slug || p.name).trim().toLowerCase())
+      );
+      return [...liveList, ...demoExtras];
+    };
+
     try {
       // 1. Primary source of truth: WooCommerce Store API via secure proxy (/api/wc-store/*)
       const wcRes = await fetchWcStoreProducts(100);
       if (wcRes.ok) {
         wcStoreActiveRef.current = true;
         setWcActive(true);
-        const liveProducts: Product[] = wcRes.products;
-        setCatalog(liveProducts);
+        const mergedProducts = mergeWithDemoCatalog(wcRes.products);
+        setCatalog(mergedProducts);
         // Hydrate live product deep links (e.g. #product/wc-13) once catalog arrives
         const hash = window.location.hash;
         if (hash.startsWith('#product/')) {
           const targetId = decodeURIComponent(hash.replace('#product/', ''));
-          const matched = liveProducts.find((p) => p.id === targetId) || null;
+          const matched = mergedProducts.find((p) => p.id === targetId) || null;
           setActiveProductPage(matched);
         }
         // Hydrate live WooCommerce cart session (totals, shipping rates, enabled gateways)
@@ -808,24 +821,27 @@ export default function App() {
       wcStoreActiveRef.current = false;
       setWcActive(false);
 
-      // 2. Fallback only when WOOCOMMERCE_URL is not configured (real DB products only)
+      // 2. Fallback: Supabase products merged with demo catalog
       const supaProducts = await fetchSupabaseProducts();
       if (supaProducts && supaProducts.length > 0) {
-        setCatalog(supaProducts);
+        setCatalog(mergeWithDemoCatalog(supaProducts));
         return;
       }
 
-      // 3. Final fallback: local Express /api/products?realOnly=1 (never dummy seed items)
+      // 3. Final fallback: Express /api/products?realOnly=1 merged with demo catalog
       const res = await fetch('/api/products?realOnly=1');
       if (res.ok) {
         const data = (await res.json()) as { products?: Product[] };
         if (Array.isArray(data.products)) {
-          setCatalog(data.products);
+          setCatalog(mergeWithDemoCatalog(data.products));
+          return;
         }
       }
+      setCatalog(ALL_PRODUCTS);
     } catch {
       if (!wcStoreActiveRef.current) {
         setWcActive(false);
+        setCatalog((prev) => (prev.length > 0 ? prev : ALL_PRODUCTS));
       }
     }
   }, [applyWcCartState]);
@@ -968,14 +984,9 @@ export default function App() {
   const refreshReviews = useCallback(async () => {
     try {
       const revs = await fetchReviews();
-      if (revs && revs.length > 0) {
-        setReviews(sanitizePublicReviews(revs));
-      } else {
-        const res = await fetch('/api/reviews');
-        if (res.ok) {
-          const data = (await res.json()) as { reviews?: ProductReview[] };
-          if (Array.isArray(data?.reviews)) setReviews(sanitizePublicReviews(data.reviews));
-        }
+      const safe = sanitizePublicReviews(revs || []);
+      if (safe.length > 0) {
+        setReviews(safe);
       }
     } catch {
       // Keep current reviews
@@ -1016,6 +1027,7 @@ export default function App() {
       refreshSettings();
       refreshCatalog();
       refreshCategories();
+      refreshReviews();
       refreshBlogs();
     };
     window.addEventListener('focus', syncSharedStore);
@@ -1024,6 +1036,7 @@ export default function App() {
       if (!activeAdminPage && document.visibilityState === 'visible') {
         refreshSettings();
         refreshCatalog();
+        refreshReviews();
         refreshBlogs();
       }
     }, 15000);
@@ -1032,7 +1045,7 @@ export default function App() {
       document.removeEventListener('visibilitychange', syncSharedStore);
       window.clearInterval(intervalId);
     };
-  }, [activeAdminPage, refreshSettings, refreshCatalog, refreshCategories, refreshBlogs]);
+  }, [activeAdminPage, refreshSettings, refreshCatalog, refreshCategories, refreshReviews, refreshBlogs]);
 
   const requestBrowserNotifications = useCallback(async () => {
     if (typeof window === 'undefined' || !('Notification' in window)) {
@@ -1132,18 +1145,23 @@ export default function App() {
     const onProductChanged = () => {
       void refreshCatalog();
     };
+    const onReviewChanged = () => {
+      void refreshReviews();
+    };
     es.addEventListener('order:created', onCreated as EventListener);
     es.addEventListener('order:updated', onUpdated as EventListener);
     es.addEventListener('product:updated', onProductChanged as EventListener);
     es.addEventListener('product:deleted', onProductChanged as EventListener);
+    es.addEventListener('review:created', onReviewChanged as EventListener);
     return () => {
       es.removeEventListener('order:created', onCreated as EventListener);
       es.removeEventListener('order:updated', onUpdated as EventListener);
       es.removeEventListener('product:updated', onProductChanged as EventListener);
       es.removeEventListener('product:deleted', onProductChanged as EventListener);
+      es.removeEventListener('review:created', onReviewChanged as EventListener);
       es.close();
     };
-  }, [pushRealtimeOrderNotification, refreshCatalog]);
+  }, [pushRealtimeOrderNotification, refreshCatalog, refreshReviews]);
 
   // Real-time Supabase subscriptions for orders, products, categories, settings, reviews, and blogs
   useEffect(() => {
@@ -1833,57 +1851,89 @@ export default function App() {
     openProductPage(product);
   };
 
+  const catalogWithReviews = useMemo(() => {
+    const safeRevs = sanitizePublicReviews(reviews);
+    if (safeRevs.length === 0) return catalog;
+    const norm = (s: string) => String(s || '').trim().toLowerCase().replace(/^wc-/, '');
+    const statsByNormId = new Map<
+      string,
+      { sum: number; count: number; latestReview?: { authorName: string; comment: string } }
+    >();
+    for (const r of safeRevs) {
+      const key = norm(r.productId);
+      if (!key) continue;
+      const cur = statsByNormId.get(key) || {
+        sum: 0,
+        count: 0,
+        latestReview: { authorName: r.authorName, comment: r.comment },
+      };
+      cur.sum += Number(r.rating) || 5;
+      cur.count += 1;
+      statsByNormId.set(key, cur);
+    }
+    return catalog.map((p) => {
+      const st = statsByNormId.get(norm(p.id));
+      if (!st) return p;
+      return {
+        ...p,
+        rating: Number((st.sum / st.count).toFixed(1)),
+        reviewCount: Math.max(Number(p.reviewCount) || 0, st.count),
+        latestReview: st.latestReview,
+      };
+    });
+  }, [catalog, reviews]);
+
   const recentlyViewedProducts = useMemo(() => {
-    const map = new Map(catalog.map((p) => [p.id, p]));
+    const map = new Map(catalogWithReviews.map((p) => [p.id, p]));
     const resolved = recentlyViewedIds
       .map((id) => map.get(id))
       .filter((p): p is Product => Boolean(p));
-    return resolved.length >= 4 ? resolved.slice(0, 4) : catalog.slice(0, 4);
-  }, [catalog, recentlyViewedIds]);
+    const merged: Product[] = [...resolved];
+    const buyAgainPool = catalogWithReviews.filter((p) => p.section === 'buy-again');
+    for (const p of [...buyAgainPool, ...catalogWithReviews]) {
+      if (merged.length >= 5) break;
+      if (!merged.some((x) => x.id === p.id)) merged.push(p);
+    }
+    return merged.slice(0, 5);
+  }, [catalogWithReviews, recentlyViewedIds]);
 
   const filteredProducts = useMemo(() => {
     const q = searchQuery.trim();
     if (!q && !activeCategory) return [];
-    const ranked = q ? rankSearchProducts(q, catalog) : catalog;
+    const ranked = q ? rankSearchProducts(q, catalogWithReviews) : catalogWithReviews;
     if (!activeCategory) return ranked;
     return ranked.filter(
       (p) =>
         p.category === activeCategory ||
         (Array.isArray(p.categories) && p.categories.includes(activeCategory))
     );
-  }, [searchQuery, activeCategory, catalog]);
+  }, [searchQuery, activeCategory, catalogWithReviews]);
 
   const bundleDeals = useMemo(() => {
-    const live = catalog.filter((p) => p.section === 'bundle');
-    return live.length > 0 ? live : catalog.slice(0, 3);
-  }, [catalog]);
+    const live = catalogWithReviews.filter((p) => p.section === 'bundle');
+    return live.length > 0 ? live.slice(0, 5) : catalogWithReviews.slice(0, 5);
+  }, [catalogWithReviews]);
   const superDeals = useMemo(() => {
-    const live = catalog.filter((p) => p.section === 'super');
-    return live.length > 0 ? live : catalog.slice(0, 6);
-  }, [catalog]);
+    const live = catalogWithReviews.filter((p) => p.section === 'super');
+    return live.length > 0 ? live.slice(0, 5) : catalogWithReviews.slice(0, 5);
+  }, [catalogWithReviews]);
   const bestSellingTop = useMemo(() => {
-    const live = catalog.filter((p) => p.section === 'bestselling-top');
-    return live.length > 0 ? live : catalog.slice(0, 4);
-  }, [catalog]);
+    const live = catalogWithReviews.filter((p) => p.section === 'bestselling-top');
+    return live.length > 0 ? live.slice(0, 5) : catalogWithReviews.slice(0, 5);
+  }, [catalogWithReviews]);
   const flashOfferProducts = useMemo(() => {
-    const live = catalog.filter((p) => p.section === 'flash-grid' || !p.section);
-    return live.length > 0 ? live : catalog;
-  }, [catalog]);
+    const live = catalogWithReviews.filter((p) => p.section === 'flash-grid' || !p.section);
+    return live.length > 0 ? live : catalogWithReviews;
+  }, [catalogWithReviews]);
 
-  // Allocate distinct products across Featured, New Arrivals, Trending, and Recommended
-  // so visitors do not see the same jars repeated across overlapping homepage rows.
+  // Allocate 5 distinct products across Featured, New Arrivals, Trending, and Recommended
   const curatedSections = useMemo(() => {
-    const dealUsed = new Set<string>([
-      ...bundleDeals.slice(0, 3).map((p) => p.id),
-      ...superDeals.slice(0, 3).map((p) => p.id),
-    ]);
-    const assigned = new Set<string>(dealUsed);
+    const assigned = new Set<string>();
 
     const pickDistinct = (
       primary: Product[],
       fallback: Product[],
-      maxCount = 4,
-      allowBackfill = false
+      maxCount = 5
     ): Product[] => {
       const picked: Product[] = [];
       for (const p of primary) {
@@ -1900,10 +1950,8 @@ export default function App() {
           assigned.add(p.id);
         }
       }
-      // Show live catalog products in Featured even when the store only has a few items,
-      // without repeating the exact same products across New Arrivals / Trending / Recommended.
-      if (allowBackfill && picked.length === 0) {
-        for (const p of catalog) {
+      if (picked.length < maxCount) {
+        for (const p of catalogWithReviews) {
           if (picked.length >= maxCount) break;
           if (!picked.some((x) => x.id === p.id)) picked.push(p);
         }
@@ -1911,32 +1959,31 @@ export default function App() {
       return picked;
     };
 
-    const bestIds = new Set(bestSellingTop.slice(0, 4).map((p) => p.id));
-    const nonBestCatalog = catalog.filter((p) => !bestIds.has(p.id));
+    const bestIds = new Set(bestSellingTop.slice(0, 5).map((p) => p.id));
+    const nonBestCatalog = catalogWithReviews.filter((p) => !bestIds.has(p.id));
+    const wcFirstFeatured = [
+      ...catalogWithReviews.filter((p) => Boolean(p.wcProductId)),
+      ...catalogWithReviews.filter((p) => p.isFeatured),
+    ];
 
-    const featured = pickDistinct(
-      catalog.filter((p) => p.isFeatured),
-      nonBestCatalog,
-      4,
-      true
-    );
+    const featured = pickDistinct(wcFirstFeatured, nonBestCatalog, 5);
     const newArrivals = pickDistinct(
-      catalog.filter((p) => p.isNewArrival),
+      catalogWithReviews.filter((p) => p.isNewArrival),
       nonBestCatalog,
-      4
+      5
     );
     const trending = pickDistinct(
-      catalog.filter((p) => p.isTrending),
+      catalogWithReviews.filter((p) => p.isTrending),
       nonBestCatalog,
-      4
+      5
     );
     const recommended = pickDistinct(
       [...nonBestCatalog].sort((a, b) => (b.rating || 4.8) - (a.rating || 4.8)),
-      [...catalog].sort((a, b) => (b.rating || 4.8) - (a.rating || 4.8)),
-      4
+      [...catalogWithReviews].sort((a, b) => (b.rating || 4.8) - (a.rating || 4.8)),
+      5
     );
     return { featured, newArrivals, trending, recommended };
-  }, [catalog, bundleDeals, superDeals, bestSellingTop]);
+  }, [catalogWithReviews, bestSellingTop]);
 
   const featuredProducts = curatedSections.featured;
   const newArrivalProducts = curatedSections.newArrivals;
@@ -2526,17 +2573,17 @@ export default function App() {
       if (sec.layoutType === 'products') {
         let matched: Product[] = [];
         if (sec.productIds && sec.productIds.length > 0) {
-          const map = new Map(catalog.map((p) => [p.id, p]));
+          const map = new Map(catalogWithReviews.map((p) => [p.id, p]));
           matched = sec.productIds
             .map((id) => map.get(id))
             .filter((p): p is Product => Boolean(p));
         } else if (sec.categoryFilter && sec.categoryFilter !== 'All') {
-          matched = catalog.filter((p) => p.category === sec.categoryFilter).slice(0, 8);
+          matched = catalogWithReviews.filter((p) => p.category === sec.categoryFilter).slice(0, 8);
         } else {
-          matched = catalog.slice(0, 8);
+          matched = catalogWithReviews.slice(0, 8);
         }
         if (matched.length === 0) {
-          matched = catalog.slice(0, 4);
+          matched = catalogWithReviews.slice(0, 4);
         }
 
         const bgClass =
@@ -3650,7 +3697,7 @@ export default function App() {
       ) : activeCategoryPage ? (
         <CategoryPage
           categoryName={activeCategoryPage}
-          catalog={catalog}
+          catalog={catalogWithReviews}
           categories={liveCategories}
           currency={storeConfig.currency}
           onBackHome={() => goHome()}
@@ -3662,11 +3709,12 @@ export default function App() {
         />
       ) : activeProductPage ? (
         <ProductDetailPage
-          product={catalog.find((p) => p.id === activeProductPage.id) || activeProductPage}
-          catalog={catalog}
+          product={catalogWithReviews.find((p) => p.id === activeProductPage.id) || activeProductPage}
+          catalog={catalogWithReviews}
           recentlyViewedProducts={recentlyViewedProducts}
           currency={storeConfig.currency}
           savedProductIds={savedProducts.map((p) => p.id)}
+          sharedReviews={reviews}
           onBackHome={() => goHome()}
           onOpenCategory={(name) => openCategoryPage(name)}
           onOpenProduct={(p) => openProductPage(p)}
@@ -3680,7 +3728,7 @@ export default function App() {
       ) : activeSearchPageQuery !== null ? (
         <SearchResultsPage
           query={activeSearchPageQuery}
-          catalog={catalog}
+          catalog={catalogWithReviews}
           categories={liveCategories}
           currency={storeConfig.currency}
           lang={language}
@@ -4197,8 +4245,8 @@ export default function App() {
               <div className="flex items-center justify-between gap-2 mb-3">
                 <h3 className="font-display font-extrabold text-[19px] text-gray-900 dark:text-white">{t.bundleDeals}</h3>
               </div>
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                {bundleDeals.slice(0, 3).map((bundle) => (
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+                {bundleDeals.slice(0, 5).map((bundle) => (
                   <button
                     key={bundle.id}
                     type="button"
@@ -4243,8 +4291,8 @@ export default function App() {
               <div className="flex items-center justify-between gap-2 mb-3">
                 <h3 className="font-display font-extrabold text-[19px] text-gray-900 dark:text-white">{t.superDeals}</h3>
               </div>
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                {superDeals.slice(0, 3).map((deal) => (
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+                {superDeals.slice(0, 5).map((deal) => (
                   <button
                     key={deal.id}
                     type="button"
@@ -4466,8 +4514,8 @@ export default function App() {
               <span className="h-[1px] flex-1 bg-gray-300 dark:bg-emerald-900" />
             </div>
 
-            <StaggerGrid className="bg-white dark:bg-[#13241b] rounded-2xl p-2.5 grid grid-cols-2 sm:grid-cols-4 gap-2.5 shadow-[0_2px_14px_rgba(0,0,0,0.06)]" stagger={0.05}>
-              {bestSellingTop.slice(0, 4).map((product) => (
+            <StaggerGrid className="bg-white dark:bg-[#13241b] rounded-2xl p-2.5 grid grid-cols-2 sm:grid-cols-3 gap-2.5 shadow-[0_2px_14px_rgba(0,0,0,0.06)]" stagger={0.05}>
+              {bestSellingTop.slice(0, 5).map((product) => (
                 <StaggerItem key={product.id}>
                   <button
                     type="button"
@@ -4504,8 +4552,8 @@ export default function App() {
               </h2>
             </div>
 
-            <StaggerGrid className="bg-white dark:bg-[#13241b] rounded-2xl p-2.5 grid grid-cols-2 sm:grid-cols-4 gap-2.5 shadow-[0_2px_14px_rgba(0,0,0,0.06)]" stagger={0.05}>
-              {recentlyViewedProducts.map((product) => (
+            <StaggerGrid className="bg-white dark:bg-[#13241b] rounded-2xl p-2.5 grid grid-cols-2 sm:grid-cols-3 gap-2.5 shadow-[0_2px_14px_rgba(0,0,0,0.06)]" stagger={0.05}>
+              {recentlyViewedProducts.slice(0, 5).map((product) => (
                 <StaggerItem key={`recent-${product.id}`}>
                   <button
                     type="button"
@@ -4580,8 +4628,8 @@ export default function App() {
             <MaskedTextReveal>{t.bestSellingTitle}</MaskedTextReveal>
           </h2>
 
-          <StaggerGrid className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3.5 sm:gap-4" stagger={0.05}>
-            {flashOfferProducts.map((product) => (
+          <StaggerGrid className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 sm:gap-3.5" stagger={0.05}>
+            {flashOfferProducts.slice(0, 5).map((product) => (
               <StaggerItem key={product.id} className="h-full">
                 <StoreProductCard
                   product={product}
@@ -4647,7 +4695,7 @@ export default function App() {
       {storeConfig.sections.customerReviews && (
         <CustomerReviewsSection
           reviews={reviews}
-          catalog={catalog}
+          catalog={catalogWithReviews}
           lang={language}
           onOpenProduct={(p) => openProductPage(p)}
           onReviewAdded={refreshReviews}

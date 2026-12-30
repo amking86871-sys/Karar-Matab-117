@@ -771,27 +771,59 @@ export async function toggleWishlistItem(
 /*                               REVIEWS SERVICE                              */
 /* -------------------------------------------------------------------------- */
 export async function fetchReviews(productId?: string): Promise<ProductReview[]> {
-  if (!supabase) return [];
-  try {
-    let query = supabase.from('reviews').select('*').order('created_at', { ascending: false });
-    if (productId) {
-      query = query.eq('product_id', productId);
-    }
-    const { data, error } = await query;
-    if (error || !data) return [];
+  const results: ProductReview[] = [];
+  const seen = new Set<string>();
+  const normPid = (pid: string) => String(pid || '').trim().toLowerCase().replace(/^wc-/, '');
 
-    return data.map((r) => ({
-      id: r.id,
-      productId: r.product_id,
-      authorName: r.author_name,
-      rating: Number(r.rating),
-      comment: r.comment,
-      verified: Boolean(r.verified),
-      createdAt: r.created_at,
-    }));
-  } catch {
-    return [];
-  }
+  const pushUnique = (rev: ProductReview) => {
+    if (!rev || !rev.authorName || !rev.comment) return;
+    if (productId && normPid(rev.productId) !== normPid(productId)) return;
+    const sig = `${normPid(rev.productId)}::${rev.authorName.trim().toLowerCase()}::${rev.comment.trim().toLowerCase()}`;
+    if (seen.has(sig)) return;
+    seen.add(sig);
+    results.push(rev);
+  };
+
+  const supaPromise = (async () => {
+    if (!supabase) return [] as ProductReview[];
+    try {
+      const { data, error } = await supabase
+        .from('reviews')
+        .select('*')
+        .order('created_at', { ascending: false });
+      if (error || !data) return [] as ProductReview[];
+      return data.map((r) => ({
+        id: String(r.id),
+        productId: String(r.product_id),
+        authorName: String(r.author_name),
+        rating: Number(r.rating),
+        comment: String(r.comment),
+        verified: Boolean(r.verified),
+        createdAt: String(r.created_at),
+      }));
+    } catch {
+      return [] as ProductReview[];
+    }
+  })();
+
+  const apiPromise = (async () => {
+    try {
+      const qs = productId ? `?productId=${encodeURIComponent(productId)}` : '';
+      const res = await fetch(`/api/reviews${qs}`, { cache: 'no-store' });
+      if (!res.ok) return [] as ProductReview[];
+      const data = (await res.json()) as { reviews?: ProductReview[] };
+      return Array.isArray(data?.reviews) ? data.reviews : [];
+    } catch {
+      return [] as ProductReview[];
+    }
+  })();
+
+  const [supaList, apiList] = await Promise.all([supaPromise, apiPromise]);
+  for (const r of apiList) pushUnique(r);
+  for (const r of supaList) pushUnique(r);
+
+  results.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+  return results;
 }
 
 export async function submitReview(review: {
@@ -801,38 +833,78 @@ export async function submitReview(review: {
   comment: string;
   userId?: string;
 }): Promise<ActionResult<ProductReview>> {
-  if (!supabase) return { ok: false, error: 'Supabase client is not configured.' };
+  let apiSaved: ProductReview | null = null;
+  let apiError = '';
+
   try {
-    const { data, error } = await supabase
-      .from('reviews')
-      .insert({
-        product_id: review.productId,
-        author_name: review.authorName,
+    const res = await fetch('/api/reviews', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        productId: review.productId,
+        authorName: review.authorName,
         rating: review.rating,
         comment: review.comment,
-        user_id: review.userId || null,
-        verified: true,
-        is_approved: true,
-      })
-      .select('*')
-      .single();
-
-    if (error) return { ok: false, error: error.message };
-    return {
-      ok: true,
-      data: {
-        id: data.id,
-        productId: data.product_id,
-        authorName: data.author_name,
-        rating: Number(data.rating),
-        comment: data.comment,
-        verified: Boolean(data.verified),
-        createdAt: data.created_at,
-      },
-    };
-  } catch (err) {
-    return { ok: false, error: err instanceof Error ? err.message : 'Failed to submit review.' };
+      }),
+    });
+    const payload = (await res.json().catch(() => null)) as {
+      ok?: boolean;
+      review?: ProductReview;
+      error?: string;
+    } | null;
+    if (res.ok && payload?.review) {
+      apiSaved = payload.review;
+    } else if (payload?.error) {
+      apiError = payload.error;
+    }
+  } catch {
+    // fallback to Supabase below if configured
   }
+
+  let supaSaved: ProductReview | null = null;
+  let supaError = '';
+  if (supabase) {
+    try {
+      const { data, error } = await supabase
+        .from('reviews')
+        .insert({
+          product_id: review.productId,
+          author_name: review.authorName,
+          rating: review.rating,
+          comment: review.comment,
+          user_id: review.userId || null,
+          verified: true,
+          is_approved: true,
+        })
+        .select('*')
+        .single();
+
+      if (error) {
+        supaError = error.message;
+      } else if (data) {
+        supaSaved = {
+          id: data.id,
+          productId: data.product_id,
+          authorName: data.author_name,
+          rating: Number(data.rating),
+          comment: data.comment,
+          verified: Boolean(data.verified),
+          createdAt: data.created_at,
+        };
+      }
+    } catch (err) {
+      supaError = err instanceof Error ? err.message : 'Failed to submit review.';
+    }
+  }
+
+  const saved = apiSaved || supaSaved;
+  if (saved) {
+    return { ok: true, data: saved };
+  }
+  return {
+    ok: false,
+    error: apiError || supaError || 'Could not save review right now. Please try again.',
+  };
 }
 
 export async function deleteReview(reviewId: string): Promise<ActionResult> {

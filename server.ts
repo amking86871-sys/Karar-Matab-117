@@ -1282,7 +1282,7 @@ async function startServer() {
 
   const orderStreamClients = new Set<Response>();
   const broadcastOrderEvent = (
-    eventName: 'order:created' | 'order:updated' | 'product:updated' | 'product:deleted',
+    eventName: 'order:created' | 'order:updated' | 'product:updated' | 'product:deleted' | 'review:created',
     payload: Record<string, unknown>
   ) => {
     const serialized = `event: ${eventName}\ndata: ${JSON.stringify(payload)}\n\n`;
@@ -1519,47 +1519,121 @@ async function startServer() {
     return res.json({ settings: getStoreConfig() });
   });
 
-  app.get('/api/reviews', (req: Request, res: Response) => {
+  const normReviewProdId = (id: string) => id.trim().toLowerCase().replace(/^wc-/, '');
+  const cleanReviewText = (raw: unknown) =>
+    String(raw || '')
+      .replace(/<[^>]+>/g, ' ')
+      .replace(/&amp;/gi, '&')
+      .replace(/&lt;/gi, '<')
+      .replace(/&gt;/gi, '>')
+      .replace(/&quot;/gi, '"')
+      .replace(/&#0?39;|&#8216;|&#8217;|&#x2018;|&#x2019;|&apos;|&lsquo;|&rsquo;/gi, "'")
+      .replace(/&#8220;|&#8221;|&ldquo;|&rdquo;/gi, '"')
+      .replace(/&nbsp;/gi, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+
+  const fetchWooPublicReviews = async () => {
+    const rawUrl = (process.env.WOOCOMMERCE_URL || '').trim().replace(/\/+$/, '');
+    const wcBase =
+      rawUrl && rawUrl.startsWith('https://') && !rawUrl.includes('.vercel.app')
+        ? rawUrl
+        : 'https://illustrious-darkviolet-spoonbill-85.hostingersite.com';
+    const ck = (process.env.WOOCOMMERCE_CONSUMER_KEY || '').trim();
+    const cs = (process.env.WOOCOMMERCE_CONSUMER_SECRET || '').trim();
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 4500);
+    try {
+      let rows: Array<Record<string, unknown>> | null = null;
+      if (ck && cs) {
+        const auth = `Basic ${Buffer.from(`${ck}:${cs}`).toString('base64')}`;
+        const r = await fetch(`${wcBase}/wp-json/wc/v3/products/reviews?per_page=100&status=approved`, {
+          headers: { Authorization: auth, Accept: 'application/json' },
+          signal: controller.signal,
+        });
+        if (r.ok) {
+          const parsed = (await r.json()) as Array<Record<string, unknown>>;
+          if (Array.isArray(parsed)) rows = parsed;
+        }
+      }
+      if (!rows) {
+        const storeRes = await fetch(`${wcBase}/wp-json/wc/store/v1/products/reviews?per_page=100`, {
+          headers: { Accept: 'application/json' },
+          signal: controller.signal,
+        });
+        if (storeRes.ok) {
+          const parsed = (await storeRes.json()) as Array<Record<string, unknown>>;
+          if (Array.isArray(parsed)) rows = parsed;
+        }
+      }
+      if (!rows) return [];
+      return rows.map((row) => ({
+        id: `wc-rev-${row.id}`,
+        productId: `wc-${row.product_id}`,
+        authorName: cleanReviewText(row.reviewer || 'Customer'),
+        rating: Math.min(5, Math.max(1, Number(row.rating) || 5)),
+        comment: cleanReviewText(row.review),
+        verified: Boolean(row.verified ?? true),
+        createdAt: String(row.date_created_gmt || row.date_created || new Date().toISOString()),
+      }));
+    } catch {
+      return [];
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+
+  app.get('/api/reviews', async (req: Request, res: Response) => {
     const productId = typeof req.query.productId === 'string' ? req.query.productId.trim() : '';
-    const rows = productId
-      ? (db
-          .prepare('SELECT * FROM reviews WHERE product_id = ? ORDER BY created_at DESC')
-          .all(productId) as Record<string, unknown>[])
-      : (db.prepare('SELECT * FROM reviews ORDER BY created_at DESC LIMIT 30').all() as Record<
-          string,
-          unknown
-        >[]);
-    return res.json({
-      reviews: rows
-        .map((r) => ({
-          id: String(r.id),
-          productId: String(r.product_id),
-          authorName: String(r.author_name),
-          rating: Number(r.rating),
-          comment: String(r.comment),
-          verified: Boolean(r.verified),
-          createdAt: String(r.created_at),
-        }))
-        .filter((r) => {
-          const emailRe = /[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/;
-          if (emailRe.test(r.authorName) || emailRe.test(r.comment)) return false;
-          if (r.comment.trim().length < 15) return false;
-          return true;
-        }),
-    });
+    const rows = db.prepare('SELECT * FROM reviews ORDER BY created_at DESC LIMIT 200').all() as Record<
+      string,
+      unknown
+    >[];
+    const localReviews = rows.map((r) => ({
+      id: String(r.id),
+      productId: String(r.product_id),
+      authorName: cleanReviewText(r.author_name),
+      rating: Number(r.rating),
+      comment: cleanReviewText(r.comment),
+      verified: Boolean(r.verified),
+      createdAt: String(r.created_at),
+    }));
+
+    const wcReviews = await fetchWooPublicReviews();
+    const emailRe = /[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/;
+    const seen = new Set<string>();
+    const combined = [];
+
+    for (const r of [...localReviews, ...wcReviews]) {
+      if (r.authorName.trim().length < 2 || r.comment.trim().length < 4) continue;
+      if (emailRe.test(r.authorName) || emailRe.test(r.comment)) continue;
+      if (productId && normReviewProdId(r.productId) !== normReviewProdId(productId)) continue;
+      const sig = `${normReviewProdId(r.productId)}::${r.authorName.toLowerCase()}::${r.comment.toLowerCase()}`;
+      if (seen.has(sig)) continue;
+      seen.add(sig);
+      combined.push(r);
+    }
+
+    combined.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+    return res.json({ ok: true, reviews: combined });
   });
 
-  app.post('/api/reviews', (req: Request, res: Response) => {
+  app.post('/api/reviews', async (req: Request, res: Response) => {
     const productId = typeof req.body?.productId === 'string' ? req.body.productId.trim() : '';
-    const authorName = typeof req.body?.authorName === 'string' ? req.body.authorName.trim() : '';
-    const comment = typeof req.body?.comment === 'string' ? req.body.comment.trim() : '';
+    const authorName = cleanReviewText(req.body?.authorName);
+    const comment = cleanReviewText(req.body?.comment);
     const rating = Math.min(5, Math.max(1, Math.round(Number(req.body?.rating) || 5)));
 
-    if (!productId || !authorName || comment.length < 15) {
-      return res.status(400).json({ error: 'Name, product, and a brief helpful review (at least 15 characters) are required.' });
+    if (!productId || authorName.length < 2 || comment.length < 4) {
+      return res.status(400).json({
+        error: 'Please enter your name, select a product, and write a brief feedback message.',
+      });
     }
     if (/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/.test(authorName) || authorName.includes('@')) {
       return res.status(400).json({ error: 'Please enter a display name instead of an email address.' });
+    }
+    if (/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/.test(comment)) {
+      return res.status(400).json({ error: 'Please avoid posting email addresses in public reviews.' });
     }
 
     const review = {
@@ -1576,16 +1650,54 @@ async function startServer() {
       'INSERT INTO reviews (id, product_id, author_name, rating, comment, verified, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)'
     ).run(review.id, review.productId, review.authorName, review.rating, review.comment, 1, review.createdAt);
 
-    const stats = db
-      .prepare('SELECT COUNT(*) as cnt, AVG(rating) as avgRating FROM reviews WHERE product_id = ?')
-      .get(productId) as { cnt: number; avgRating: number };
-    db.prepare('UPDATE products SET rating = ?, review_count = ? WHERE id = ?').run(
-      Number((stats.avgRating || rating).toFixed(1)),
-      Number(stats.cnt || 1),
-      productId
+    const normId = normReviewProdId(productId);
+    const matchingStats = db
+      .prepare('SELECT rating FROM reviews WHERE LOWER(REPLACE(product_id, ?, ?)) = LOWER(?)')
+      .all('wc-', '', normId) as Array<{ rating: number }>;
+    const cnt = matchingStats.length || 1;
+    const avg =
+      matchingStats.length > 0
+        ? matchingStats.reduce((sum, item) => sum + (Number(item.rating) || 5), 0) / cnt
+        : rating;
+
+    db.prepare('UPDATE products SET rating = ?, review_count = ? WHERE id = ? OR id = ?').run(
+      Number(avg.toFixed(1)),
+      cnt,
+      productId,
+      `wc-${normId}`
     );
 
-    return res.status(201).json({ review });
+    // Optional background write-through to WooCommerce REST API when configured
+    const rawUrl = (process.env.WOOCOMMERCE_URL || '').trim().replace(/\/+$/, '');
+    const wcBase =
+      rawUrl && rawUrl.startsWith('https://') && !rawUrl.includes('.vercel.app')
+        ? rawUrl
+        : 'https://illustrious-darkviolet-spoonbill-85.hostingersite.com';
+    const ck = (process.env.WOOCOMMERCE_CONSUMER_KEY || '').trim();
+    const cs = (process.env.WOOCOMMERCE_CONSUMER_SECRET || '').trim();
+    if (ck && cs && /^\d+$/.test(normId)) {
+      const hash = crypto.createHash('sha256').update(`${authorName}-${Date.now()}`).digest('hex').slice(0, 10);
+      fetch(`${wcBase}/wp-json/wc/v3/products/reviews`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Basic ${Buffer.from(`${ck}:${cs}`).toString('base64')}`,
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+        },
+        body: JSON.stringify({
+          product_id: Number(normId),
+          review: comment,
+          reviewer: authorName,
+          reviewer_email: `customer+${hash}@kararmatab.com`,
+          rating,
+          status: 'approved',
+          verified: true,
+        }),
+      }).catch(() => {});
+    }
+
+    broadcastOrderEvent('review:created', { productId, review });
+    return res.status(201).json({ ok: true, review });
   });
 
   app.post('/api/orders', (req: Request, res: Response) => {

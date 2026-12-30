@@ -115,6 +115,12 @@ export function StoreProductCard({
               <span className="ml-1">({reviewCountValue})</span>
             </div>
           )}
+
+          {product.latestReview && (
+            <p className="mt-1 text-[11px] italic text-gray-600 dark:text-gray-300 line-clamp-1">
+              &ldquo;{product.latestReview.comment}&rdquo; — {product.latestReview.authorName}
+            </p>
+          )}
         </button>
 
         {onToggleSave && (

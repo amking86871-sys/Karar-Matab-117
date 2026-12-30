@@ -98,6 +98,7 @@ export function ProductDetailPage({
   onOpenOnlineSend,
   onNotify,
   onReviewAdded,
+  sharedReviews,
 }: {
   product: Product;
   catalog?: Product[];
@@ -134,6 +135,7 @@ export function ProductDetailPage({
   onOpenOnlineSend?: (ctx: OnlineOrderContext) => void;
   onNotify?: (msg: string) => void;
   onReviewAdded?: () => Promise<void> | void;
+  sharedReviews?: ProductReview[];
 }) {
   const galleryImages =
     product.gallery && product.gallery.length > 0 ? product.gallery : [product.image];
@@ -142,7 +144,7 @@ export function ProductDetailPage({
   const [selectedImage, setSelectedImage] = useState(galleryImages[0]);
   const [selectedSize, setSelectedSize] = useState<string>(product.sizes?.[0] || '');
   const [selectedColor, setSelectedColor] = useState<string>(product.colors?.[0] || '');
-  const [infoTab, setInfoTab] = useState<'specs' | 'delivery' | 'returns'>('specs');
+  const [infoTab, setInfoTab] = useState<'specs' | 'delivery' | 'returns' | 'reviews'>('specs');
   const [wcVariations, setWcVariations] = useState<WcProductVariation[]>([]);
   const [wcVariationsLoading, setWcVariationsLoading] = useState(false);
   const [selectedVariationId, setSelectedVariationId] = useState<number | null>(null);
@@ -198,6 +200,33 @@ export function ProductDetailPage({
     };
   }, [product.id]);
 
+  const mergedReviews = useMemo(() => {
+    const norm = (s: string) => String(s || '').trim().toLowerCase().replace(/^wc-/, '');
+    const targetNorm = norm(product.id);
+    const matchingShared = (sharedReviews || []).filter(
+      (r) => isValidPublicReview(r) && norm(r.productId) === targetNorm
+    );
+    const seen = new Set<string>();
+    const combined: ProductReview[] = [];
+    for (const r of [...reviews, ...matchingShared]) {
+      if (!isValidPublicReview(r)) continue;
+      const sig = `${r.authorName.trim().toLowerCase()}::${r.comment.trim().toLowerCase()}`;
+      if (seen.has(sig)) continue;
+      seen.add(sig);
+      combined.push(r);
+    }
+    combined.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+    return combined;
+  }, [reviews, sharedReviews, product.id]);
+
+  const computedRating = useMemo(() => {
+    if (mergedReviews.length > 0) {
+      const avg = mergedReviews.reduce((sum, r) => sum + (Number(r.rating) || 5), 0) / mergedReviews.length;
+      return Number(avg.toFixed(1));
+    }
+    return Number(product.rating) || 0;
+  }, [mergedReviews, product.rating]);
+
   const handleReviewSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const validationErr = validateReviewInput(revAuthor, revComment);
@@ -214,7 +243,7 @@ export function ProductDetailPage({
         comment: revComment.trim(),
       });
       if (!res.ok || !res.data) {
-        onNotify?.(`Error saving review: ${res.error || 'Unknown error'}`);
+        onNotify?.(`Error saving feedback: ${res.error || 'Unknown error'}`);
         return;
       }
       setReviews((prev) => [res.data!, ...prev]);
@@ -222,7 +251,7 @@ export function ProductDetailPage({
       setRevComment('');
       setRevRating(5);
       await onReviewAdded?.();
-      onNotify?.('Thank you! Your verified review has been saved to Supabase.');
+      onNotify?.('Thank you! Your feedback is now live for all visitors.');
     } finally {
       setRevSubmitting(false);
     }
@@ -467,14 +496,30 @@ export function ProductDetailPage({
 
             <div className="flex flex-wrap items-center gap-2 text-xs text-gray-600 dark:text-gray-300">
               <div className="flex items-center gap-0.5 text-[#f59e0b]">
-                {[0, 1, 2, 3, 4].map((i) => (
-                  <Star key={i} className="w-3.5 h-3.5 fill-current" />
+                {[1, 2, 3, 4, 5].map((n) => (
+                  <Star
+                    key={n}
+                    className={`w-3.5 h-3.5 ${
+                      computedRating === 0 || n <= Math.round(computedRating)
+                        ? 'fill-current'
+                        : 'text-gray-300 dark:text-emerald-800'
+                    }`}
+                  />
                 ))}
               </div>
               <span className="font-semibold text-gray-800 dark:text-white tabular-nums">
-                {(product.rating || 4.8).toFixed(1)}
+                {(computedRating || 4.8).toFixed(1)}
               </span>
-              <span className="text-gray-400">({reviews.length || product.reviewCount || 0} reviews)</span>
+              <button
+                type="button"
+                onClick={() => {
+                  setInfoTab('reviews');
+                  document.getElementById('product-customer-reviews')?.scrollIntoView({ behavior: 'smooth' });
+                }}
+                className="text-gray-500 hover:text-[#074d1b] dark:text-gray-400 dark:hover:text-[#facc15] underline-offset-2 hover:underline cursor-pointer"
+              >
+                ({mergedReviews.length || product.reviewCount || 0} reviews)
+              </button>
               <span aria-hidden="true">·</span>
               <span
                 className={`font-bold ${
@@ -741,13 +786,14 @@ export function ProductDetailPage({
           </motion.div>
         </div>
 
-        {/* Product Specifications, Delivery Info & Return Policy Tabs */}
+        {/* Product Specifications, Delivery Info, Return Policy & Customer Feedback Tabs */}
         <div className="mt-10 rounded-2xl border border-gray-200 dark:border-emerald-900/70 bg-[#fafafa] dark:bg-[#112118] overflow-hidden">
-          <div className="flex border-b border-gray-200 dark:border-emerald-900/70 bg-white dark:bg-[#0e1b14]">
+          <div className="flex flex-wrap border-b border-gray-200 dark:border-emerald-900/70 bg-white dark:bg-[#0e1b14]">
             {[
               { id: 'specs' as const, label: 'Specifications & Purity' },
               { id: 'delivery' as const, label: 'Delivery Information' },
               { id: 'returns' as const, label: 'Return & Replacement Policy' },
+              { id: 'reviews' as const, label: `Customer Feedback (${mergedReviews.length})` },
             ].map((tab) => (
               <button
                 key={tab.id}
@@ -814,27 +860,86 @@ export function ProductDetailPage({
                 </p>
               </div>
             )}
+
+            {infoTab === 'reviews' && (
+              <div className="space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="font-bold text-[#054223] dark:text-emerald-300">
+                    Public Customer Feedback for {product.name} ({mergedReviews.length})
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      document.getElementById('product-review-form')?.scrollIntoView({ behavior: 'smooth' })
+                    }
+                    className="px-3 py-1.5 rounded-lg bg-[#074d1b] hover:bg-[#053b14] text-white text-xs font-bold cursor-pointer"
+                  >
+                    + Add Your Feedback
+                  </button>
+                </div>
+                {mergedReviews.length === 0 ? (
+                  <div className="p-4 rounded-xl bg-white dark:bg-[#0b1610] border border-gray-200 dark:border-emerald-900/60 text-xs text-gray-600 dark:text-gray-300">
+                    No feedback yet for {product.name}. Use the review form below to share your experience with everyone!
+                  </div>
+                ) : (
+                  <div className="grid sm:grid-cols-2 gap-3">
+                    {mergedReviews.map((rev) => (
+                      <div
+                        key={`tab-${rev.id}`}
+                        className="p-3.5 rounded-xl bg-white dark:bg-[#0b1610] border border-gray-200 dark:border-emerald-900/60 space-y-1.5"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-bold text-gray-900 dark:text-white">
+                            {rev.authorName}
+                          </span>
+                          <div className="flex items-center gap-0.5 text-[#f59e0b]">
+                            {[1, 2, 3, 4, 5].map((n) => (
+                              <Star
+                                key={n}
+                                className={`w-3 h-3 ${
+                                  n <= rev.rating ? 'fill-current' : 'text-gray-300 dark:text-emerald-800'
+                                }`}
+                              />
+                            ))}
+                          </div>
+                        </div>
+                        <p className="text-xs text-gray-700 dark:text-gray-300 leading-relaxed">
+                          &ldquo;{rev.comment}&rdquo;
+                        </p>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         </div>
 
         {/* Customer Reviews & Write a Review */}
-        <div className="mt-10 grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        <div id="product-customer-reviews" className="mt-10 grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
           <div className="lg:col-span-7 space-y-3">
             <h2 className="font-display text-lg font-extrabold text-[#054223] dark:text-white">
-              Verified Customer Reviews ({reviews.length})
+              Verified Customer Feedback ({mergedReviews.length})
             </h2>
-            {reviews.length === 0 ? (
+            {mergedReviews.length === 0 ? (
               <div className="p-5 rounded-xl bg-[#fafafa] dark:bg-[#13241b] border border-gray-200 dark:border-emerald-900 text-xs text-gray-600 dark:text-gray-300">
-                Be the first verified customer to review {product.name}.
+                Be the first verified customer to share feedback on {product.name}. Your feedback will appear here for everyone visiting the site.
               </div>
             ) : (
-              reviews.map((rev) => (
+              mergedReviews.map((rev) => (
                 <div
                   key={rev.id}
                   className="p-4 rounded-xl bg-white dark:bg-[#13241b] border border-gray-200 dark:border-emerald-900/70 space-y-1.5"
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-bold text-gray-900 dark:text-white">{rev.authorName}</span>
+                    <div className="flex items-center gap-2">
+                      <span className="text-xs font-bold text-gray-900 dark:text-white">{rev.authorName}</span>
+                      {rev.verified && (
+                        <span className="text-[10px] font-bold text-[#074d1b] dark:text-emerald-300 bg-[#eef8eb] dark:bg-emerald-950 px-2 py-0.5 rounded-full">
+                          Verified Customer
+                        </span>
+                      )}
+                    </div>
                     <div className="flex items-center gap-0.5 text-[#f59e0b]">
                       {[...Array(rev.rating)].map((_, i) => (
                         <Star key={i} className="w-3.5 h-3.5 fill-current" />
@@ -848,6 +953,7 @@ export function ProductDetailPage({
           </div>
 
           <form
+            id="product-review-form"
             onSubmit={handleReviewSubmit}
             className="lg:col-span-5 p-5 rounded-2xl bg-[#f4fbf1] dark:bg-[#13241b] border border-[#c7e8bd] dark:border-emerald-900 space-y-3"
           >

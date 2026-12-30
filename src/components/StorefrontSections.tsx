@@ -294,10 +294,10 @@ export function ProductShowcaseSection({
         </div>
 
         <StaggerGrid
-          className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3.5 sm:gap-4"
+          className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 sm:gap-3.5"
           stagger={0.05}
         >
-          {products.slice(0, 4).map((product) => (
+          {products.slice(0, 5).map((product) => (
             <StaggerItem key={`${id}-${product.id}`} className="h-full">
               <StoreProductCard
                 product={product}
