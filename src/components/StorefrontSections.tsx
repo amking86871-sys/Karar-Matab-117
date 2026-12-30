@@ -4,19 +4,16 @@ import {
   AlertCircle,
   ArrowRight,
   Award,
-  Check,
   ChevronLeft,
   ChevronRight,
   Clock,
   Flame,
-  Heart,
   HeartHandshake,
   Instagram,
   Loader2,
   MessageSquarePlus,
   Quote,
   ShieldCheck,
-  ShoppingBag,
   ShoppingCart,
   Sparkles,
   Star,
@@ -43,8 +40,6 @@ import {
   EASE_PREMIUM,
   EASE_ZOOM_OUT,
   MaskedTextReveal,
-  PRODUCT_ZOOM_OUT_DURATION,
-  ProductZoomOutBlock,
   ScrollRevealSection,
   StaggerGrid,
   StaggerItem,
@@ -52,6 +47,7 @@ import {
 } from './MotionPrimitives';
 import type { FlightSourceRect } from './FlyingProductOverlay';
 import { SendAnimatedButton } from './SendAnimatedButton';
+import { StoreProductCard } from './StoreProductCard';
 
 /* -------------------------------------------------------------------------- */
 /*                          LIVE FLASH SALE COUNTDOWN                         */
@@ -251,306 +247,72 @@ export function ProductShowcaseSection({
   onToggleSave?: (p: Product, sourceRect?: FlightSourceRect) => void;
 }) {
   const prefersReduced = useReducedMotion();
-  const isRtl = lang === 'ur';
+  void lang;
   if (products.length === 0) return null;
 
   return (
-    <section
+    <ScrollRevealSection
       id={id}
-      className={`${bgClass} scroll-mt-20 overflow-x-clip py-12 sm:py-16 lg:py-20 border-b border-gray-100 dark:border-emerald-950/60`}
+      className={`${bgClass} scroll-mt-20 py-7 sm:py-8 border-b border-gray-100 dark:border-emerald-950/60`}
     >
-      <div className="max-w-[1120px] mx-auto px-4 sm:px-6 lg:px-8">
-        <div className="flex flex-col items-center text-center mb-10 sm:mb-14">
-          <div className="flex items-center justify-center gap-3 sm:gap-5 w-full">
-            <motion.div
-              aria-hidden="true"
-              initial={prefersReduced ? false : { scaleX: 0, opacity: 0 }}
-              whileInView={{ scaleX: 1, opacity: 1 }}
-              viewport={{ once: true, amount: 'some' }}
-              transition={{ duration: prefersReduced ? 0 : 0.6, ease: EASE_PREMIUM }}
-              style={{ originX: 1 }}
-              className="relative flex-1 min-w-[28px] max-w-[180px] h-[2px] rounded-full overflow-hidden bg-gradient-to-r from-transparent via-[#74b66c] to-[#074d1b] dark:to-[#dcb555]"
-            >
-              <span className="heading-line-glow heading-line-glow-left" />
-            </motion.div>
+      <div className="max-w-[980px] mx-auto px-4">
+        <div className="flex items-center justify-center gap-3 sm:gap-4 mb-5">
+          <motion.div
+            aria-hidden="true"
+            initial={prefersReduced ? false : { scaleX: 0, opacity: 0 }}
+            whileInView={{ scaleX: 1, opacity: 1 }}
+            viewport={{ once: true, amount: 'some' }}
+            transition={{ duration: prefersReduced ? 0 : 0.6, ease: EASE_PREMIUM }}
+            style={{ originX: 1 }}
+            className="relative flex-1 min-w-[28px] max-w-[160px] h-[2px] rounded-full overflow-hidden bg-gradient-to-r from-transparent via-[#74b66c] to-[#074d1b] dark:to-[#dcb555]"
+          >
+            <span className="heading-line-glow heading-line-glow-left" />
+          </motion.div>
 
-            <div className="flex flex-wrap items-center justify-center gap-2.5 text-center max-w-[76%] sm:max-w-none">
-              {badgeText && (
-                <span className="px-3 py-1 rounded-md bg-[#074d1b] text-[#facc15] text-[11.5px] font-extrabold uppercase tracking-wider shadow-xs">
-                  {badgeText}
-                </span>
-              )}
-              <h2 className="font-display font-extrabold text-[24px] sm:text-[30px] lg:text-[34px] tracking-tight text-gray-900 dark:text-gray-100 leading-tight">
-                <MaskedTextReveal>{title}</MaskedTextReveal>
-              </h2>
-            </div>
-
-            <motion.div
-              aria-hidden="true"
-              initial={prefersReduced ? false : { scaleX: 0, opacity: 0 }}
-              whileInView={{ scaleX: 1, opacity: 1 }}
-              viewport={{ once: true, amount: 'some' }}
-              transition={{ duration: prefersReduced ? 0 : 0.6, ease: EASE_PREMIUM }}
-              style={{ originX: 0 }}
-              className="relative flex-1 min-w-[28px] max-w-[180px] h-[2px] rounded-full overflow-hidden bg-gradient-to-l from-transparent via-[#74b66c] to-[#074d1b] dark:to-[#dcb555]"
-            >
-              <span className="heading-line-glow heading-line-glow-right" />
-            </motion.div>
+          <div className="flex flex-wrap items-center justify-center gap-2 text-center max-w-[76%] sm:max-w-none">
+            {badgeText && (
+              <span className="px-2.5 py-0.5 rounded-md bg-[#074d1b] text-[#facc15] text-[10.5px] font-extrabold uppercase tracking-wider shadow-xs">
+                {badgeText}
+              </span>
+            )}
+            <h2 className="font-display font-extrabold text-[19px] sm:text-[22px] tracking-tight text-gray-900 dark:text-gray-100 leading-tight">
+              <MaskedTextReveal>{title}</MaskedTextReveal>
+            </h2>
           </div>
+
+          <motion.div
+            aria-hidden="true"
+            initial={prefersReduced ? false : { scaleX: 0, opacity: 0 }}
+            whileInView={{ scaleX: 1, opacity: 1 }}
+            viewport={{ once: true, amount: 'some' }}
+            transition={{ duration: prefersReduced ? 0 : 0.6, ease: EASE_PREMIUM }}
+            style={{ originX: 0 }}
+            className="relative flex-1 min-w-[28px] max-w-[160px] h-[2px] rounded-full overflow-hidden bg-gradient-to-l from-transparent via-[#74b66c] to-[#074d1b] dark:to-[#dcb555]"
+          >
+            <span className="heading-line-glow heading-line-glow-right" />
+          </motion.div>
         </div>
 
-        <div className="space-y-10 sm:space-y-14 lg:space-y-16">
-          {products.slice(0, 4).map((product, idx) => {
-            const reverseDesktop = idx % 2 === 1;
-            const discountPct =
-              product.originalPrice && product.originalPrice > product.price
-                ? Math.round(((product.originalPrice - product.price) / product.originalPrice) * 100)
-                : 0;
-            const isOutOfStock =
-              product.wcInStock === false ||
-              product.wcIsPurchasable === false ||
-              (typeof product.stock === 'number' && product.stock <= 0);
-            const isVariable = product.productType === 'variable' && Boolean(product.wcProductId);
-            const isSaved = savedProductIds.includes(product.id);
-            const badgeLabel = isOutOfStock
-              ? 'Out of Stock'
-              : discountPct > 0
-              ? `${discountPct}% OFF`
-              : product.badge || '';
-            const descriptionText = (product.shortDescription || product.description || '').trim();
-            const benefits = Array.isArray(product.benefits) ? product.benefits.slice(0, 3) : [];
-            const rowDelay = Math.min(idx * 0.08, 0.24);
-
-            return (
-              <ProductZoomOutBlock
-                key={`${id}-${product.id}`}
-                delay={rowDelay}
-                className="w-full"
-              >
-                <article
-                  data-product-card="true"
-                  className="group relative rounded-3xl bg-white dark:bg-[#0D2112] border border-emerald-900/10 dark:border-emerald-900/60 shadow-[0_14px_40px_rgba(3,63,18,0.08)] dark:shadow-[0_16px_44px_rgba(0,0,0,0.35)] overflow-hidden p-5 sm:p-8 lg:p-10 transition-shadow duration-300 hover:shadow-[0_20px_52px_rgba(3,63,18,0.13)]"
-                >
-                  <div className="grid grid-cols-1 lg:grid-cols-12 gap-7 sm:gap-9 lg:gap-12 items-center">
-                    {/* Visual Column */}
-                    <div
-                      className={`lg:col-span-6 ${
-                        reverseDesktop ? 'lg:order-2' : 'lg:order-1'
-                      }`}
-                    >
-                      <div className="relative rounded-2xl bg-gradient-to-br from-[#f3f8f2] via-[#eef6ec] to-[#f8faf7] dark:from-[#122a1b] dark:via-[#163120] dark:to-[#0f2216] border border-emerald-900/8 dark:border-emerald-800/50 p-6 sm:p-8 flex items-center justify-center min-h-[260px] sm:min-h-[320px] lg:min-h-[360px]">
-                        {badgeLabel && (
-                          <span
-                            className={`absolute top-4 left-4 z-10 rounded-lg text-white text-[11px] sm:text-[12px] font-extrabold uppercase tracking-wide px-3 py-1.5 leading-none shadow-sm ${
-                              isOutOfStock ? 'bg-gray-700' : 'bg-[#c93b3b]'
-                            }`}
-                          >
-                            {badgeLabel}
-                          </span>
-                        )}
-
-                        {onToggleSave && (
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              const imgEl =
-                                e.currentTarget.closest('[data-product-card]')?.querySelector('img') ||
-                                e.currentTarget;
-                              const r = imgEl.getBoundingClientRect();
-                              onToggleSave(product, {
-                                left: r.left,
-                                top: r.top,
-                                width: r.width,
-                                height: r.height,
-                              });
-                            }}
-                            aria-label={isSaved ? 'Remove from wishlist' : 'Add to wishlist'}
-                            className={`absolute top-4 right-4 z-10 w-10 h-10 rounded-full flex items-center justify-center cursor-pointer shadow-sm transition-colors ${
-                              isSaved
-                                ? 'bg-[#074d1b] text-[#facc15]'
-                                : 'bg-white/95 dark:bg-[#0D2112]/90 text-gray-500 dark:text-emerald-200 hover:text-[#074d1b]'
-                            }`}
-                          >
-                            <Heart className={`w-4.5 h-4.5 ${isSaved ? 'fill-current' : ''}`} />
-                          </button>
-                        )}
-
-                        <button
-                          type="button"
-                          onClick={() => onOpenProduct(product)}
-                          aria-label={`View ${product.name}`}
-                          className="w-full h-full flex items-center justify-center cursor-pointer"
-                        >
-                          <img
-                            src={product.image}
-                            alt={product.name}
-                            loading="lazy"
-                            className={`w-[86%] max-w-[330px] h-[220px] sm:h-[268px] lg:h-[300px] object-contain object-center mix-blend-multiply dark:mix-blend-normal transition-transform duration-500 ease-out group-hover:scale-[1.04] ${
-                              isOutOfStock ? 'opacity-60 grayscale-[35%]' : ''
-                            }`}
-                          />
-                        </button>
-                      </div>
-                    </div>
-
-                    {/* Details Column */}
-                    <div
-                      className={`lg:col-span-6 flex flex-col justify-center ${
-                        reverseDesktop ? 'lg:order-1' : 'lg:order-2'
-                      } ${isRtl ? 'text-right' : 'text-left'}`}
-                    >
-                      <motion.div
-                        initial={prefersReduced ? false : { opacity: 0, y: 14 }}
-                        whileInView={{ opacity: 1, y: 0 }}
-                        viewport={{ once: true, amount: 'some' }}
-                        transition={{
-                          duration: prefersReduced ? 0 : Math.min(0.75, PRODUCT_ZOOM_OUT_DURATION * 0.75),
-                          delay: prefersReduced ? 0 : rowDelay + 0.14,
-                          ease: EASE_ZOOM_OUT,
-                        }}
-                        className="space-y-4 sm:space-y-5"
-                      >
-                        <div className="flex flex-wrap items-center gap-3">
-                          <span className="text-[12px] font-extrabold uppercase tracking-[0.12em] text-[#074d1b] dark:text-[#4ade80]">
-                            {product.category || product.brand || 'Karar Matab'}
-                          </span>
-                          {(product.reviewCount ?? 0) > 0 && (
-                            <span className="inline-flex items-center gap-1 text-[12.5px] tabular-nums text-gray-700 dark:text-gray-200 font-semibold">
-                              <Star className="w-3.5 h-3.5 fill-[#d4a017] text-[#d4a017]" />
-                              <span>{(product.rating || 4.8).toFixed(1)}</span>
-                              <span className="text-gray-400 dark:text-gray-400">
-                                ({product.reviewCount})
-                              </span>
-                            </span>
-                          )}
-                        </div>
-
-                        <button
-                          type="button"
-                          onClick={() => onOpenProduct(product)}
-                          className="text-left cursor-pointer block w-full"
-                        >
-                          <h3 className="font-display font-extrabold text-[23px] sm:text-[27px] lg:text-[31px] text-[#142314] dark:text-white leading-[1.18] tracking-tight hover:text-[#074d1b] dark:hover:text-[#facc15] transition-colors">
-                            {product.name}
-                          </h3>
-                        </button>
-
-                        {descriptionText && (
-                          <p className="text-[14.5px] sm:text-[15.5px] text-gray-600 dark:text-emerald-100/80 leading-relaxed line-clamp-3 max-w-[54ch]">
-                            {descriptionText}
-                          </p>
-                        )}
-
-                        {benefits.length > 0 && (
-                          <ul className="space-y-2 pt-0.5">
-                            {benefits.map((benefit, bIdx) => (
-                              <li
-                                key={`${product.id}-b-${bIdx}`}
-                                className="flex items-start gap-2.5 text-[13.5px] sm:text-[14px] text-gray-700 dark:text-emerald-100/90"
-                              >
-                                <span className="w-5 h-5 rounded-full bg-[#eef8eb] dark:bg-[#13331f] text-[#074d1b] dark:text-[#4ade80] flex items-center justify-center shrink-0 mt-0.5">
-                                  <Check className="w-3 h-3 stroke-[3]" />
-                                </span>
-                                <span>{benefit}</span>
-                              </li>
-                            ))}
-                          </ul>
-                        )}
-
-                        <div className="pt-2 flex flex-wrap items-baseline gap-3 tabular-nums">
-                          <span className="font-display font-extrabold text-[26px] sm:text-[30px] text-[#033F12] dark:text-emerald-300 leading-none">
-                            {formatStorePrice(product.price, currency)}
-                          </span>
-                          {product.originalPrice && product.originalPrice > product.price && (
-                            <span className="text-[16px] sm:text-[17px] text-gray-400 line-through">
-                              {formatStorePrice(product.originalPrice, currency)}
-                            </span>
-                          )}
-                        </div>
-
-                        <div className="pt-2 flex flex-wrap items-center gap-3">
-                          <button
-                            type="button"
-                            disabled={isOutOfStock}
-                            onClick={(e) => {
-                              if (isOutOfStock) return;
-                              if (isVariable) {
-                                onOpenProduct(product);
-                                return;
-                              }
-                              const imgEl =
-                                e.currentTarget.closest('[data-product-card]')?.querySelector('img') ||
-                                e.currentTarget;
-                              const r = imgEl.getBoundingClientRect();
-                              onAddToCart(product, {
-                                left: r.left,
-                                top: r.top,
-                                width: r.width,
-                                height: r.height,
-                              });
-                            }}
-                            className={`btn-sheen rounded-xl text-white font-bold inline-flex items-center justify-center gap-2 px-6 py-3.5 text-[14.5px] sm:text-[15px] shadow-sm transition-colors ${
-                              isOutOfStock
-                                ? 'bg-gray-400 cursor-not-allowed opacity-75'
-                                : 'bg-[#033F12] hover:bg-[#074d1b] cursor-pointer'
-                            }`}
-                          >
-                            <ShoppingBag
-                              className={`w-4.5 h-4.5 ${isOutOfStock ? 'text-white' : 'text-[#FCE014]'}`}
-                            />
-                            <span>
-                              {isOutOfStock
-                                ? 'Out of Stock'
-                                : isVariable
-                                ? 'Select Options'
-                                : 'Add to Cart'}
-                            </span>
-                          </button>
-
-                          <button
-                            type="button"
-                            disabled={isOutOfStock}
-                            onClick={() => {
-                              if (isOutOfStock) return;
-                              if (isVariable) {
-                                onOpenProduct(product);
-                                return;
-                              }
-                              if (onBuyNow) {
-                                onBuyNow(product);
-                              } else {
-                                onOpenProduct(product);
-                              }
-                            }}
-                            className={`rounded-xl font-extrabold px-6 py-3.5 text-[14.5px] sm:text-[15px] transition-colors shadow-xs ${
-                              isOutOfStock
-                                ? 'bg-gray-200 text-gray-500 cursor-not-allowed'
-                                : 'bg-[#FCE014] hover:bg-[#f0d30e] text-[#142314] cursor-pointer'
-                            }`}
-                          >
-                            {isVariable ? 'View Product' : 'Buy Now'}
-                          </button>
-
-                          <button
-                            type="button"
-                            onClick={() => onOpenProduct(product)}
-                            className="inline-flex items-center gap-1.5 text-[14px] font-bold text-[#074d1b] dark:text-[#facc15] hover:underline px-2 py-2 cursor-pointer"
-                          >
-                            <span>View Details</span>
-                            <ArrowRight className="w-4 h-4" />
-                          </button>
-                        </div>
-                      </motion.div>
-                    </div>
-                  </div>
-                </article>
-              </ProductZoomOutBlock>
-            );
-          })}
-        </div>
+        <StaggerGrid
+          className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3.5 sm:gap-4"
+          stagger={0.05}
+        >
+          {products.slice(0, 4).map((product) => (
+            <StaggerItem key={`${id}-${product.id}`} className="h-full">
+              <StoreProductCard
+                product={product}
+                currency={currency}
+                isSaved={savedProductIds.includes(product.id)}
+                onOpenProduct={onOpenProduct}
+                onAddToCart={onAddToCart}
+                onBuyNow={onBuyNow ? (p) => onBuyNow(p) : undefined}
+                onToggleSave={onToggleSave}
+              />
+            </StaggerItem>
+          ))}
+        </StaggerGrid>
       </div>
-    </section>
+    </ScrollRevealSection>
   );
 }
 

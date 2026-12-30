@@ -95,7 +95,6 @@ import {
   GlobalSweepLine,
   MaskedTextReveal,
   PageLoadCurtain,
-  ProductZoomOutBlock,
   ScrollRevealSection,
   StaggerGrid,
   StaggerItem,
@@ -1832,7 +1831,12 @@ export default function App() {
     ]);
     const assigned = new Set<string>(dealUsed);
 
-    const pickDistinct = (primary: Product[], fallback: Product[], maxCount = 4): Product[] => {
+    const pickDistinct = (
+      primary: Product[],
+      fallback: Product[],
+      maxCount = 4,
+      allowBackfill = false
+    ): Product[] => {
       const picked: Product[] = [];
       for (const p of primary) {
         if (picked.length >= maxCount) break;
@@ -1848,20 +1852,9 @@ export default function App() {
           assigned.add(p.id);
         }
       }
-      // Graceful backfill only when the catalog itself is smaller than the sections
-      if (picked.length === 0) {
-        for (const p of primary) {
-          if (picked.length >= maxCount) break;
-          if (!picked.some((x) => x.id === p.id)) picked.push(p);
-        }
-      }
-      if (picked.length === 0) {
-        for (const p of fallback) {
-          if (picked.length >= maxCount) break;
-          if (!picked.some((x) => x.id === p.id)) picked.push(p);
-        }
-      }
-      if (picked.length === 0) {
+      // Show live catalog products in Featured even when the store only has a few items,
+      // without repeating the exact same products across New Arrivals / Trending / Recommended.
+      if (allowBackfill && picked.length === 0) {
         for (const p of catalog) {
           if (picked.length >= maxCount) break;
           if (!picked.some((x) => x.id === p.id)) picked.push(p);
@@ -1876,7 +1869,8 @@ export default function App() {
     const featured = pickDistinct(
       catalog.filter((p) => p.isFeatured),
       nonBestCatalog,
-      4
+      4,
+      true
     );
     const newArrivals = pickDistinct(
       catalog.filter((p) => p.isNewArrival),
@@ -4655,19 +4649,15 @@ export default function App() {
 
       {/* 10. BESTSELLING HERBAL PRODUCTS & FLASH OFFERS */}
       {storeConfig.sections.flashGrid && (
-      <section id="flash-offers-grid" className="bg-[#fdf4d1] dark:bg-[#142318] overflow-x-clip py-12 sm:py-16">
-        <div className="max-w-[1120px] mx-auto px-4 sm:px-6 lg:px-8">
-          <h2 className="section-heading-lines font-display font-bold text-[24px] sm:text-[28px] text-gray-900 dark:text-white text-center mb-8 sm:mb-10">
+      <ScrollRevealSection id="flash-offers-grid" className="bg-[#fdf4d1] dark:bg-[#142318] py-7 sm:py-8">
+        <div className="max-w-[980px] mx-auto px-4">
+          <h2 className="section-heading-lines font-display font-bold text-[20px] sm:text-[22px] text-gray-900 dark:text-white text-center mb-5">
             <MaskedTextReveal>{t.bestSellingTitle}</MaskedTextReveal>
           </h2>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6 sm:gap-8">
-            {flashOfferProducts.map((product, idx) => (
-              <ProductZoomOutBlock
-                key={product.id}
-                delay={Math.min((idx % 3) * 0.08, 0.24)}
-                className="h-full"
-              >
+          <StaggerGrid className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3.5 sm:gap-4" stagger={0.05}>
+            {flashOfferProducts.map((product) => (
+              <StaggerItem key={product.id} className="h-full">
                 <StoreProductCard
                   product={product}
                   currency={storeConfig.currency}
@@ -4677,11 +4667,11 @@ export default function App() {
                   onBuyNow={(p) => handleBuyNow(p, 1)}
                   onToggleSave={handleToggleSaveProduct}
                 />
-              </ProductZoomOutBlock>
+              </StaggerItem>
             ))}
-          </div>
+          </StaggerGrid>
         </div>
-      </section>
+      </ScrollRevealSection>
       )}
 
       {/* RECOMMENDED PRODUCTS */}
