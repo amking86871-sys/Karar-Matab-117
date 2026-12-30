@@ -785,12 +785,29 @@ export default function App() {
       if (wcRes.ok) {
         wcStoreActiveRef.current = true;
         setWcActive(true);
-        setCatalog(wcRes.products);
-        // Hydrate live product deep links (e.g. #product/wc-13) once WooCommerce products arrive
+        // Keep the full original Karar Matab storefront catalog AND merge all live WooCommerce products
+        // so every kararmatab370.vercel.app section stays populated alongside WooCommerce items.
+        const wcKeys = new Set<string>();
+        for (const p of wcRes.products) {
+          wcKeys.add(p.id);
+          if (p.slug) wcKeys.add(`slug:${p.slug.toLowerCase()}`);
+          if (p.name) wcKeys.add(`name:${p.name.trim().toLowerCase()}`);
+        }
+        const mergedCatalog: Product[] = [
+          ...ALL_PRODUCTS.filter(
+            (p) =>
+              !wcKeys.has(p.id) &&
+              !(p.slug && wcKeys.has(`slug:${p.slug.toLowerCase()}`)) &&
+              !(p.name && wcKeys.has(`name:${p.name.trim().toLowerCase()}`))
+          ),
+          ...wcRes.products,
+        ];
+        setCatalog(mergedCatalog);
+        // Hydrate live product deep links (e.g. #product/wc-13) once catalog arrives
         const hash = window.location.hash;
         if (hash.startsWith('#product/')) {
           const targetId = decodeURIComponent(hash.replace('#product/', ''));
-          const matched = wcRes.products.find((p) => p.id === targetId);
+          const matched = mergedCatalog.find((p) => p.id === targetId);
           if (matched) setActiveProductPage(matched);
         }
         // Hydrate live WooCommerce cart session (totals, shipping rates, enabled gateways)
@@ -859,7 +876,12 @@ export default function App() {
     try {
       const wcCats = await fetchWcStoreCategories();
       if (wcCats.ok) {
-        setLiveCategories(wcCats.categories);
+        const baseNames = new Set(HEALTH_CATEGORIES.map((c) => c.name.trim().toLowerCase()));
+        const extraWcCats = wcCats.categories.filter((c) => {
+          const n = c.name.trim().toLowerCase();
+          return n.length > 0 && n !== 'uncategorized' && !baseNames.has(n);
+        });
+        setLiveCategories([...HEALTH_CATEGORIES, ...extraWcCats]);
         return;
       }
       if (!wcCats.notConfigured) return;
