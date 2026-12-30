@@ -233,7 +233,7 @@ export function CreditCardPaymentModal({
                   <LivePackageTrackerCard
                     orderId={confirmedOrder.orderId}
                     productTitle={confirmedOrder.items[0]?.name || 'Karar Herbal Care Pack'}
-                    productImage={confirmedOrder.items[0]?.image || '/src/assets/images/logo_leaf_hd_1798270171724.jpg'}
+                    productImage={confirmedOrder.items[0]?.image || '/assets/aistudio/6e2ae29e-fa1a-4cb9-b228-ae8edc3fa0e3_f3d29f58.png'}
                     liveStage={1}
                     recipientName={confirmedOrder.customerName}
                     city={confirmedOrder.address}
@@ -288,7 +288,7 @@ export function CreditCardPaymentModal({
                     <div className="flex items-center justify-between relative z-10">
                       <div className="flex items-center gap-1.5">
                         <img
-                          src="/src/assets/images/logo_leaf_hd_1798270171724.jpg"
+                          src="/assets/aistudio/6e2ae29e-fa1a-4cb9-b228-ae8edc3fa0e3_f3d29f58.png"
                           alt="Karar Matab"
                           className="w-5 h-5 object-contain brightness-200"
                         />

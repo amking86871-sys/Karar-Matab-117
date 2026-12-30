@@ -1154,7 +1154,7 @@ export function CartDrawer({
                         ? `${liveCompletedOrder.items[0].name}${liveCompletedOrder.items.length > 1 ? ` + ${liveCompletedOrder.items.length - 1} more` : ''}`
                         : `Order #${liveCompletedOrder.orderId}`
                     }
-                    productImage={liveCompletedOrder.items?.[0]?.image || '/src/assets/images/logo_leaf_hd_1798270171724.jpg'}
+                    productImage={liveCompletedOrder.items?.[0]?.image || '/assets/aistudio/6e2ae29e-fa1a-4cb9-b228-ae8edc3fa0e3_f3d29f58.png'}
                     liveStage={liveStage}
                     isAwaitingAdmin={isLocked}
                     isCancelled={liveCompletedOrder.status === 'Cancelled'}
@@ -3366,7 +3366,7 @@ export function UtilityModal({
                   orderId={matchedOrder.orderId}
                   brandLabel="Karar Matab"
                   productTitle={matchedOrder.items?.[0]?.name || `Order #${matchedOrder.orderId}`}
-                  productImage={matchedOrder.items?.[0]?.image || '/src/assets/images/logo_leaf_hd_1798270171724.jpg'}
+                  productImage={matchedOrder.items?.[0]?.image || '/assets/aistudio/6e2ae29e-fa1a-4cb9-b228-ae8edc3fa0e3_f3d29f58.png'}
                   liveStage={
                     matchedOrder.status === 'Delivered'
                       ? 3

@@ -469,7 +469,7 @@ export function SearchScanGlobeOverlay({
             <div className="relative w-20 h-20 sm:w-24 sm:h-24 rounded-full p-[2.5px] bg-gradient-to-b from-sky-300 via-cyan-400 to-emerald-500 shadow-[0_0_34px_rgba(56,189,248,0.65)]">
               <div className="relative w-full h-full rounded-full bg-white flex items-center justify-center p-3 overflow-hidden">
                 <img
-                  src="/src/assets/images/logo_leaf_hd_1798270171724.jpg"
+                  src="/assets/aistudio/6e2ae29e-fa1a-4cb9-b228-ae8edc3fa0e3_f3d29f58.png"
                   alt="Karar Matab Logo"
                   className="w-full h-full object-contain mix-blend-multiply drop-shadow-[0_3px_10px_rgba(7,77,27,0.35)]"
                 />

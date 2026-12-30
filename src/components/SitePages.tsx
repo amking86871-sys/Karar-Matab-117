@@ -1341,7 +1341,7 @@ export function SitePages({
                           ? `${matched.items[0].name}${matched.items.length > 1 ? ` + ${matched.items.length - 1} more` : ''}`
                           : `Herbal Order #${matched.orderId}`
                       }
-                      productImage={matched.items?.[0]?.image || catalog[0]?.image || '/src/assets/images/logo_leaf_hd_1798270171724.jpg'}
+                      productImage={matched.items?.[0]?.image || catalog[0]?.image || '/assets/aistudio/6e2ae29e-fa1a-4cb9-b228-ae8edc3fa0e3_f3d29f58.png'}
                       updatedLabel={
                         matched.updatedAt
                           ? `Updated ${new Date(matched.updatedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
@@ -1458,7 +1458,7 @@ export function SitePages({
                       orderId="KM-3497"
                       brandLabel="Karar Matab"
                       productTitle={catalog[0]?.name || 'Pure Shilajit Resin, 30g'}
-                      productImage={catalog[0]?.image || '/src/assets/images/logo_leaf_hd_1798270171724.jpg'}
+                      productImage={catalog[0]?.image || '/assets/aistudio/6e2ae29e-fa1a-4cb9-b228-ae8edc3fa0e3_f3d29f58.png'}
                       updatedLabel="Live tracking preview · Click steps or Track package"
                       liveStage={0}
                       courierName="TCS Courier"
@@ -1480,14 +1480,14 @@ export function SitePages({
                             id: catalog[0]?.id || 'shilajit',
                             name: catalog[0]?.name || 'Pure Shilajit Resin',
                             price: catalog[0]?.price || 1850,
-                            image: catalog[0]?.image || '/src/assets/images/logo_leaf_hd_1798270171724.jpg',
+                            image: catalog[0]?.image || '/assets/aistudio/6e2ae29e-fa1a-4cb9-b228-ae8edc3fa0e3_f3d29f58.png',
                             quantity: 1,
                           },
                           {
                             id: catalog[1]?.id || 'capsule',
                             name: catalog[1]?.name || 'Herbal Vitality Pack',
                             price: catalog[1]?.price || 950,
-                            image: catalog[1]?.image || '/src/assets/images/logo_leaf_hd_1798270171724.jpg',
+                            image: catalog[1]?.image || '/assets/aistudio/6e2ae29e-fa1a-4cb9-b228-ae8edc3fa0e3_f3d29f58.png',
                             quantity: 1,
                           },
                         ],
@@ -1835,7 +1835,7 @@ export function SitePages({
               </p>
             </div>
             <img
-              src="/src/assets/images/logo_leaf_hd_1798270171724.jpg"
+              src="/assets/aistudio/6e2ae29e-fa1a-4cb9-b228-ae8edc3fa0e3_f3d29f58.png"
               alt="Karar Matab"
               className="hidden sm:block w-14 h-14 object-contain bg-white rounded-full p-2 shadow-md"
             />

@@ -2743,14 +2743,11 @@ export default function App() {
             className="flex items-center gap-2 shrink-0"
           >
             <img
-              src="/src/assets/images/logo_leaf_hd_1798270171724.jpg"
-              alt="Karar Matab Logo"
-              className="w-11 h-11 rounded-full object-contain mix-blend-multiply dark:mix-blend-normal dark:bg-white/95 dark:p-1"
+              src="/assets/aistudio/6e2ae29e-fa1a-4cb9-b228-ae8edc3fa0e3_f3d29f58.png"
+              alt="Karar Matab"
+              className="h-11 sm:h-12 w-auto object-contain rounded-lg mix-blend-multiply dark:mix-blend-normal dark:bg-white dark:px-2 dark:py-0.5"
             />
-            <div className="flex flex-col leading-[0.95] font-display font-extrabold text-[20px] text-[#0c4a22] dark:text-[#facc15] tracking-tight">
-              <span>Karar</span>
-              <span>Matab</span>
-            </div>
+            <span className="sr-only">Karar Matab</span>
           </a>
 
           {/* Expandable Circular-Orb-to-Pill Search Bar */}
@@ -2832,7 +2829,7 @@ export default function App() {
                       className="w-full h-full rounded-full bg-white flex items-center justify-center overflow-hidden p-1"
                     >
                       <img
-                        src="/src/assets/images/logo_leaf_hd_1798270171724.jpg"
+                        src="/assets/aistudio/6e2ae29e-fa1a-4cb9-b228-ae8edc3fa0e3_f3d29f58.png"
                         alt="Karar Matab"
                         className="w-full h-full object-contain"
                       />

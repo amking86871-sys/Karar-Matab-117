@@ -44,7 +44,7 @@ export function LivePackageTrackerCard({
   orderId,
   brandLabel = 'Karar Matab',
   productTitle,
-  productImage = '/src/assets/images/logo_leaf_hd_1798270171724.jpg',
+  productImage = '/assets/aistudio/6e2ae29e-fa1a-4cb9-b228-ae8edc3fa0e3_f3d29f58.png',
   updatedLabel = 'Updated just now',
   liveStage,
   isAwaitingAdmin = false,

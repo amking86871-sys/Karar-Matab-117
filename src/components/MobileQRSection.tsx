@@ -117,7 +117,7 @@ export const MobileQRSection: React.FC = () => {
                   <div className="flex items-center gap-2 min-w-0">
                     <div className="w-7 h-7 rounded-lg bg-[#eef8eb] dark:bg-emerald-950 border border-emerald-200/80 dark:border-emerald-800 flex items-center justify-center p-1 shrink-0">
                       <img
-                        src="/src/assets/images/logo_leaf_hd_1798270171724.jpg"
+                        src="/assets/aistudio/6e2ae29e-fa1a-4cb9-b228-ae8edc3fa0e3_f3d29f58.png"
                         alt="Karar Matab"
                         className="w-full h-full object-contain"
                       />
