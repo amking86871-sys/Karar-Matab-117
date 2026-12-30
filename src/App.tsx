@@ -787,6 +787,13 @@ export default function App() {
         wcStoreActiveRef.current = true;
         setWcActive(true);
         setCatalog(wcRes.products);
+        // Hydrate live product deep links (e.g. #product/wc-13) once WooCommerce products arrive
+        const hash = window.location.hash;
+        if (hash.startsWith('#product/')) {
+          const targetId = decodeURIComponent(hash.replace('#product/', ''));
+          const matched = wcRes.products.find((p) => p.id === targetId);
+          if (matched) setActiveProductPage(matched);
+        }
         // Hydrate live WooCommerce cart session (totals, shipping rates, enabled gateways)
         const cartSession = await ensureWcCartSession();
         if (cartSession.ok && cartSession.cart) {
@@ -1841,9 +1848,21 @@ export default function App() {
           assigned.add(p.id);
         }
       }
-      // Graceful backfill only if the catalog itself is smaller than the sections
+      // Graceful backfill only when the catalog itself is smaller than the sections
       if (picked.length === 0) {
         for (const p of primary) {
+          if (picked.length >= maxCount) break;
+          if (!picked.some((x) => x.id === p.id)) picked.push(p);
+        }
+      }
+      if (picked.length === 0) {
+        for (const p of fallback) {
+          if (picked.length >= maxCount) break;
+          if (!picked.some((x) => x.id === p.id)) picked.push(p);
+        }
+      }
+      if (picked.length === 0) {
+        for (const p of catalog) {
           if (picked.length >= maxCount) break;
           if (!picked.some((x) => x.id === p.id)) picked.push(p);
         }

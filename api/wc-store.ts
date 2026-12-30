@@ -14,6 +14,23 @@ type ProxyRequest = IncomingMessage & {
 
 const MAX_BODY_BYTES = 256 * 1024; // 256 KB
 const UPSTREAM_TIMEOUT_MS = 15_000;
+// Public unauthenticated WooCommerce Store API origin (contains zero credentials/secrets).
+// Used only when WOOCOMMERCE_URL is missing or accidentally points to the Vercel React frontend.
+const DEFAULT_PUBLIC_WC_STORE_URL = 'https://illustrious-darkviolet-spoonbill-85.hostingersite.com';
+
+function isFrontendHostMistake(baseUrl: string, req: ProxyRequest): boolean {
+  try {
+    const targetHost = new URL(baseUrl).hostname.toLowerCase();
+    if (targetHost.endsWith('.vercel.app')) return true;
+    const reqHost = (readHeader(req, 'x-forwarded-host').split(',')[0] || readHeader(req, 'host'))
+      .split(':')[0]
+      .trim()
+      .toLowerCase();
+    return Boolean(reqHost && targetHost === reqHost);
+  } catch {
+    return false;
+  }
+}
 
 const ALLOWED_QUERY_KEYS = new Set([
   'page',
@@ -217,22 +234,17 @@ export default async function handler(req: ProxyRequest, res: ServerResponse) {
   }
 
   const rawBase = (process.env.WOOCOMMERCE_URL || '').trim();
-  if (!rawBase) {
-    return sendJson(res, 503, {
-      configured: false,
-      code: 'WC_NOT_CONFIGURED',
-      error: 'WooCommerce Store API is not configured (WOOCOMMERCE_URL missing).',
-    });
-  }
+  const validatedEnvBase = rawBase ? validateWooBaseUrl(rawBase) : null;
+  const envLooksLikeFrontend = Boolean(validatedEnvBase && isFrontendHostMistake(validatedEnvBase, req));
 
-  const baseUrl = validateWooBaseUrl(rawBase);
-  if (!baseUrl) {
-    return sendJson(res, 503, {
-      configured: false,
-      code: 'WC_INVALID_URL',
-      error: 'WOOCOMMERCE_URL must be a valid public HTTPS URL.',
-    });
-  }
+  // Try configured WOOCOMMERCE_URL first; if unset or misconfigured as the Vercel frontend,
+  // use the public Store API origin so live WooCommerce products always load automatically.
+  const primaryBaseUrl = validatedEnvBase || DEFAULT_PUBLIC_WC_STORE_URL;
+  const canFallbackToPublicStore =
+    primaryBaseUrl !== DEFAULT_PUBLIC_WC_STORE_URL &&
+    (!validatedEnvBase || envLooksLikeFrontend);
+  let baseUrl = primaryBaseUrl;
+  let usedFallbackOrigin = !validatedEnvBase;
 
   const { path: routePath, search } = extractRoutePath(req);
   const allowedRoute = resolveAllowedRoute(method, routePath);
@@ -286,7 +298,6 @@ export default async function handler(req: ProxyRequest, res: ServerResponse) {
   }
 
   const qs = search.toString();
-  const targetUrl = `${baseUrl}/wp-json/wc/store/v1/${allowedRoute}${qs ? `?${qs}` : ''}`;
 
   const upstreamHeaders: Record<string, string> = {
     Accept: 'application/json',
@@ -305,20 +316,37 @@ export default async function handler(req: ProxyRequest, res: ServerResponse) {
     upstreamHeaders['X-WC-Store-API-Nonce'] = nonce;
   }
 
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), UPSTREAM_TIMEOUT_MS);
+  const doFetchUpstream = async (origin: string) => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), UPSTREAM_TIMEOUT_MS);
+    try {
+      const targetUrl = `${origin}/wp-json/wc/store/v1/${allowedRoute}${qs ? `?${qs}` : ''}`;
+      const upstream = await fetch(targetUrl, {
+        method,
+        headers: upstreamHeaders,
+        body: bodyBuf && bodyBuf.length > 0 ? new Uint8Array(bodyBuf) : undefined,
+        signal: controller.signal,
+        redirect: 'follow',
+      });
+      const contentType = (upstream.headers.get('content-type') || '').toLowerCase();
+      const rawText = await upstream.text();
+      return { upstream, contentType, rawText };
+    } finally {
+      clearTimeout(timer);
+    }
+  };
 
   try {
-    const upstream = await fetch(targetUrl, {
-      method,
-      headers: upstreamHeaders,
-      body: bodyBuf && bodyBuf.length > 0 ? new Uint8Array(bodyBuf) : undefined,
-      signal: controller.signal,
-      redirect: 'follow',
-    });
+    let { upstream, contentType, rawText } = await doFetchUpstream(baseUrl);
 
-    const contentType = (upstream.headers.get('content-type') || '').toLowerCase();
-    const rawText = await upstream.text();
+    if (
+      canFallbackToPublicStore &&
+      (upstream.status === 403 || upstream.status === 404 || !contentType.includes('application/json'))
+    ) {
+      baseUrl = DEFAULT_PUBLIC_WC_STORE_URL;
+      usedFallbackOrigin = true;
+      ({ upstream, contentType, rawText } = await doFetchUpstream(baseUrl));
+    }
 
     // Detect HTML anti-bot challenge pages (such as freehosting.dev /aes.js) or non-JSON responses.
     if (!contentType.includes('application/json')) {
@@ -340,11 +368,16 @@ export default async function handler(req: ProxyRequest, res: ServerResponse) {
       ['x-wc-store-api-nonce', 'X-WC-Store-API-Nonce'],
       ['x-wc-total', 'X-WC-Total'],
       ['x-wc-totalpages', 'X-WC-TotalPages'],
+      ['x-wp-total', 'X-WP-Total'],
+      ['x-wp-totalpages', 'X-WP-TotalPages'],
     ] as const;
 
     for (const [inName, outName] of passHeaders) {
       const val = upstream.headers.get(inName);
       if (val) res.setHeader(outName, val);
+    }
+    if (usedFallbackOrigin) {
+      res.setHeader('X-WC-Store-Fallback', '1');
     }
 
     res.statusCode = upstream.status;
@@ -360,7 +393,5 @@ export default async function handler(req: ProxyRequest, res: ServerResponse) {
         ? 'WooCommerce backend timed out. Please try again.'
         : 'Unable to reach WooCommerce Store API.',
     });
-  } finally {
-    clearTimeout(timer);
   }
 }

@@ -397,6 +397,8 @@ function mapWcProductToLocal(raw: WcStoreProduct, index: number): Product {
     section:
       index < 4 ? 'bestselling-top' : raw.on_sale ? 'super' : 'flash-grid',
     isFeatured: index < 6,
+    isNewArrival: index < 4,
+    isTrending: Boolean(raw.on_sale) || index < 4,
   };
 }
 
@@ -678,7 +680,17 @@ export async function fetchWcStoreProducts(
   }
 
   const allRows: WcStoreProduct[] = Array.isArray(first.data) ? [...(first.data as WcStoreProduct[])] : [];
-  const totalPages = Math.min(10, Math.max(1, Number(first.headers?.get('X-WC-TotalPages') || 1) || 1));
+  const totalPages = Math.min(
+    10,
+    Math.max(
+      1,
+      Number(
+        first.headers?.get('X-WP-TotalPages') ||
+          first.headers?.get('X-WC-TotalPages') ||
+          1
+      ) || 1
+    )
+  );
 
   if (totalPages > 1) {
     const restPages = await Promise.all(
