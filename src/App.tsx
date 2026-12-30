@@ -91,12 +91,14 @@ import {
   AmbientBotanicalBackdrop,
   AnimatedImageReveal,
   EASE_PREMIUM,
+  EASE_ZOOM_OUT,
   GlobalSweepLine,
   MaskedTextReveal,
   PageLoadCurtain,
   ScrollRevealSection,
   StaggerGrid,
   StaggerItem,
+  ZOOM_FORWARD_DURATION,
 } from './components/MotionPrimitives';
 import { LineworkHeroTitle } from './components/LineworkHeroTitle';
 import {
@@ -1546,7 +1548,8 @@ export default function App() {
 
   const handlePlaceOrder = async (
     orderData: Omit<PlacedOrder, 'orderId' | 'createdAt' | 'status'>,
-    clearCart = true
+    clearCart = true,
+    onError?: (message: string) => void
   ): Promise<PlacedOrder | null> => {
     const hasWcItems = orderData.items.some(
       (it) => typeof it.wcProductId === 'number' && it.wcProductId > 0
@@ -1556,7 +1559,9 @@ export default function App() {
     // Await real WooCommerce order creation BEFORE clearing cart or showing confirmation — prevents duplicates and competing Supabase orders.
     if (wcStoreActiveRef.current && hasWcItems) {
       if (wcCheckoutInFlightRef.current) {
-        showToast('Your order is already being submitted. Please wait...');
+        const msg = 'Your order is already being submitted. Please wait...';
+        onError?.(msg);
+        showToast(msg);
         return null;
       }
       wcCheckoutInFlightRef.current = true;
@@ -1566,7 +1571,9 @@ export default function App() {
           email: orderData.email,
           phone: orderData.phone,
           address: orderData.address,
+          addressLine2: orderData.addressLine2,
           city: orderData.city,
+          state: orderData.state,
           country: orderData.country,
           postalCode: orderData.postalCode,
           billingAddress: orderData.billingAddress,
@@ -1577,7 +1584,9 @@ export default function App() {
         });
 
         if (!wcRes.ok || !wcRes.orderNumber) {
-          showToast(wcRes.error || 'WooCommerce checkout failed. Your cart was kept intact.');
+          const errMsg = wcRes.error || 'WooCommerce checkout failed. Your cart was kept intact.';
+          onError?.(errMsg);
+          showToast(errMsg);
           return null;
         }
 
@@ -3383,6 +3392,8 @@ export default function App() {
           draft={paymentDraft}
           cartItems={cart}
           currency={storeConfig.currency}
+          wcActive={wcActive}
+          wcPaymentMethods={wcPaymentMethods}
           onBackToStore={() => goHome()}
           onBackToCart={() => {
             goHome();
@@ -3611,8 +3622,17 @@ export default function App() {
         {/* Animated Organic Botanical Backdrop */}
         <AmbientBotanicalBackdrop variant="hero" />
 
-        {/* Auto-changing herbal slide images on right side with smooth crossfade & gentle zoom */}
-        <div className="pointer-events-none absolute inset-y-0 right-0 w-[56%] hidden md:block overflow-hidden">
+        {/* Auto-changing herbal slide images on right side with zoom-forward entrance & smooth crossfade */}
+        <motion.div
+          initial={{ opacity: 0, scale: 0.85 }}
+          animate={{ opacity: 1, scale: 1 }}
+          transition={{
+            duration: ZOOM_FORWARD_DURATION,
+            delay: heroInitialDelayMs / 1000 + 0.34,
+            ease: EASE_ZOOM_OUT,
+          }}
+          className="pointer-events-none absolute inset-y-0 right-0 w-[56%] hidden md:block overflow-hidden"
+        >
           {HERO_SLIDES.map((slide, idx) => (
             <motion.div
               key={slide.id}
@@ -3635,7 +3655,7 @@ export default function App() {
               />
             </motion.div>
           ))}
-        </div>
+        </motion.div>
 
         {/* Carousel Arrows */}
         <motion.button
@@ -3646,7 +3666,7 @@ export default function App() {
             setHeroIndex((i) => (i - 1 + HERO_SLIDES.length) % HERO_SLIDES.length);
           }}
           aria-label="Previous slide"
-          className="absolute left-3 top-1/2 -translate-y-1/2 z-20 w-8 h-8 rounded-full bg-black/45 hover:bg-black/65 text-white flex items-center justify-center transition-colors cursor-pointer"
+          className="absolute left-3 top-1/2 -translate-y-1/2 z-20 w-9 h-9 rounded-full bg-black/45 hover:bg-black/65 text-white flex items-center justify-center transition-colors cursor-pointer"
         >
           <ChevronLeft className="w-5 h-5" />
         </motion.button>
@@ -3658,56 +3678,47 @@ export default function App() {
             setHeroIndex((i) => (i + 1) % HERO_SLIDES.length);
           }}
           aria-label="Next slide"
-          className="absolute right-3 top-1/2 -translate-y-1/2 z-20 w-8 h-8 rounded-full bg-black/45 hover:bg-black/65 text-white flex items-center justify-center transition-colors cursor-pointer"
+          className="absolute right-3 top-1/2 -translate-y-1/2 z-20 w-9 h-9 rounded-full bg-black/45 hover:bg-black/65 text-white flex items-center justify-center transition-colors cursor-pointer"
         >
           <ChevronRight className="w-5 h-5" />
         </motion.button>
 
-        {/* Hero Inner Content with Smooth Masked Text Reveal */}
-        <div className="max-w-[980px] mx-auto px-12 sm:px-16 py-7 sm:py-9 relative z-10">
+        {/* Hero Inner Content with Staggered Zoom-Forward Reveal */}
+        <div className="max-w-[980px] mx-auto px-12 sm:px-16 py-8 sm:py-10 relative z-10">
           <AnimatePresence mode="wait">
             <motion.div
               key={currentSlide.id}
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
-              transition={{ duration: 0.35, ease: EASE_PREMIUM }}
-              className="max-w-[500px]"
+              transition={{ duration: 0.35, ease: EASE_ZOOM_OUT }}
+              className="max-w-[565px]"
             >
               <div className="flex items-center gap-4 sm:gap-5">
-                <LineworkHeroTitle
-                  titleTop={currentSlide.titleTop}
-                  titleHighlight={currentSlide.titleHighlight}
-                  slideKey={currentSlide.id}
-                  initialDelayMs={heroInitialDelayMs}
-                />
                 <motion.div
-                  initial={{ y: -160, opacity: 0, rotate: -18, scale: 0.92 }}
-                  animate={{ y: 0, opacity: 1, rotate: 0, scale: 1 }}
-                  exit={{ y: 24, opacity: 0, scale: 0.92, transition: { duration: 0.25, ease: 'easeIn' } }}
+                  initial={{ opacity: 0, scale: 0.85 }}
+                  animate={{ opacity: 1, scale: 1 }}
                   transition={{
-                    y: {
-                      type: 'spring',
-                      stiffness: 200,
-                      damping: 16,
-                      mass: 0.9,
-                      delay: heroInitialDelayMs / 1000 + 0.12,
-                    },
-                    rotate: {
-                      type: 'spring',
-                      stiffness: 160,
-                      damping: 15,
-                      delay: heroInitialDelayMs / 1000 + 0.12,
-                    },
-                    scale: {
-                      duration: 0.5,
-                      delay: heroInitialDelayMs / 1000 + 0.12,
-                      ease: EASE_PREMIUM,
-                    },
-                    opacity: {
-                      duration: 0.28,
-                      delay: heroInitialDelayMs / 1000 + 0.12,
-                    },
+                    duration: ZOOM_FORWARD_DURATION,
+                    delay: heroInitialDelayMs / 1000,
+                    ease: EASE_ZOOM_OUT,
+                  }}
+                >
+                  <LineworkHeroTitle
+                    titleTop={currentSlide.titleTop}
+                    titleHighlight={currentSlide.titleHighlight}
+                    slideKey={currentSlide.id}
+                    initialDelayMs={heroInitialDelayMs}
+                  />
+                </motion.div>
+                <motion.div
+                  initial={{ opacity: 0, scale: 0.85, rotate: -10 }}
+                  animate={{ opacity: 1, scale: 1, rotate: 0 }}
+                  exit={{ opacity: 0, scale: 0.9, transition: { duration: 0.25, ease: 'easeIn' } }}
+                  transition={{
+                    duration: ZOOM_FORWARD_DURATION,
+                    delay: heroInitialDelayMs / 1000 + 0.14,
+                    ease: EASE_ZOOM_OUT,
                   }}
                 >
                   <motion.div
@@ -3717,7 +3728,7 @@ export default function App() {
                         duration: 3.5,
                         repeat: Infinity,
                         ease: 'easeInOut',
-                        delay: heroInitialDelayMs / 1000 + 0.85,
+                        delay: heroInitialDelayMs / 1000 + 1.35,
                       },
                     }}
                   >
@@ -3731,16 +3742,20 @@ export default function App() {
               </div>
 
               <motion.div
-                initial={{ opacity: 0, y: 12 }}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{ duration: 0.45, delay: 0.2, ease: EASE_PREMIUM }}
-                className="mt-4 flex flex-wrap items-center gap-2.5"
+                initial={{ opacity: 0, scale: 0.85 }}
+                animate={{ opacity: 1, scale: 1 }}
+                transition={{
+                  duration: ZOOM_FORWARD_DURATION,
+                  delay: heroInitialDelayMs / 1000 + 0.26,
+                  ease: EASE_ZOOM_OUT,
+                }}
+                className="mt-5 flex flex-wrap items-center gap-3 origin-left"
               >
                 <motion.button
                   whileHover={{ scale: 1.03 }}
                   whileTap={{ scale: 0.97 }}
                   onClick={() => openSitePage('deals')}
-                  className="btn-sheen bg-[#facc15] hover:bg-[#eab308] text-[#142611] font-extrabold text-[12.5px] px-4 py-2 rounded-md inline-flex items-center gap-1.5 shadow-sm cursor-pointer"
+                  className="btn-sheen bg-[#facc15] hover:bg-[#eab308] text-[#142611] font-extrabold text-[14px] px-5 py-2.5 rounded-md inline-flex items-center gap-1.5 shadow-sm cursor-pointer"
                 >
                   <span>{currentSlide.primaryCta}</span>
                   <span aria-hidden="true">→</span>
@@ -3749,7 +3764,7 @@ export default function App() {
                   whileHover={{ scale: 1.03 }}
                   whileTap={{ scale: 0.97 }}
                   onClick={() => openSitePage('consult')}
-                  className="btn-sheen bg-[#06381a]/90 hover:bg-[#0b5428] text-white border border-white/60 font-semibold text-[12.5px] px-4 py-2 rounded-md cursor-pointer shadow-xs"
+                  className="btn-sheen bg-[#06381a]/90 hover:bg-[#0b5428] text-white border border-white/60 font-semibold text-[14px] px-5 py-2.5 rounded-md cursor-pointer shadow-xs"
                 >
                   {currentSlide.secondaryCta}
                 </motion.button>
@@ -3782,7 +3797,7 @@ export default function App() {
       <ScrollRevealSection className="relative overflow-hidden bg-white dark:bg-[#0e1b14] py-6">
         <AmbientBotanicalBackdrop variant="soft" />
         <div className="relative z-10 max-w-[980px] mx-auto px-4">
-          <h2 className="section-heading-lines font-display font-bold text-[18px] sm:text-[20px] text-gray-900 dark:text-white text-center">
+          <h2 className="section-heading-lines font-display font-bold text-[20px] sm:text-[23px] text-gray-900 dark:text-white text-center">
             <MaskedTextReveal>{t.shopByCategory}</MaskedTextReveal>
           </h2>
 
@@ -4031,59 +4046,59 @@ export default function App() {
       <ScrollRevealSection id="todays-deals" className="relative overflow-hidden bg-[#fef4d0] dark:bg-[#142318] py-5">
         <AmbientBotanicalBackdrop variant="soft" />
         <div className="max-w-[980px] mx-auto px-4 relative z-10">
-          <h2 className="section-heading-lines font-display font-bold text-[19px] text-gray-900 dark:text-white text-center">
+          <h2 className="section-heading-lines font-display font-bold text-[21.5px] text-gray-900 dark:text-white text-center">
             <MaskedTextReveal>{t.todaysDeals}</MaskedTextReveal>
           </h2>
 
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 mt-3.5">
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 mt-4">
             {/* Bundle Deals Box */}
             <motion.div
-              initial={{ opacity: 0, y: 18 }}
-              whileInView={{ opacity: 1, y: 0 }}
-              viewport={{ once: true, amount: 0.15 }}
-              transition={{ duration: 0.48, ease: EASE_PREMIUM }}
-              className="bg-white dark:bg-[#13241b] rounded-xl border border-amber-200/80 dark:border-emerald-900/70 p-3.5 shadow-xs"
+              initial={{ opacity: 0, scale: 0.85 }}
+              whileInView={{ opacity: 1, scale: 1 }}
+              viewport={{ once: true, amount: 'some' }}
+              transition={{ duration: ZOOM_FORWARD_DURATION, ease: EASE_ZOOM_OUT }}
+              className="bg-white dark:bg-[#13241b] rounded-xl border border-amber-200/80 dark:border-emerald-900/70 p-4 shadow-xs"
             >
               <div className="flex items-center justify-between gap-2 mb-3">
-                <h3 className="font-display font-extrabold text-[17px] text-gray-900 dark:text-white">{t.bundleDeals}</h3>
-                <span className="bg-[#f7c547] text-[#221902] text-[10.5px] font-bold px-3 py-1 rounded-full whitespace-nowrap">
+                <h3 className="font-display font-extrabold text-[19px] text-gray-900 dark:text-white">{t.bundleDeals}</h3>
+                <span className="bg-[#f7c547] text-[#221902] text-[12px] font-bold px-3.5 py-1 rounded-full whitespace-nowrap">
                   Save More | Save {formatStorePrice(1000, storeConfig.currency)}+
                 </span>
               </div>
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 {bundleDeals.slice(0, 3).map((bundle) => (
                   <div
                     key={bundle.id}
                     data-product-card="true"
-                    className="relative flex flex-col justify-between rounded-lg bg-[#f9faf9] dark:bg-[#06140A] p-2"
+                    className="relative flex flex-col justify-between rounded-lg bg-[#f9faf9] dark:bg-[#06140A] p-2.5"
                   >
                     <button
                       type="button"
                       onClick={() => openProduct(bundle)}
                       className="text-left cursor-pointer"
                     >
-                      <div className="rounded-lg p-1.5 h-[80px] sm:h-[86px] flex items-center justify-center bg-[#f4f5f6] dark:bg-[#1a2e23] overflow-hidden">
+                      <div className="rounded-lg p-1.5 h-[92px] sm:h-[98px] flex items-center justify-center bg-[#f4f5f6] dark:bg-[#1a2e23] overflow-hidden">
                         <img
                           src={bundle.image}
                           alt={bundle.name}
                           className="w-[88%] h-[88%] object-contain mix-blend-multiply dark:mix-blend-normal"
                         />
                       </div>
-                      <p className="mt-1.5 line-clamp-1 text-[11.5px] font-bold text-[#142314] dark:text-white">
+                      <p className="mt-2 line-clamp-1 text-[13px] font-bold text-[#142314] dark:text-white">
                         {bundle.name}
                       </p>
                       <div className="mt-0.5 flex flex-wrap items-baseline gap-1.5 tabular-nums">
-                        <span className="font-extrabold text-[13px] text-[#033F12] dark:text-emerald-300">
+                        <span className="font-extrabold text-[14.5px] text-[#033F12] dark:text-emerald-300">
                           {formatStorePrice(bundle.price, storeConfig.currency)}
                         </span>
                         {bundle.originalPrice && (
-                          <span className="text-[10px] text-gray-400 line-through">
+                          <span className="text-[11px] text-gray-400 line-through">
                             {formatStorePrice(bundle.originalPrice, storeConfig.currency)}
                           </span>
                         )}
                       </div>
                     </button>
-                    <div className="mt-2 flex items-center gap-1">
+                    <div className="mt-2 flex items-center gap-1.5">
                       <button
                         type="button"
                         onClick={(e) => {
@@ -4091,7 +4106,7 @@ export default function App() {
                           const r = imgEl.getBoundingClientRect();
                           handleAddToCart(bundle, 1, undefined, { left: r.left, top: r.top, width: r.width, height: r.height });
                         }}
-                        className="flex-1 rounded bg-[#033F12] py-1 text-[10.5px] font-bold text-white cursor-pointer"
+                        className="flex-1 rounded bg-[#033F12] py-1.5 text-[12px] font-bold text-white cursor-pointer"
                       >
                         + Add
                       </button>
@@ -4101,7 +4116,7 @@ export default function App() {
                           handleAddToCart(bundle, 1);
                           setIsCartOpen(true);
                         }}
-                        className="rounded bg-[#FCE014] px-2.5 py-1 text-[10.5px] font-extrabold text-[#142314] cursor-pointer"
+                        className="rounded bg-[#FCE014] px-3 py-1.5 text-[12px] font-extrabold text-[#142314] cursor-pointer"
                       >
                         Buy
                       </button>
@@ -4113,33 +4128,33 @@ export default function App() {
 
             {/* Super Deals Box */}
             <motion.div
-              initial={{ opacity: 0, y: 18 }}
-              whileInView={{ opacity: 1, y: 0 }}
-              viewport={{ once: true, amount: 0.15 }}
-              transition={{ duration: 0.48, delay: 0.08, ease: EASE_PREMIUM }}
-              className="bg-white dark:bg-[#13241b] rounded-xl border border-amber-200/80 dark:border-emerald-900/70 p-3.5 shadow-xs"
+              initial={{ opacity: 0, scale: 0.85 }}
+              whileInView={{ opacity: 1, scale: 1 }}
+              viewport={{ once: true, amount: 'some' }}
+              transition={{ duration: ZOOM_FORWARD_DURATION, delay: 0.12, ease: EASE_ZOOM_OUT }}
+              className="bg-white dark:bg-[#13241b] rounded-xl border border-amber-200/80 dark:border-emerald-900/70 p-4 shadow-xs"
             >
               <div className="flex items-center justify-between gap-2 mb-3">
-                <h3 className="font-display font-extrabold text-[17px] text-gray-900 dark:text-white">{t.superDeals}</h3>
-                <span className="bg-[#e61610] text-white text-[10.5px] font-bold px-3 py-1 rounded-full whitespace-nowrap">
+                <h3 className="font-display font-extrabold text-[19px] text-gray-900 dark:text-white">{t.superDeals}</h3>
+                <span className="bg-[#e61610] text-white text-[12px] font-bold px-3.5 py-1 rounded-full whitespace-nowrap">
                   Up to 50% Off
                 </span>
               </div>
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 {superDeals.slice(0, 3).map((deal) => (
                   <div
                     key={deal.id}
                     data-product-card="true"
-                    className="relative flex flex-col justify-between rounded-lg bg-[#f9faf9] dark:bg-[#06140A] p-2"
+                    className="relative flex flex-col justify-between rounded-lg bg-[#f9faf9] dark:bg-[#06140A] p-2.5"
                   >
                     <button
                       type="button"
                       onClick={() => openProduct(deal)}
                       className="text-left cursor-pointer"
                     >
-                      <div className="relative rounded-lg p-1.5 h-[80px] sm:h-[86px] flex items-center justify-center bg-[#f4f5f6] dark:bg-[#1a2e23] overflow-hidden">
+                      <div className="relative rounded-lg p-1.5 h-[92px] sm:h-[98px] flex items-center justify-center bg-[#f4f5f6] dark:bg-[#1a2e23] overflow-hidden">
                         {deal.badge && (
-                          <span className="absolute top-1.5 left-1.5 bg-[#c93b3b] text-white text-[8.5px] font-bold px-1.5 py-0.5 rounded-md leading-none z-10 shadow-xs">
+                          <span className="absolute top-1.5 left-1.5 bg-[#c93b3b] text-white text-[9.5px] font-bold px-1.5 py-0.5 rounded-md leading-none z-10 shadow-xs">
                             {deal.badge}
                           </span>
                         )}
@@ -4149,21 +4164,21 @@ export default function App() {
                           className="w-[88%] h-[88%] object-contain mix-blend-multiply dark:mix-blend-normal"
                         />
                       </div>
-                      <p className="mt-1.5 line-clamp-1 text-[11.5px] font-bold text-[#142314] dark:text-white">
+                      <p className="mt-2 line-clamp-1 text-[13px] font-bold text-[#142314] dark:text-white">
                         {deal.name}
                       </p>
                       <div className="mt-0.5 flex flex-wrap items-baseline gap-1.5 tabular-nums">
-                        <span className="font-extrabold text-[13px] text-[#033F12] dark:text-emerald-300">
+                        <span className="font-extrabold text-[14.5px] text-[#033F12] dark:text-emerald-300">
                           {formatStorePrice(deal.price, storeConfig.currency)}
                         </span>
                         {deal.originalPrice && (
-                          <span className="text-[10px] text-gray-400 line-through">
+                          <span className="text-[11px] text-gray-400 line-through">
                             {formatStorePrice(deal.originalPrice, storeConfig.currency)}
                           </span>
                         )}
                       </div>
                     </button>
-                    <div className="mt-2 flex items-center gap-1">
+                    <div className="mt-2 flex items-center gap-1.5">
                       <button
                         type="button"
                         onClick={(e) => {
@@ -4171,7 +4186,7 @@ export default function App() {
                           const r = imgEl.getBoundingClientRect();
                           handleAddToCart(deal, 1, undefined, { left: r.left, top: r.top, width: r.width, height: r.height });
                         }}
-                        className="flex-1 rounded bg-[#033F12] py-1 text-[10.5px] font-bold text-white cursor-pointer"
+                        className="flex-1 rounded bg-[#033F12] py-1.5 text-[12px] font-bold text-white cursor-pointer"
                       >
                         + Add
                       </button>
@@ -4181,7 +4196,7 @@ export default function App() {
                           handleAddToCart(deal, 1);
                           setIsCartOpen(true);
                         }}
-                        className="rounded bg-[#FCE014] px-2.5 py-1 text-[10.5px] font-extrabold text-[#142314] cursor-pointer"
+                        className="rounded bg-[#FCE014] px-3 py-1.5 text-[12px] font-extrabold text-[#142314] cursor-pointer"
                       >
                         Buy
                       </button>
@@ -4205,32 +4220,32 @@ export default function App() {
 
       {/* 7. BUILD YOUR CUSTOM HERBAL BASKET */}
       {storeConfig.sections.customBaskets && (
-      <ScrollRevealSection id="custom-baskets" className="relative overflow-hidden bg-[#c7e8bd] dark:bg-[#102518] py-5">
+      <ScrollRevealSection id="custom-baskets" className="relative overflow-hidden bg-[#c7e8bd] dark:bg-[#102518] py-6">
         <AmbientBotanicalBackdrop variant="soft" />
         <div className="max-w-[980px] mx-auto px-4 relative z-10">
-          <h2 className="section-heading-lines font-display font-bold text-[17px] sm:text-[19px] text-gray-900 dark:text-white text-center">
+          <h2 className="section-heading-lines font-display font-bold text-[19px] sm:text-[22px] text-gray-900 dark:text-white text-center">
             <MaskedTextReveal>{t.customBasketTitle}</MaskedTextReveal>
           </h2>
 
-          <StaggerGrid className="grid grid-cols-1 md:grid-cols-3 gap-3 mt-3.5" stagger={0.07}>
+          <StaggerGrid className="grid grid-cols-1 md:grid-cols-3 gap-3.5 mt-4" stagger={0.09}>
             {CUSTOM_BASKETS.map((basket) => (
               <StaggerItem key={basket.id}>
                 <div className="bg-white dark:bg-[#13241b] rounded-2xl p-4 flex flex-col items-center text-center shadow-[0_2px_14px_rgba(0,0,0,0.06)] h-full">
-                  <div className="w-full h-[76px] sm:h-[82px] rounded-xl bg-[#f4f5f6] dark:bg-[#1a2e23] flex items-center justify-center p-1.5 mb-2 overflow-hidden">
+                  <div className="w-full h-[88px] sm:h-[94px] rounded-xl bg-[#f4f5f6] dark:bg-[#1a2e23] flex items-center justify-center p-2 mb-2.5 overflow-hidden">
                     <img
                       src={basket.image}
                       alt={basket.name}
-                      className="w-[86%] h-[88%] max-h-[82px] object-contain mix-blend-multiply dark:mix-blend-normal"
+                      className="w-[88%] h-[90%] max-h-[94px] object-contain mix-blend-multiply dark:mix-blend-normal"
                     />
                   </div>
-                  <h3 className="text-[12.5px] font-bold text-gray-900 dark:text-white leading-snug">{basket.name}</h3>
-                  <p className="text-[14px] font-extrabold text-gray-900 dark:text-[#facc15] my-1 tabular-nums">
+                  <h3 className="text-[14px] font-bold text-gray-900 dark:text-white leading-snug">{basket.name}</h3>
+                  <p className="text-[16px] font-extrabold text-gray-900 dark:text-[#facc15] my-1 tabular-nums">
                     {formatStorePrice(basket.price, storeConfig.currency)}
                   </p>
                   <button
                     type="button"
                     onClick={() => setCustomizeBasket(basket)}
-                    className="bg-[#054223] dark:bg-[#0b5c2f] text-white text-[11px] font-extrabold uppercase tracking-wider px-5 py-2 rounded-xl mt-1 cursor-pointer"
+                    className="bg-[#054223] dark:bg-[#0b5c2f] text-white text-[12.5px] font-extrabold uppercase tracking-wider px-5 py-2.5 rounded-xl mt-1 cursor-pointer"
                   >
                     Customize Basket
                   </button>
@@ -5083,6 +5098,8 @@ export default function App() {
         sourceBadge={creditCardModalSource}
         cartItems={cart}
         currency={storeConfig.currency}
+        wcActive={wcActive}
+        wcPaymentMethods={wcPaymentMethods}
         onPlaceOrder={handlePlaceOrder}
         onNotify={showToast}
         onTrackOrder={(orderId) => {

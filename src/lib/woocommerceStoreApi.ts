@@ -214,6 +214,8 @@ export interface WcCheckoutResult {
   paymentRedirectUrl?: string;
   totals?: WcCartTotals;
   error?: string;
+  errorCode?: string;
+  errorDetails?: string[];
   unavailable?: boolean;
 }
 
@@ -500,6 +502,55 @@ function mapWcCartResponse(raw: WcRawCartResponse): WcCartState {
   };
 }
 
+function extractWcErrorInfo(data: unknown, fallbackStatus: number): {
+  code: string;
+  message: string;
+  details: string[];
+} {
+  const obj = (data && typeof data === 'object' ? data : null) as {
+    code?: string;
+    message?: string;
+    error?: string;
+    data?: {
+      status?: number;
+      params?: Record<string, unknown>;
+      details?: Record<string, { message?: string } | string>;
+    };
+  } | null;
+
+  const code = typeof obj?.code === 'string' ? obj.code.trim() : '';
+  const baseMsg = stripHtml(obj?.message || obj?.error || '') || `WooCommerce API error (${fallbackStatus}).`;
+  const details: string[] = [];
+
+  if (obj?.data?.params && typeof obj.data.params === 'object') {
+    for (const [field, val] of Object.entries(obj.data.params)) {
+      if (typeof val === 'string' && val.trim()) {
+        details.push(`${field}: ${stripHtml(val)}`);
+      }
+    }
+  }
+  if (obj?.data?.details && typeof obj.data.details === 'object') {
+    for (const [field, val] of Object.entries(obj.data.details)) {
+      const m =
+        typeof val === 'string'
+          ? val
+          : val && typeof val === 'object' && typeof val.message === 'string'
+          ? val.message
+          : '';
+      if (m.trim()) {
+        const line = `${field}: ${stripHtml(m)}`;
+        if (!details.includes(line)) details.push(line);
+      }
+    }
+  }
+
+  return {
+    code,
+    message: details.length > 0 ? `${baseMsg} (${details.join('; ')})` : baseMsg,
+    details,
+  };
+}
+
 async function wcProxyRequest(
   path: string,
   options: { method?: 'GET' | 'POST'; body?: Record<string, unknown> } = {}
@@ -511,6 +562,8 @@ async function wcProxyRequest(
   unavailable?: boolean;
   notConfigured?: boolean;
   error?: string;
+  errorCode?: string;
+  errorDetails?: string[];
 }> {
   const method = options.method || 'GET';
   const headers: Record<string, string> = {
@@ -555,6 +608,7 @@ async function wcProxyRequest(
         headers: res.headers,
         unavailable: true,
         notConfigured: true,
+        errorCode: code,
         error:
           (data as { error?: string } | null)?.error ||
           'WooCommerce Store API is not configured.',
@@ -562,6 +616,7 @@ async function wcProxyRequest(
     }
 
     if (res.status === 404 && code !== 'woocommerce_rest_product_invalid_id') {
+      const info = extractWcErrorInfo(data, res.status);
       return {
         ok: false,
         status: res.status,
@@ -569,25 +624,23 @@ async function wcProxyRequest(
         headers: res.headers,
         unavailable: true,
         notConfigured: code === '',
-        error:
-          (data as { error?: string; message?: string } | null)?.error ||
-          (data as { message?: string } | null)?.message ||
-          'WooCommerce endpoint not found.',
+        errorCode: info.code || undefined,
+        errorDetails: info.details,
+        error: info.message || 'WooCommerce endpoint not found.',
       };
     }
 
     if (!res.ok) {
-      const msg =
-        (data as { message?: string; error?: string } | null)?.message ||
-        (data as { message?: string; error?: string } | null)?.error ||
-        `WooCommerce API error (${res.status}).`;
+      const info = extractWcErrorInfo(data, res.status);
       return {
         ok: false,
         status: res.status,
         data,
         headers: res.headers,
         unavailable: res.status === 502 || res.status === 504,
-        error: stripHtml(msg),
+        errorCode: info.code || undefined,
+        errorDetails: info.details,
+        error: info.message,
       };
     }
 
@@ -876,13 +929,141 @@ export function splitCustomerName(fullName: string): { firstName: string; lastNa
   };
 }
 
-function normalizeCountryCode(country?: string): string {
-  const c = String(country || '').trim().toLowerCase();
+export function normalizeCountryCode(country?: string): string {
+  const raw = String(country || '').trim();
+  const c = raw.toLowerCase();
   if (!c || c === 'pk' || c.includes('pakistan')) return 'PK';
   if (c === 'ae' || c.includes('uae') || c.includes('emirates')) return 'AE';
-  if (c === 'us' || c.includes('united states')) return 'US';
-  if (c === 'gb' || c === 'uk' || c.includes('united kingdom')) return 'GB';
-  return country!.trim().slice(0, 2).toUpperCase();
+  if (c === 'sa' || c.includes('saudi')) return 'SA';
+  if (c === 'us' || c.includes('united states') || c === 'usa') return 'US';
+  if (c === 'gb' || c === 'uk' || c.includes('united kingdom') || c.includes('britain')) return 'GB';
+  if (c === 'ca' || c.includes('canada')) return 'CA';
+  if (c === 'qa' || c.includes('qatar')) return 'QA';
+  if (c === 'om' || c.includes('oman')) return 'OM';
+  if (c === 'kw' || c.includes('kuwait')) return 'KW';
+  if (c === 'bh' || c.includes('bahrain')) return 'BH';
+  return /^[a-z]{2}$/i.test(raw) ? raw.toUpperCase() : raw.slice(0, 2).toUpperCase();
+}
+
+export function normalizeWcStateCode(countryCode: string, rawState?: string): string {
+  const s = String(rawState || '').trim();
+  if (!s) return '';
+  if (countryCode.toUpperCase() !== 'PK') return s;
+
+  const lower = s.toLowerCase();
+  if (['jk', 'ba', 'ta', 'gb', 'is', 'kp', 'pb', 'sd'].includes(lower)) {
+    return lower.toUpperCase();
+  }
+  if (lower.includes('punjab')) return 'PB';
+  if (lower.includes('sindh')) return 'SD';
+  if (lower.includes('islamabad') || lower === 'ict') return 'IS';
+  if (lower.includes('khyber') || lower.includes('pakhtunkhwa') || lower.includes('kpk') || lower.includes('nwfp')) {
+    return 'KP';
+  }
+  if (lower.includes('balochistan') || lower.includes('baluchistan')) return 'BA';
+  if (lower.includes('gilgit') || lower.includes('baltistan')) return 'GB';
+  if (lower.includes('kashmir') || lower.includes('ajk')) return 'JK';
+  if (lower.includes('fata') || lower.includes('tribal')) return 'TA';
+  return s;
+}
+
+/**
+ * Removes trailing duplicated address parts (address2, city, state, postcode, country)
+ * that older saves may have accidentally concatenated into addressLine1.
+ */
+export function sanitizeStreetAddress(
+  street: string,
+  parts: {
+    addressLine2?: string;
+    city?: string;
+    state?: string;
+    postcode?: string;
+    country?: string;
+  }
+): string {
+  const cleaned = String(street || '').trim();
+  if (!cleaned || !cleaned.includes(',')) return cleaned;
+
+  const knownTokens = new Set<string>();
+  const addToken = (val?: string) => {
+    const t = String(val || '').trim().toLowerCase();
+    if (t) knownTokens.add(t);
+  };
+  addToken(parts.addressLine2);
+  addToken(parts.city);
+  addToken(parts.state);
+  addToken(parts.postcode);
+  addToken(parts.country);
+  const cc = normalizeCountryCode(parts.country);
+  addToken(cc);
+  if (cc === 'PK') {
+    addToken('pakistan');
+    addToken('pk');
+    addToken(normalizeWcStateCode('PK', parts.state));
+    for (const p of [
+      'punjab',
+      'sindh',
+      'islamabad (ict)',
+      'islamabad capital territory',
+      'khyber pakhtunkhwa',
+      'kpk',
+      'balochistan',
+      'gilgit-baltistan',
+      'azad kashmir',
+      'pb',
+      'sd',
+      'is',
+      'kp',
+      'ba',
+      'gb',
+      'jk',
+    ]) {
+      addToken(p);
+    }
+  }
+
+  const segments = cleaned
+    .split(',')
+    .map((seg) => seg.trim())
+    .filter(Boolean);
+
+  // Trim only trailing segments that match separate structured fields (never strip the primary street segment)
+  while (segments.length > 1) {
+    const lastRaw = segments[segments.length - 1];
+    const lastLower = lastRaw.toLowerCase();
+    const postcodeRemoved = parts.postcode
+      ? lastLower.replace(parts.postcode.trim().toLowerCase(), '').trim()
+      : lastLower;
+
+    const isDup =
+      knownTokens.has(lastLower) ||
+      (postcodeRemoved !== lastLower && (!postcodeRemoved || knownTokens.has(postcodeRemoved)));
+    if (isDup) {
+      segments.pop();
+    } else {
+      break;
+    }
+  }
+
+  return segments.join(', ');
+}
+
+export const WC_CARD_GATEWAY_IDS = [
+  'woocommerce_payments',
+  'stripe',
+  'safepay',
+  'ppcp-credit-card-gateway',
+  'square_credit_card',
+] as const;
+
+export function getEnabledWcCardGateway(paymentMethods: string[]): string | null {
+  if (!Array.isArray(paymentMethods) || paymentMethods.length === 0) return null;
+  const lower = new Map(paymentMethods.map((m) => [String(m).trim().toLowerCase(), m]));
+  for (const id of WC_CARD_GATEWAY_IDS) {
+    const match = lower.get(id);
+    if (match) return match;
+  }
+  return null;
 }
 
 export function formatPaymentMethodLabel(id: string): string {
@@ -892,7 +1073,9 @@ export function formatPaymentMethodLabel(id: string): string {
     case 'bacs':
       return 'Direct Bank Transfer (BACS)';
     case 'cheque':
-      return 'Check / Manual Payment';
+      return 'Check Payments';
+    case 'woocommerce_payments':
+      return 'Credit / Debit Card (WooPayments)';
     case 'stripe':
       return 'Credit / Debit Card (Stripe)';
     case 'ppcp-gateway':
@@ -922,7 +1105,13 @@ export async function createWcOrder(params: {
   country?: string;
   postalCode?: string;
   billingAddress?: string;
+  billingAddressLine2?: string;
+  billingCity?: string;
+  billingState?: string;
+  billingPostalCode?: string;
+  billingCountry?: string;
   paymentMethodId?: string;
+  paymentData?: Array<{ key: string; value: string }>;
   note?: string;
   items: CartItem[];
   couponCode?: string;
@@ -941,16 +1130,23 @@ export async function createWcOrder(params: {
   // Ensure a valid session + Nonce exists and verify live cart contents
   const session = await ensureWcCartSession();
   if (!session.ok || !session.cart) {
-    return { ok: false, unavailable: true, error: session.error || 'Could not start WooCommerce checkout session.' };
+    return {
+      ok: false,
+      unavailable: true,
+      error: session.error || 'Could not start WooCommerce checkout session.',
+    };
   }
 
-  // Reconcile cart only if local items differ from server cart to avoid redundant requests
+  // Reconcile cart only if local items differ from server cart (match variation ID when present)
   const serverItems = session.cart.items;
   const sameCart =
     serverItems.length === wcItems.length &&
-    wcItems.every((it) =>
-      serverItems.some((sv) => sv.wcProductId === it.wcProductId && sv.quantity === it.quantity)
-    );
+    wcItems.every((it) => {
+      const targetId = it.wcVariationId || it.wcProductId!;
+      return serverItems.some(
+        (sv) => sv.wcProductId === targetId && sv.quantity === it.quantity
+      );
+    });
 
   if (!sameCart) {
     for (const existing of serverItems) {
@@ -964,6 +1160,7 @@ export async function createWcOrder(params: {
       if (!added.ok) {
         return {
           ok: false,
+          errorCode: undefined,
           error: added.error || `Could not add "${item.name}" to WooCommerce checkout.`,
         };
       }
@@ -979,41 +1176,112 @@ export async function createWcOrder(params: {
     }
   }
 
+  const chosenPaymentId = (params.paymentMethodId || 'cod').trim() || 'cod';
+  if (
+    session.cart.paymentMethods.length > 0 &&
+    !session.cart.paymentMethods.includes(chosenPaymentId)
+  ) {
+    return {
+      ok: false,
+      errorCode: 'WC_PAYMENT_METHOD_UNAVAILABLE',
+      error: `Payment method "${formatPaymentMethodLabel(chosenPaymentId)}" is not currently enabled in WooCommerce. Enabled methods: ${session.cart.paymentMethods.join(', ')}.`,
+    };
+  }
+
   const { firstName, lastName } = splitCustomerName(params.customerName);
-  const countryCode = normalizeCountryCode(params.country);
+  const shipCountryCode = normalizeCountryCode(params.country);
+  const shipStateCode = normalizeWcStateCode(shipCountryCode, params.state);
+  const shipCity = params.city.trim();
+  const shipPostcode = (params.postalCode || '').trim();
+  const shipAddress2 = (params.addressLine2 || '').trim();
+  const shipAddress1 = sanitizeStreetAddress(params.address, {
+    addressLine2: shipAddress2,
+    city: shipCity,
+    state: params.state,
+    postcode: shipPostcode,
+    country: params.country,
+  });
+  const cleanPhone = params.phone.trim();
+
   const shippingAddr = {
     first_name: firstName,
     last_name: lastName,
-    address_1: params.address.trim(),
-    address_2: (params.addressLine2 || '').trim(),
-    city: params.city.trim(),
-    state: (params.state || '').trim(),
-    postcode: (params.postalCode || '').trim(),
-    country: countryCode,
-    phone: params.phone.trim(),
+    address_1: shipAddress1,
+    address_2: shipAddress2,
+    city: shipCity,
+    state: shipStateCode,
+    postcode: shipPostcode,
+    country: shipCountryCode,
+    phone: cleanPhone,
   };
+
+  const billCountryCode = normalizeCountryCode(params.billingCountry || params.country);
+  const billCity = (params.billingCity || shipCity).trim();
+  const billStateRaw = params.billingState !== undefined ? params.billingState : params.state;
+  const billStateCode = normalizeWcStateCode(billCountryCode, billStateRaw);
+  const billPostcode = (params.billingPostalCode !== undefined ? params.billingPostalCode : shipPostcode).trim();
+  const billAddress2 = (params.billingAddressLine2 !== undefined ? params.billingAddressLine2 : shipAddress2).trim();
+  const hasSeparateBilling = Boolean(
+    params.billingAddress && params.billingAddress.trim() && params.billingAddress.trim() !== params.address.trim()
+  );
+  const billAddress1 = hasSeparateBilling
+    ? sanitizeStreetAddress(params.billingAddress!, {
+        addressLine2: billAddress2,
+        city: billCity,
+        state: billStateRaw,
+        postcode: billPostcode,
+        country: params.billingCountry || params.country,
+      })
+    : shipAddress1;
+
   const billingAddr = {
-    ...shippingAddr,
-    address_1: (params.billingAddress || params.address).trim(),
+    first_name: firstName,
+    last_name: lastName,
+    address_1: billAddress1,
+    address_2: hasSeparateBilling ? (params.billingAddressLine2 || '').trim() : shipAddress2,
+    city: billCity,
+    state: billStateCode,
+    postcode: billPostcode,
+    country: billCountryCode,
+    phone: cleanPhone,
     email: (params.email || '').trim() || `guest-${Date.now()}@kararmatab.com`,
   };
 
-  const chosenPaymentId = (params.paymentMethodId || 'cod').trim() || 'cod';
-  const checkoutRes = await wcProxyRequest('checkout', {
+  const checkoutBody: Record<string, unknown> = {
+    billing_address: billingAddr,
+    shipping_address: shippingAddr,
+    payment_method: chosenPaymentId,
+    customer_note: (params.note || 'Order placed via Karar Matab storefront').trim(),
+    ...(Array.isArray(params.paymentData) && params.paymentData.length > 0
+      ? { payment_data: params.paymentData }
+      : {}),
+  };
+
+  let checkoutRes = await wcProxyRequest('checkout', {
     method: 'POST',
-    body: {
-      billing_address: billingAddr,
-      shipping_address: shippingAddr,
-      payment_method: chosenPaymentId,
-      customer_note: (params.note || 'Order placed via Karar Matab storefront').trim(),
-    },
+    body: checkoutBody,
   });
 
+  // Safe single retry ONLY when WooCommerce rejects a stale nonce BEFORE order creation
+  if (!checkoutRes.ok && checkoutRes.errorCode === 'woocommerce_rest_invalid_nonce') {
+    await ensureWcCartSession();
+    checkoutRes = await wcProxyRequest('checkout', {
+      method: 'POST',
+      body: checkoutBody,
+    });
+  }
+
   if (!checkoutRes.ok) {
+    const friendlyError =
+      checkoutRes.errorCode === 'woocommerce_rest_cart_empty'
+        ? 'Your WooCommerce cart session expired or is empty. Please re-add your items and try again.'
+        : checkoutRes.error || 'WooCommerce checkout could not be completed.';
     return {
       ok: false,
       unavailable: checkoutRes.unavailable,
-      error: checkoutRes.error || 'WooCommerce checkout could not be completed.',
+      errorCode: checkoutRes.errorCode,
+      errorDetails: checkoutRes.errorDetails,
+      error: friendlyError,
     };
   }
 
@@ -1023,15 +1291,31 @@ export async function createWcOrder(params: {
     order_key?: string;
     status?: string;
     payment_method?: string;
+    redirect_url?: string;
     payment_result?: {
       payment_status?: string;
+      payment_details?: Array<{ key?: string; value?: string }>;
       redirect_url?: string;
     };
   };
 
-  // Validate redirect_url strictly to HTTPS before passing to UI
+  if (payload.payment_result?.payment_status === 'failure') {
+    const detailMsg = Array.isArray(payload.payment_result.payment_details)
+      ? payload.payment_result.payment_details
+          .map((d) => (d?.value ? stripHtml(d.value) : ''))
+          .filter(Boolean)
+          .join(' ')
+      : '';
+    return {
+      ok: false,
+      errorCode: 'WC_PAYMENT_FAILED',
+      error: detailMsg || 'WooCommerce payment failed. Please review your payment method and try again.',
+    };
+  }
+
+  // Validate redirect_url strictly to HTTPS before passing to UI (supports both nested and top-level)
   let safeRedirectUrl: string | undefined;
-  const rawRedirect = payload.payment_result?.redirect_url;
+  const rawRedirect = payload.payment_result?.redirect_url || payload.redirect_url;
   if (typeof rawRedirect === 'string' && rawRedirect.trim()) {
     try {
       const u = new URL(rawRedirect.trim());
@@ -1041,8 +1325,9 @@ export async function createWcOrder(params: {
     }
   }
 
-  // Clear local WC cart token so the next order begins with a clean empty cart
+  // Clear local WC cart token and nonce so the next order begins with a clean empty session
   writeStorage(CART_TOKEN_STORAGE_KEY, '');
+  writeStorage(NONCE_STORAGE_KEY, '');
 
   return {
     ok: true,

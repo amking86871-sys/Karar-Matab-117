@@ -327,9 +327,10 @@ export default async function handler(req: ProxyRequest, res: ServerResponse) {
       return sendJson(res, 502, {
         configured: true,
         code: looksLikeChallenge ? 'WC_UPSTREAM_BLOCKED' : 'NON_JSON_UPSTREAM',
+        upstreamStatus: upstream.status,
         error: looksLikeChallenge
           ? 'WooCommerce host returned an HTML anti-bot challenge instead of JSON. Move WordPress to hosting that allows REST API JSON.'
-          : 'WooCommerce backend did not return JSON.',
+          : `WooCommerce backend did not return JSON (HTTP ${upstream.status}).`,
       });
     }
 

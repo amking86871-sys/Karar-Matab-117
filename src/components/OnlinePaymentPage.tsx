@@ -31,6 +31,8 @@ import { PAKISTAN_BANKS, PakistanBank } from '../data/pakistanBanks';
 import { supabase } from '../lib/supabase';
 import { trackSupabaseOrder } from '../lib/supabaseService';
 
+import { getEnabledWcCardGateway } from '../lib/woocommerceStoreApi';
+
 export type OnlinePaymentMethodId = 'jazzcash' | 'easypaisa' | 'bank' | 'card';
 
 export interface OnlinePaymentDraft {
@@ -39,7 +41,11 @@ export interface OnlinePaymentDraft {
   phone: string;
   email?: string;
   city: string;
+  state?: string;
+  postalCode?: string;
+  country?: string;
   address: string;
+  addressLine2?: string;
   appliedPromo?: string | null;
   discount?: number;
   deliveryFee?: number;
@@ -52,6 +58,8 @@ export function OnlinePaymentPage({
   draft,
   cartItems,
   currency = 'PKR',
+  wcActive = false,
+  wcPaymentMethods = [],
   onBackToStore,
   onBackToCart,
   onPlaceOrder,
@@ -61,11 +69,14 @@ export function OnlinePaymentPage({
   draft: OnlinePaymentDraft | null;
   cartItems: CartItem[];
   currency?: 'PKR' | 'USD' | 'AED';
+  wcActive?: boolean;
+  wcPaymentMethods?: string[];
   onBackToStore: () => void;
   onBackToCart: () => void;
   onPlaceOrder: (
     order: Omit<PlacedOrder, 'orderId' | 'createdAt' | 'status'>,
-    clearCart?: boolean
+    clearCart?: boolean,
+    onError?: (message: string) => void
   ) => PlacedOrder | Promise<PlacedOrder | null>;
   onTrackOrder: (orderId?: string) => void;
   onNotify: (msg: string) => void;
@@ -198,6 +209,17 @@ export function OnlinePaymentPage({
     };
   }, [confirmed?.order.orderId]);
 
+  const enabledWcLower = new Set(wcPaymentMethods.map((m) => String(m).trim().toLowerCase()));
+  const enabledWcCardGateway = getEnabledWcCardGateway(wcPaymentMethods);
+  const isMethodEnabled = (id: OnlinePaymentMethodId): boolean => {
+    if (!wcActive) return id !== 'card';
+    if (id === 'bank') return enabledWcLower.has('bacs');
+    if (id === 'jazzcash') return enabledWcLower.has('jazzcash');
+    if (id === 'easypaisa') return enabledWcLower.has('easypaisa');
+    if (id === 'card') return Boolean(enabledWcCardGateway);
+    return false;
+  };
+
   const methodOptions: {
     id: OnlinePaymentMethodId;
     label: string;
@@ -206,34 +228,53 @@ export function OnlinePaymentPage({
     icon: React.ReactNode;
   }[] = [
     {
-      id: 'jazzcash',
+      id: 'jazzcash' as const,
       label: 'JazzCash',
       subtitle: 'Instant Wallet (+92 300 1234567)',
       badge: 'JC',
       icon: <Smartphone className="w-4 h-4" />,
     },
     {
-      id: 'easypaisa',
+      id: 'easypaisa' as const,
       label: 'Easypaisa',
       subtitle: 'Instant Wallet (+92 300 1234567)',
       badge: 'EP',
       icon: <Smartphone className="w-4 h-4" />,
     },
     {
-      id: 'bank',
-      label: 'Bank Transfer (IBFT)',
-      subtitle: `${PAKISTAN_BANKS.length} Pakistani Banks · Instant IBFT`,
-      badge: 'IBFT',
+      id: 'bank' as const,
+      label: 'Bank Transfer (BACS / IBFT)',
+      subtitle: `${PAKISTAN_BANKS.length} Pakistani Banks · Direct Bank Transfer`,
+      badge: 'BACS',
       icon: <Banknote className="w-4 h-4" />,
     },
     {
-      id: 'card',
+      id: 'card' as const,
       label: 'Pay Card (Debit / Credit)',
-      subtitle: 'Visa · Mastercard · UnionPay · PayPak',
+      subtitle: enabledWcCardGateway
+        ? `Enabled via WooCommerce (${enabledWcCardGateway})`
+        : 'Not enabled in WooCommerce yet',
       badge: 'PAY CARD',
       icon: <CreditCard className="w-4 h-4" />,
     },
-  ];
+  ].filter((opt) => isMethodEnabled(opt.id));
+
+  useEffect(() => {
+    if (!wcActive) return;
+    const isCurrentEnabled =
+      selectedMethod === 'bank'
+        ? enabledWcLower.has('bacs')
+        : selectedMethod === 'jazzcash'
+        ? enabledWcLower.has('jazzcash')
+        : selectedMethod === 'easypaisa'
+        ? enabledWcLower.has('easypaisa')
+        : selectedMethod === 'card'
+        ? Boolean(enabledWcCardGateway)
+        : false;
+    if (!isCurrentEnabled && methodOptions.length > 0) {
+      setSelectedMethod(methodOptions[0].id);
+    }
+  }, [wcActive, wcPaymentMethods, selectedMethod, enabledWcCardGateway]);
 
   const methodDisplayName =
     methodOptions.find((m) => m.id === selectedMethod)?.label ?? 'Online Payment';
@@ -243,6 +284,15 @@ export function OnlinePaymentPage({
   const handleProceedPayment = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
     if (isSendingOrder) return;
+
+    if (!isMethodEnabled(selectedMethod)) {
+      setError(
+        selectedMethod === 'card'
+          ? 'Card payments are not currently enabled in WooCommerce. Please return to checkout and select Cash on Delivery (COD) or Direct Bank Transfer (BACS).'
+          : `${methodDisplayName} is not currently enabled in WooCommerce. Please choose an enabled payment method.`
+      );
+      return;
+    }
 
     if (activeItems.length === 0) {
       setError('Your herbal bag is empty. Please add a remedy before completing payment.');
@@ -261,6 +311,12 @@ export function OnlinePaymentPage({
     }
 
     if (selectedMethod === 'card') {
+      if (wcActive) {
+        setError(
+          'Online card payments must be completed securely on WooCommerce checkout once a card gateway (e.g. WooPayments/Stripe) is enabled. We do not collect raw card numbers here.'
+        );
+        return;
+      }
       const cardDigits = cardNumber.replace(/\D/g, '');
       const expiryMatch = cardExpiry.match(/^(\d{2})\/(\d{2})$/);
       const expMonth = expiryMatch ? Number(expiryMatch[1]) : 0;
@@ -297,7 +353,7 @@ export function OnlinePaymentPage({
           name: fullName.trim(),
           phone: accountNumber.trim(),
           city: cleanCity,
-          addressLine1: cleanAddress,
+          addressLine1: existing.addressLine1 || cleanAddress,
         })
       );
     } catch {
@@ -313,6 +369,20 @@ export function OnlinePaymentPage({
         ? `Bank Transfer (IBFT) - ${selectedBank.name} (${accountNumber.trim()})`
         : `${methodDisplayName} (${accountNumber.trim()})`;
 
+    const wcPaymentMethodId =
+      selectedMethod === 'bank'
+        ? 'bacs'
+        : selectedMethod === 'card'
+        ? enabledWcCardGateway || ''
+        : selectedMethod;
+
+    if (wcActive && !wcPaymentMethodId) {
+      setError('Selected payment method is not enabled in WooCommerce.');
+      return;
+    }
+
+    setIsSendingOrder(true);
+    let realOrderError = '';
     const order = await Promise.resolve(
       onPlaceOrder(
         {
@@ -320,22 +390,32 @@ export function OnlinePaymentPage({
           phone: accountNumber.trim(),
           email: draft?.email,
           city: cleanCity,
+          state: draft?.state,
+          postalCode: draft?.postalCode,
+          country: draft?.country,
           address: cleanAddress,
+          addressLine2: draft?.addressLine2,
           paymentMethod: fullMethodLabel,
-          paymentMethodId: selectedMethod === 'bank' ? 'bacs' : selectedMethod,
+          paymentMethodId: wcPaymentMethodId,
           subtotal,
           discount,
           shippingFee: deliveryFee,
           couponCode: draft?.appliedPromo || undefined,
           items: activeItems,
           total,
+          notes: txnRef.trim() ? `Payment Ref / TID: ${txnRef.trim()}` : undefined,
         },
-        draft?.clearCartOnPlace ?? true
+        draft?.clearCartOnPlace ?? true,
+        (msg) => {
+          realOrderError = msg;
+        }
       )
     );
     if (!order) {
       setIsSendingOrder(false);
-      setError('Order could not be completed. Please review your details and try again.');
+      setError(
+        realOrderError || 'Order could not be completed. Please review your details and try again.'
+      );
       return;
     }
 
@@ -358,7 +438,6 @@ export function OnlinePaymentPage({
       .filter(Boolean)
       .join('\n');
 
-    setIsSendingOrder(true);
     await new Promise((resolve) => window.setTimeout(resolve, 880));
     const waUrl = buildWhatsAppOrderUrl(waMessage);
     if (sendWhatsAppToo) {
@@ -536,8 +615,25 @@ export function OnlinePaymentPage({
                 </div>
               </div>
 
+              {methodOptions.length === 0 ? (
+                <div className="rounded-2xl border border-amber-200 bg-amber-50 p-6 text-center space-y-3">
+                  <p className="text-sm font-bold text-amber-900">
+                    No online payment methods are currently enabled in WooCommerce.
+                  </p>
+                  <p className="text-xs text-amber-800 max-w-md mx-auto">
+                    Please return to your cart and complete your order using Cash on Delivery (COD), or enable Direct Bank Transfer (BACS) / a card gateway in WordPress WooCommerce Settings.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={onBackToCart}
+                    className="px-5 py-2.5 rounded-full bg-[#054223] hover:bg-[#074d1b] text-white text-xs font-bold transition-colors cursor-pointer"
+                  >
+                    Return to Cart Checkout
+                  </button>
+                </div>
+              ) : (
               <div className="grid grid-cols-1 lg:grid-cols-[0.88fr_1.12fr] gap-6 items-start">
-                {/* Left List of 4 Payment Methods with Real Logos */}
+                {/* Left List of Enabled Payment Methods with Real Logos */}
                 <div className="space-y-2.5">
                   {methodOptions.map((opt) => {
                     const isSelected = selectedMethod === opt.id;
@@ -625,7 +721,7 @@ export function OnlinePaymentPage({
                       digits: string;
                       tag: string;
                     }[]
-                  ).map((c) => {
+                  ).filter((c) => isMethodEnabled(c.id)).map((c) => {
                     const active = selectedMethod === c.id;
                     return (
                       <motion.button
@@ -666,6 +762,7 @@ export function OnlinePaymentPage({
                   })}
                 </div>
               </div>
+              )}
             </div>
           ) : pageStep === 'banks' ? (
             /* STEP 2 (BANK FLOW): FULL SEARCHABLE LIST OF ALL PAKISTANI BANKS */
@@ -714,7 +811,7 @@ export function OnlinePaymentPage({
                       { id: 'bank', label: 'IBFT' },
                       { id: 'card', label: 'Pay Card' },
                     ] as { id: OnlinePaymentMethodId; label: string }[]
-                  ).map((tab) => {
+                  ).filter((tab) => isMethodEnabled(tab.id)).map((tab) => {
                     const active = selectedMethod === tab.id;
                     return (
                       <button

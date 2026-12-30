@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { motion } from 'motion/react';
+import { motion, useReducedMotion } from 'motion/react';
 import {
   AlertCircle,
   ArrowRight,
@@ -38,10 +38,12 @@ import {
   AmbientBotanicalBackdrop,
   AnimatedImageReveal,
   EASE_PREMIUM,
+  EASE_ZOOM_OUT,
   MaskedTextReveal,
   ScrollRevealSection,
   StaggerGrid,
   StaggerItem,
+  ZOOM_FORWARD_DURATION,
 } from './MotionPrimitives';
 import type { FlightSourceRect } from './FlyingProductOverlay';
 import { SendAnimatedButton } from './SendAnimatedButton';
@@ -88,6 +90,7 @@ export function FlashSaleCountdownBar({
 }) {
   const [remaining, setRemaining] = useState({ d: 1, h: 11, m: 59, s: 59 });
   const t = getTranslations(lang);
+  const prefersReduced = useReducedMotion();
 
   useEffect(() => {
     let targetMs = resolveActiveTargetMs(endsAt);
@@ -123,7 +126,13 @@ export function FlashSaleCountdownBar({
   ];
 
   return (
-    <section className="relative overflow-hidden bg-gradient-to-r from-[#032e1a] via-[#074d1b] to-[#032e1a] dark:from-[#02190e] dark:via-[#06341c] dark:to-[#02190e] text-white py-4 border-y border-[#dcb555]/45 shadow-sm">
+    <motion.section
+      initial={prefersReduced ? false : { opacity: 0, scale: 0.85 }}
+      whileInView={{ opacity: 1, scale: 1 }}
+      viewport={{ once: true, amount: 'some' }}
+      transition={{ duration: prefersReduced ? 0 : ZOOM_FORWARD_DURATION, ease: EASE_ZOOM_OUT }}
+      className="relative overflow-hidden bg-gradient-to-r from-[#032e1a] via-[#074d1b] to-[#032e1a] dark:from-[#02190e] dark:via-[#06341c] dark:to-[#02190e] text-white py-4 border-y border-[#dcb555]/45 shadow-sm"
+    >
       <div
         aria-hidden="true"
         className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_top,rgba(250,204,21,0.12),transparent_65%)]"
@@ -139,15 +148,15 @@ export function FlashSaleCountdownBar({
           </div>
           <div>
             <div className="flex items-center gap-2">
-              <span className="text-[10px] font-black uppercase tracking-[0.14em] px-2 py-0.5 rounded bg-[#facc15]/15 text-[#facc15] border border-[#facc15]/35">
+              <span className="text-[11px] font-black uppercase tracking-[0.14em] px-2 py-0.5 rounded bg-[#facc15]/15 text-[#facc15] border border-[#facc15]/35">
                 Live Offer
               </span>
               <p className="text-xs sm:text-sm font-extrabold tracking-tight text-white">
                 {t.flashCountdownTitle}
               </p>
             </div>
-            <p className="text-[11px] text-emerald-100/85 mt-0.5 flex items-center gap-1.5">
-              <Clock className="w-3 h-3 text-[#facc15] shrink-0" />
+            <p className="text-[12.5px] text-emerald-100/85 mt-0.5 flex items-center gap-1.5">
+              <Clock className="w-3.5 h-3.5 text-[#facc15] shrink-0" />
               <span>{t.flashFreeDelivery}</span>
             </p>
           </div>
@@ -203,7 +212,7 @@ export function FlashSaleCountdownBar({
           </motion.button>
         </div>
       </div>
-    </section>
+    </motion.section>
   );
 }
 
@@ -252,11 +261,11 @@ export function ProductShowcaseSection({
 
           <div className="flex flex-wrap items-center justify-center gap-2 text-center max-w-[72%] sm:max-w-none">
             {badgeText && (
-              <span className="px-2.5 py-0.5 rounded-md bg-[#074d1b] text-[#facc15] text-[10px] font-extrabold uppercase tracking-wide shadow-xs">
+              <span className="px-2.5 py-0.5 rounded-md bg-[#074d1b] text-[#facc15] text-[11px] font-extrabold uppercase tracking-wide shadow-xs">
                 {badgeText}
               </span>
             )}
-            <h2 className="font-display font-extrabold text-[17px] sm:text-[19px] text-gray-900 dark:text-gray-100">
+            <h2 className="font-display font-extrabold text-[19px] sm:text-[22px] text-gray-900 dark:text-gray-100">
               <MaskedTextReveal>{title}</MaskedTextReveal>
             </h2>
           </div>
@@ -565,7 +574,7 @@ export function TopBrandsSection({
   return (
     <ScrollRevealSection className="bg-white dark:bg-[#0e1b14] py-6 border-b border-gray-100 dark:border-emerald-950/60">
       <div className="max-w-[980px] mx-auto px-4">
-        <h2 className="section-heading-lines font-display font-bold text-[17px] text-gray-900 dark:text-gray-100 text-center mb-4">
+        <h2 className="section-heading-lines font-display font-bold text-[19.5px] text-gray-900 dark:text-gray-100 text-center mb-4">
           <MaskedTextReveal>{t.topBrandsTitle}</MaskedTextReveal>
         </h2>
         <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
@@ -738,7 +747,7 @@ export function CustomerReviewsSection({
     <ScrollRevealSection id="customer-reviews" className="bg-[#f4f6f5] dark:bg-[#0b1610] py-6">
       <div className="max-w-[980px] mx-auto px-4">
         <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
-          <h2 className="section-heading-lines font-display font-bold text-[17px] text-gray-900 dark:text-gray-100">
+          <h2 className="section-heading-lines font-display font-bold text-[19.5px] text-gray-900 dark:text-gray-100">
             <MaskedTextReveal>{t.customerReviewsTitle}</MaskedTextReveal>
           </h2>
           <div className="flex items-center gap-2">
@@ -1026,7 +1035,7 @@ export function SocialShowcaseSection({
     <ScrollRevealSection className="bg-white dark:bg-[#0e1b14] py-6">
       <div className="max-w-[980px] mx-auto px-4">
         <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
-          <h2 className="font-display font-bold text-[17px] text-gray-900 dark:text-gray-100 flex items-center gap-2">
+          <h2 className="font-display font-bold text-[19.5px] text-gray-900 dark:text-gray-100 flex items-center gap-2">
             <Instagram className="w-4 h-4 text-[#074d1b] dark:text-[#facc15]" />
             <span>{t.socialShowcaseTitle}</span>
           </h2>

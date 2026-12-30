@@ -31,6 +31,7 @@ import {
 } from 'lucide-react';
 import {
   formatPaymentMethodLabel,
+  sanitizeStreetAddress,
   type WcCartTotals,
   type WcShippingRate,
   type WcCartCoupon,
@@ -86,8 +87,10 @@ export interface PlacedOrder {
   phone: string;
   email?: string;
   country?: string;
+  state?: string;
   postalCode?: string;
   address: string;
+  addressLine2?: string;
   billingAddress?: string;
   city: string;
   shippingMethod?: string;
@@ -581,7 +584,8 @@ export function CartDrawer({
   onRemove: (id: string) => void;
   onPlaceOrder: (
     order: Omit<PlacedOrder, 'orderId' | 'createdAt' | 'status'>,
-    clearCart?: boolean
+    clearCart?: boolean,
+    onError?: (message: string) => void
   ) => PlacedOrder | Promise<PlacedOrder | null>;
   onToggleSaveProduct: (product: Product) => void;
   onMoveSavedToCart: (product: Product) => void;
@@ -594,7 +598,11 @@ export function CartDrawer({
     phone: string;
     email?: string;
     city: string;
+    state?: string;
+    postalCode?: string;
+    country?: string;
     address: string;
+    addressLine2?: string;
     appliedPromo?: string | null;
     discount?: number;
     deliveryFee?: number;
@@ -634,12 +642,20 @@ export function CartDrawer({
   const [email, setEmail] = useState<string>(savedCheckoutDefaults.email || '');
   const [name, setName] = useState<string>(savedCheckoutDefaults.name || '');
   const [phone, setPhone] = useState<string>(savedCheckoutDefaults.phone || '');
-  const [addressLine1, setAddressLine1] = useState<string>(savedCheckoutDefaults.addressLine1 || '');
   const [addressLine2, setAddressLine2] = useState<string>(savedCheckoutDefaults.addressLine2 || '');
   const [city, setCity] = useState<string>(savedCheckoutDefaults.city || '');
   const [province, setProvince] = useState<string>(savedCheckoutDefaults.province || 'Punjab');
   const [postalCode, setPostalCode] = useState<string>(savedCheckoutDefaults.postalCode || '');
   const [country, setCountry] = useState<string>(savedCheckoutDefaults.country || 'Pakistan');
+  const [addressLine1, setAddressLine1] = useState<string>(() =>
+    sanitizeStreetAddress(savedCheckoutDefaults.addressLine1 || '', {
+      addressLine2: savedCheckoutDefaults.addressLine2 || '',
+      city: savedCheckoutDefaults.city || '',
+      state: savedCheckoutDefaults.province || 'Punjab',
+      postcode: savedCheckoutDefaults.postalCode || '',
+      country: savedCheckoutDefaults.country || 'Pakistan',
+    })
+  );
   const [shippingMethod, setShippingMethod] = useState<'standard' | 'express'>('standard');
   const [sameBillingAddress, setSameBillingAddress] = useState<boolean>(true);
   const [billingAddress, setBillingAddress] = useState<string>('');
@@ -794,6 +810,16 @@ export function CartDrawer({
     if (!onlineAccountNumber.trim()) {
       setOnlineAccountNumber(phone.trim());
     }
+    const cleanStreet = sanitizeStreetAddress(addressLine1, {
+      addressLine2: addressLine2.trim(),
+      city: city.trim(),
+      state: province,
+      postcode: postalCode.trim(),
+      country,
+    });
+    if (cleanStreet !== addressLine1) {
+      setAddressLine1(cleanStreet);
+    }
     if (saveInfo) {
       try {
         localStorage.setItem(
@@ -802,7 +828,7 @@ export function CartDrawer({
             email: email.trim(),
             name: name.trim(),
             phone: phone.trim(),
-            addressLine1: addressLine1.trim(),
+            addressLine1: cleanStreet,
             addressLine2: addressLine2.trim(),
             city: city.trim(),
             province,
@@ -852,15 +878,23 @@ export function CartDrawer({
     submitLockRef.current = true;
     setIsSubmittingOrder(true);
 
-    const formattedAddress = [
-      addressLine1.trim(),
-      addressLine2.trim(),
-      province,
-      postalCode.trim(),
+    const cleanStreet1 = sanitizeStreetAddress(addressLine1, {
+      addressLine2: addressLine2.trim(),
+      city: city.trim(),
+      state: province,
+      postcode: postalCode.trim(),
       country,
-    ]
-      .filter(Boolean)
-      .join(', ');
+    });
+    const cleanStreet2 = addressLine2.trim();
+    const cleanCity = city.trim();
+    const cleanPostal = postalCode.trim();
+    const formattedAddress = Array.from(
+      new Set(
+        [cleanStreet1, cleanStreet2, cleanCity, province, cleanPostal, country]
+          .map((s) => s.trim())
+          .filter(Boolean)
+      )
+    ).join(', ');
 
     const effectivePhone =
       !effectiveWcPaymentMode && paymentMethod !== 'cod' && onlineAccountNumber.trim()
@@ -870,6 +904,7 @@ export function CartDrawer({
     const selectedShippingRate = wcShippingRates.find((r) => r.selected);
 
     try {
+      let realOrderError = '';
       const orderResult = await Promise.resolve(
         onPlaceOrder(
           {
@@ -877,12 +912,14 @@ export function CartDrawer({
             phone: effectivePhone,
             email: email.trim() || undefined,
             country,
-            postalCode: postalCode.trim() || undefined,
-            city: city.trim(),
-            address: addressLine1.trim(),
+            state: province,
+            postalCode: cleanPostal || undefined,
+            city: cleanCity,
+            address: cleanStreet1,
+            addressLine2: cleanStreet2 || undefined,
             billingAddress: sameBillingAddress
-              ? addressLine1.trim()
-              : billingAddress.trim() || addressLine1.trim(),
+              ? cleanStreet1
+              : billingAddress.trim() || cleanStreet1,
             shippingMethod:
               effectiveWcPaymentMode && selectedShippingRate
                 ? selectedShippingRate.name
@@ -898,14 +935,18 @@ export function CartDrawer({
             couponCode: activeCouponLabel || undefined,
             items,
             total,
-            notes: [addressLine2.trim(), province].filter(Boolean).join(', ') || undefined,
           },
-          true
+          true,
+          (msg) => {
+            realOrderError = msg;
+          }
         )
       );
 
       if (!orderResult) {
-        setError('Order could not be completed. Please review your details and try again.');
+        setError(
+          realOrderError || 'Order could not be completed. Please review your details and try again.'
+        );
         return;
       }
 
@@ -1222,7 +1263,14 @@ export function CartDrawer({
                               if (addr.email) setEmail(addr.email);
                               setCountry(addr.country || 'Pakistan');
                               setCity(addr.city);
-                              setAddressLine1(addr.addressLine1);
+                              setAddressLine1(
+                                sanitizeStreetAddress(addr.addressLine1, {
+                                  city: addr.city,
+                                  state: province,
+                                  postcode: addr.postalCode,
+                                  country: addr.country || 'Pakistan',
+                                })
+                              );
                               if (addr.postalCode) setPostalCode(addr.postalCode);
                               onNotify(`Loaded saved "${addr.label}" address`);
                             }}
@@ -1517,14 +1565,25 @@ export function CartDrawer({
                               <p className="text-[11px] text-gray-500 mt-1">
                                 {isCod
                                   ? 'Pay in cash when your parcel arrives.'
-                                  : isBank
+                                  : gwId === 'bacs'
                                   ? 'Order will be placed on hold until bank transfer is confirmed in WooCommerce.'
+                                  : gwId === 'cheque'
+                                  ? 'Order will be placed on hold until check payment is cleared in WooCommerce.'
+                                  : gwId === 'woocommerce_payments'
+                                  ? 'Complete card payment securely via WooPayments checkout redirect.'
                                   : 'Processed securely via WooCommerce checkout gateway.'}
                               </p>
                             </div>
                           </button>
                         );
                       })}
+                    </div>
+                  ) : wcActive ? (
+                    <div className="p-4 rounded-xl border border-amber-200 bg-amber-50 text-xs text-amber-800 space-y-1">
+                      <p className="font-bold">Loading WooCommerce payment methods...</p>
+                      <p>
+                        If payment methods do not appear, refresh the page and ensure Cash on Delivery (COD) or Direct Bank Transfer (BACS) is enabled in WordPress → WooCommerce → Settings → Payments.
+                      </p>
                     </div>
                   ) : (
                     <div className="space-y-2.5">
@@ -1551,15 +1610,6 @@ export function CartDrawer({
                       const active = paymentMethod === opt.id;
                       const openDedicatedNextPage = (method: 'jazzcash' | 'bank') => {
                         if (!onOpenPaymentPage) return false;
-                        const formattedAddress = [
-                          addressLine1.trim(),
-                          addressLine2.trim(),
-                          province,
-                          postalCode.trim(),
-                          country,
-                        ]
-                          .filter(Boolean)
-                          .join(', ');
                         onClose();
                         onOpenPaymentPage({
                           method,
@@ -1567,7 +1617,13 @@ export function CartDrawer({
                           phone: (onlineAccountNumber || phone).trim(),
                           email: email.trim(),
                           city: city.trim(),
-                          address: formattedAddress,
+                          address: sanitizeStreetAddress(addressLine1, {
+                            addressLine2: addressLine2.trim(),
+                            city: city.trim(),
+                            state: province,
+                            postcode: postalCode.trim(),
+                            country,
+                          }),
                           appliedPromo,
                           discount,
                           deliveryFee,
@@ -1653,15 +1709,6 @@ export function CartDrawer({
                         type="button"
                         onClick={() => {
                           if (onOpenPaymentPage) {
-                            const formattedAddress = [
-                              addressLine1.trim(),
-                              addressLine2.trim(),
-                              province,
-                              postalCode.trim(),
-                              country,
-                            ]
-                              .filter(Boolean)
-                              .join(', ');
                             onClose();
                             onOpenPaymentPage({
                               method: paymentMethod === 'wallet' ? 'jazzcash' : 'bank',
@@ -1669,7 +1716,13 @@ export function CartDrawer({
                               phone: (onlineAccountNumber || phone).trim(),
                               email: email.trim(),
                               city: city.trim(),
-                              address: formattedAddress,
+                              address: sanitizeStreetAddress(addressLine1, {
+                                addressLine2: addressLine2.trim(),
+                                city: city.trim(),
+                                state: province,
+                                postcode: postalCode.trim(),
+                                country,
+                              }),
                               appliedPromo,
                               discount,
                               deliveryFee,
@@ -1700,15 +1753,6 @@ export function CartDrawer({
                       type="button"
                       onClick={() => {
                         if (!effectiveWcPaymentMode && paymentMethod !== 'cod' && onOpenPaymentPage) {
-                          const formattedAddress = [
-                            addressLine1.trim(),
-                            addressLine2.trim(),
-                            province,
-                            postalCode.trim(),
-                            country,
-                          ]
-                            .filter(Boolean)
-                            .join(', ');
                           onClose();
                           onOpenPaymentPage({
                             method: paymentMethod === 'wallet' ? 'jazzcash' : 'bank',
@@ -1716,7 +1760,13 @@ export function CartDrawer({
                             phone: (onlineAccountNumber || phone).trim(),
                             email: email.trim(),
                             city: city.trim(),
-                            address: formattedAddress,
+                            address: sanitizeStreetAddress(addressLine1, {
+                              addressLine2: addressLine2.trim(),
+                              city: city.trim(),
+                              state: province,
+                              postcode: postalCode.trim(),
+                              country,
+                            }),
                             appliedPromo,
                             discount,
                             deliveryFee,
@@ -1760,9 +1810,22 @@ export function CartDrawer({
                         {name} · {phone}
                       </p>
                       <p>
-                        {addressLine1}
-                        {addressLine2 ? `, ${addressLine2}` : ''}, {city}, {province}
-                        {postalCode ? ` ${postalCode}` : ''}, {country}
+                        {[
+                          sanitizeStreetAddress(addressLine1, {
+                            addressLine2: addressLine2.trim(),
+                            city: city.trim(),
+                            state: province,
+                            postcode: postalCode.trim(),
+                            country,
+                          }),
+                          addressLine2.trim(),
+                          city.trim(),
+                          province,
+                          postalCode.trim(),
+                          country,
+                        ]
+                          .filter(Boolean)
+                          .join(', ')}
                       </p>
                     </div>
                   </div>

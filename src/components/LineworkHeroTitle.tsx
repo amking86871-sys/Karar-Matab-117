@@ -705,7 +705,7 @@ export function LineworkHeroTitle({
 
       <h1
         aria-label={`${titleTop} ${titleHighlight}`}
-        className="font-display font-extrabold text-[30px] sm:text-[38px] leading-[1.1] tracking-tight relative z-10 pb-1.5"
+        className="font-display font-extrabold text-[34px] sm:text-[43px] leading-[1.1] tracking-tight relative z-10 pb-1.5"
       >
         {renderAnimatedWord(titleTop, 'top', 0, 'text-white')}
         <span ref={highlightRef} className="inline-block">

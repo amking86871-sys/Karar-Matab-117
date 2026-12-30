@@ -226,8 +226,11 @@ export function AmbientBotanicalBackdrop({ variant = 'hero' }: { variant?: 'hero
 }
 
 /* -------------------------------------------------------------------------- */
-/*               3. SCROLL-TRIGGERED FADE & SLIDE-UP CONTAINERS               */
+/*               3. SCROLL-TRIGGERED ZOOM-FORWARD REVEAL CONTAINERS           */
 /* -------------------------------------------------------------------------- */
+export const ZOOM_FORWARD_DURATION = 1.2;
+export const EASE_ZOOM_OUT = [0.16, 1, 0.3, 1] as const;
+
 export function ScrollRevealSection({
   children,
   className = '',
@@ -239,14 +242,19 @@ export function ScrollRevealSection({
   delay?: number;
   id?: string;
 }) {
+  const prefersReduced = useReducedMotion();
   return (
     <motion.section
       id={id}
-      initial={{ opacity: 0, y: 24 }}
-      whileInView={{ opacity: 1, y: 0 }}
-      viewport={{ once: true, amount: 0.12 }}
-      transition={{ duration: 0.52, delay, ease: EASE_PREMIUM }}
-      className={className}
+      initial={prefersReduced ? false : { opacity: 0, scale: 0.85 }}
+      whileInView={{ opacity: 1, scale: 1 }}
+      viewport={{ once: true, amount: 'some' }}
+      transition={{
+        duration: prefersReduced ? 0 : ZOOM_FORWARD_DURATION,
+        delay: prefersReduced ? 0 : delay,
+        ease: EASE_ZOOM_OUT,
+      }}
+      className={`overflow-x-clip ${className}`}
     >
       {children}
     </motion.section>
@@ -262,9 +270,10 @@ export function MaskedTextReveal({
   className?: string;
   delay?: number;
 }) {
+  const prefersReduced = useReducedMotion();
   return (
     <motion.span
-      initial="hidden"
+      initial={prefersReduced ? 'visible' : 'hidden'}
       whileInView="visible"
       viewport={{ once: true, amount: 'some' }}
       className={`inline-block overflow-hidden align-bottom px-1 ${className}`}
@@ -275,7 +284,11 @@ export function MaskedTextReveal({
           visible: {
             y: '0%',
             opacity: 1,
-            transition: { duration: 0.5, delay, ease: EASE_PREMIUM },
+            transition: {
+              duration: prefersReduced ? 0 : 0.65,
+              delay: prefersReduced ? 0 : delay,
+              ease: EASE_ZOOM_OUT,
+            },
           },
         }}
         className="block"
@@ -292,23 +305,24 @@ export function MaskedTextReveal({
 export function StaggerGrid({
   children,
   className = '',
-  stagger = 0.055,
+  stagger = 0.085,
 }: {
   children: React.ReactNode;
   className?: string;
   stagger?: number;
 }) {
+  const prefersReduced = useReducedMotion();
   return (
     <motion.div
-      initial="hidden"
+      initial={prefersReduced ? 'show' : 'hidden'}
       whileInView="show"
-      viewport={{ once: true, amount: 0.08 }}
+      viewport={{ once: true, amount: 'some' }}
       variants={{
         hidden: {},
         show: {
           transition: {
-            staggerChildren: stagger,
-            delayChildren: 0.04,
+            staggerChildren: prefersReduced ? 0 : stagger,
+            delayChildren: prefersReduced ? 0 : 0.08,
           },
         },
       }}
@@ -326,15 +340,18 @@ export function StaggerItem({
   children: React.ReactNode;
   className?: string;
 }) {
+  const prefersReduced = useReducedMotion();
   return (
     <motion.div
       variants={{
-        hidden: { opacity: 0, y: 18, scale: 0.98 },
+        hidden: prefersReduced ? { opacity: 1, scale: 1 } : { opacity: 0, scale: 0.85 },
         show: {
           opacity: 1,
-          y: 0,
           scale: 1,
-          transition: { duration: 0.45, ease: EASE_PREMIUM },
+          transition: {
+            duration: prefersReduced ? 0 : ZOOM_FORWARD_DURATION,
+            ease: EASE_ZOOM_OUT,
+          },
         },
       }}
       className={className}
@@ -353,14 +370,18 @@ export function AnimatedImageReveal({
   alt: string;
   className?: string;
 }) {
+  const prefersReduced = useReducedMotion();
   return (
     <motion.img
       src={src}
       alt={alt}
-      initial={{ opacity: 0, scale: 0.92 }}
+      initial={prefersReduced ? false : { opacity: 0, scale: 0.85 }}
       whileInView={{ opacity: 1, scale: 1 }}
-      viewport={{ once: true, amount: 0.15 }}
-      transition={{ duration: 0.45, ease: EASE_PREMIUM }}
+      viewport={{ once: true, amount: 'some' }}
+      transition={{
+        duration: prefersReduced ? 0 : ZOOM_FORWARD_DURATION,
+        ease: EASE_ZOOM_OUT,
+      }}
       className={className}
     />
   );

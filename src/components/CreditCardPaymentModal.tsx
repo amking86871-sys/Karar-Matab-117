@@ -19,15 +19,20 @@ import { ThermalReceiptPrinter } from './ThermalReceiptPrinter';
 import { LivePackageTrackerCard } from './LivePackageTrackerCard';
 import { EASE_PREMIUM } from './MotionPrimitives';
 
+import { getEnabledWcCardGateway } from '../lib/woocommerceStoreApi';
+
 export interface CreditCardPaymentModalProps {
   isOpen: boolean;
   onClose: () => void;
   sourceBadge?: string;
   cartItems: CartItem[];
   currency?: 'PKR' | 'USD' | 'AED';
+  wcActive?: boolean;
+  wcPaymentMethods?: string[];
   onPlaceOrder: (
     order: Omit<PlacedOrder, 'orderId' | 'createdAt' | 'status'>,
-    clearCart?: boolean
+    clearCart?: boolean,
+    onError?: (message: string) => void
   ) => PlacedOrder | Promise<PlacedOrder | null>;
   onNotify: (msg: string) => void;
   onTrackOrder?: (orderId?: string) => void;
@@ -49,6 +54,8 @@ export function CreditCardPaymentModal({
   sourceBadge = 'Pure & Natural Guarantee',
   cartItems,
   currency = 'PKR',
+  wcActive = false,
+  wcPaymentMethods = [],
   onPlaceOrder,
   onNotify,
   onTrackOrder,
@@ -110,74 +117,25 @@ export function CreditCardPaymentModal({
     if (errorMsg) setErrorMsg(null);
   };
 
-  // Submit payment
+  // Submit payment — never simulate card charges without an enabled payment gateway
   const handlePaySubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    const cleanDigits = cardNumber.replace(/\D/g, '');
-
-    if (cleanDigits.length < 14) {
-      setErrorMsg('Please enter a valid 14-16 digit card number');
+    const enabledCardGateway = getEnabledWcCardGateway(wcPaymentMethods);
+    if (wcActive && !enabledCardGateway) {
+      setErrorMsg(
+        'Card payments are not currently enabled in WooCommerce. Please close this window and complete your order with Cash on Delivery (COD) or Direct Bank Transfer (BACS).'
+      );
       return;
     }
-    if (!cardExpiry || cardExpiry.length < 5) {
-      setErrorMsg('Please enter a valid expiry date (MM/YY)');
+    if (!enabledCardGateway) {
+      setErrorMsg(
+        'No live card payment gateway is connected. Please use Cash on Delivery (COD) or Direct Bank Transfer (BACS) at checkout.'
+      );
       return;
     }
-    if (!cardCvv || cardCvv.length < 3) {
-      setErrorMsg('Please enter a valid 3-4 digit CVV/CVC code');
-      return;
-    }
-    if (!cardHolder.trim()) {
-      setErrorMsg('Please enter the cardholder name');
-      return;
-    }
-
-    setErrorMsg(null);
-    setPhase('processing');
-
-    // Simulate 256-Bit SSL Payment Gateway Verification
-    await new Promise((resolve) => setTimeout(resolve, 1400));
-
-    // Construct Order items: use active cart or a dedicated herbal package
-    const effectiveItems: CartItem[] =
-      cartItems.length > 0
-        ? cartItems
-        : [
-            {
-              id: 'card-pay-herbal-pack',
-              name: 'Karar Pure Unani Care Pack',
-              price: finalAmount,
-              quantity: 1,
-              image: '/src/assets/images/hero_herbs_clean_1798270209169.jpg',
-            },
-          ];
-
-    const newOrder = await Promise.resolve(
-      onPlaceOrder(
-        {
-          customerName: cardHolder.trim(),
-          phone: customerPhone.trim() || '03001234567',
-          city: customerCity.trim() || 'Lahore',
-          address: `${customerAddress.trim()}, ${customerCity.trim()}`,
-          paymentMethod: `Credit / Debit Card (${cardBrand.toUpperCase()} · Verified Online)`,
-          items: effectiveItems,
-          total: finalAmount,
-          notes: `Card ending in •••• ${cleanDigits.slice(-4)} · 256-Bit Encrypted Online Auth`,
-          awaitingConfirmation: false,
-        },
-        cartItems.length > 0
-      )
+    setErrorMsg(
+      `Card payments must be completed directly through WooCommerce's hosted "${enabledCardGateway}" checkout step to keep card details secure.`
     );
-
-    if (!newOrder) {
-      setPhase('form');
-      setErrorMsg('Order could not be placed. Please review your details and stock availability.');
-      return;
-    }
-
-    setConfirmedOrder(newOrder);
-    setPhase('success');
-    onNotify(`Payment approved! Rs. ${finalAmount.toLocaleString()} paid via Credit Card.`);
   };
 
   const handleReset = () => {
