@@ -1,9 +1,11 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   ArrowLeft,
   Bookmark,
-  CheckCircle2,
-  Lock,
+  ChevronDown,
+  ChevronUp,
+  CreditCard,
+  LogOut,
   Mail,
   MapPin,
   Package,
@@ -12,6 +14,7 @@ import {
   Save,
   ShoppingBag,
   Trash2,
+  Truck,
   User,
   UserCheck,
 } from 'lucide-react';
@@ -20,6 +23,10 @@ import { PlacedOrder } from './StoreModals';
 import { CoinWalletState, GoldCoinEmblem } from './DailyRewardCoinsModal';
 import { supabase } from '../lib/supabase';
 import { updateProfile } from '../lib/supabaseService';
+import {
+  wcCustomerUpdateProfile,
+  type WcCustomerProfile,
+} from '../lib/woocommerceAuth';
 
 export interface SavedCustomerAddress {
   id: string;
@@ -47,9 +54,13 @@ export function CustomerDashboardPage({
   onTrackOrder,
   onBackHome,
   onOpenAuth,
+  onLogout,
+  onLogoutAllDevices,
   onNotify,
   onRefreshOrders,
   wcOrdersNote,
+  wcProfile,
+  onWcProfileUpdated,
 }: {
   orders: PlacedOrder[];
   savedProducts: Product[];
@@ -64,11 +75,16 @@ export function CustomerDashboardPage({
   onTrackOrder: (orderId: string) => void;
   onBackHome: () => void;
   onOpenAuth?: (mode: 'login' | 'register') => void;
+  onLogout?: () => void;
+  onLogoutAllDevices?: () => void;
   onNotify: (msg: string) => void;
   onRefreshOrders?: () => Promise<void> | void;
   wcOrdersNote?: string | null;
+  wcProfile?: WcCustomerProfile | null;
+  onWcProfileUpdated?: (profile: WcCustomerProfile) => void;
 }) {
   const [tab, setTab] = useState<'orders' | 'wishlist' | 'addresses' | 'profile'>('orders');
+  const [expandedOrderId, setExpandedOrderId] = useState<string | null>(null);
   const [addresses, setAddresses] = useState<SavedCustomerAddress[]>(() => {
     try {
       const raw = localStorage.getItem('karar_matab_saved_addresses');
@@ -79,9 +95,22 @@ export function CustomerDashboardPage({
   });
 
   // Profile editing state
-  const [profileName, setProfileName] = useState(user?.name || '');
-  const [profilePhone, setProfilePhone] = useState('');
+  const [profileName, setProfileName] = useState(wcProfile?.name || user?.name || '');
+  const [profilePhone, setProfilePhone] = useState(wcProfile?.phone || '');
+  const [profileAddress, setProfileAddress] = useState(wcProfile?.shipping?.address_1 || wcProfile?.billing?.address_1 || '');
+  const [profileCity, setProfileCity] = useState(wcProfile?.shipping?.city || wcProfile?.billing?.city || '');
+  const [profilePostal, setProfilePostal] = useState(wcProfile?.shipping?.postcode || wcProfile?.billing?.postcode || '');
   const [savingProfile, setSavingProfile] = useState(false);
+
+  useEffect(() => {
+    setProfileName(wcProfile?.name || user?.name || '');
+    if (wcProfile) {
+      setProfilePhone(wcProfile.phone || '');
+      setProfileAddress(wcProfile.shipping?.address_1 || wcProfile.billing?.address_1 || '');
+      setProfileCity(wcProfile.shipping?.city || wcProfile.billing?.city || '');
+      setProfilePostal(wcProfile.shipping?.postcode || wcProfile.billing?.postcode || '');
+    }
+  }, [wcProfile, user?.name]);
 
   const [newLabel, setNewLabel] = useState('Home');
   const [newName, setNewName] = useState('');
@@ -129,6 +158,24 @@ export function CustomerDashboardPage({
     e.preventDefault();
     setSavingProfile(true);
     try {
+      if (wcProfile) {
+        const res = await wcCustomerUpdateProfile({
+          name: profileName.trim(),
+          phone: profilePhone.trim(),
+          address1: profileAddress.trim(),
+          city: profileCity.trim(),
+          postcode: profilePostal.trim(),
+          country: 'PK',
+        });
+        if (!res.ok || !res.customer) {
+          onNotify(res.error || 'Could not update WooCommerce profile.');
+          return;
+        }
+        onWcProfileUpdated?.(res.customer);
+        onNotify('WooCommerce profile updated successfully!');
+        return;
+      }
+
       if (supabase) {
         const { data } = await supabase.auth.getUser();
         if (data.user?.id) {
@@ -138,7 +185,7 @@ export function CustomerDashboardPage({
           });
         }
       }
-      onNotify('Profile updated successfully in Supabase!');
+      onNotify('Profile updated successfully!');
     } finally {
       setSavingProfile(false);
     }
@@ -179,6 +226,16 @@ export function CustomerDashboardPage({
                   Sign Up
                 </button>
               </>
+            )}
+            {user && onLogout && (
+              <button
+                type="button"
+                onClick={onLogout}
+                className="px-3.5 py-2 rounded-lg bg-white/15 hover:bg-red-600/80 border border-white/25 text-white text-xs font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+              >
+                <LogOut className="w-3.5 h-3.5" />
+                <span>Logout</span>
+              </button>
             )}
             <button
               type="button"
@@ -277,6 +334,7 @@ export function CustomerDashboardPage({
             ) : (
               orders.map((ord) => {
                 const statusLower = String(ord.status || '').toLowerCase();
+                const isExpanded = expandedOrderId === ord.orderId;
                 const badgeClass =
                   statusLower === 'completed' || statusLower === 'delivered'
                     ? 'bg-emerald-100 text-emerald-800'
@@ -288,60 +346,179 @@ export function CustomerDashboardPage({
                 return (
                   <div
                     key={ord.orderId}
-                    className="bg-white dark:bg-[#13241b] rounded-xl border border-gray-200 dark:border-emerald-900 p-4 flex flex-wrap items-center justify-between gap-4"
+                    className="bg-white dark:bg-[#13241b] rounded-xl border border-gray-200 dark:border-emerald-900 overflow-hidden"
                   >
-                    <div className="space-y-1 text-xs">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="font-extrabold text-sm text-[#054223] dark:text-emerald-300 tabular-nums">
-                          #{ord.orderId}
-                        </span>
-                        <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${badgeClass}`}>
-                          {ord.status}
-                        </span>
-                        {ord.source === 'woocommerce' && (
-                          <span className="text-[10px] font-semibold text-gray-500 dark:text-gray-400">
-                            WooCommerce
+                    <div className="p-4 flex flex-wrap items-center justify-between gap-4">
+                      <div className="space-y-1 text-xs min-w-0">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-extrabold text-sm text-[#054223] dark:text-emerald-300 tabular-nums">
+                            #{ord.orderId}
                           </span>
-                        )}
-                      </div>
-                      <p className="text-gray-700 dark:text-gray-300">
-                        {ord.customerName} · {ord.city}
-                        {ord.paymentMethod ? ` · ${ord.paymentMethod}` : ''}
-                      </p>
-                      <p className="text-[11px] text-gray-500 dark:text-gray-400">
-                        {ord.items.map((i) => `${i.name} x${i.quantity}`).join(', ')}
-                      </p>
-                      {ord.trackingNumber && (
-                        <p className="text-[11px] font-semibold text-[#074d1b] dark:text-emerald-300">
-                          Tracking: {ord.trackingNumber}
-                          {ord.courierPartner ? ` (${ord.courierPartner})` : ''}
+                          <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${badgeClass}`}>
+                            {ord.status}
+                          </span>
+                          {ord.source === 'woocommerce' && (
+                            <span className="text-[10px] font-semibold text-gray-500 dark:text-gray-400">
+                              WooCommerce
+                            </span>
+                          )}
+                          {ord.createdAt && (
+                            <span className="text-[10px] text-gray-400">
+                              {new Date(ord.createdAt).toLocaleDateString()}
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-gray-700 dark:text-gray-300">
+                          {ord.customerName} · {ord.city}
+                          {ord.paymentMethod ? ` · ${ord.paymentMethod}` : ''}
                         </p>
-                      )}
-                    </div>
-                    <div className="text-right space-y-1.5">
-                      <p className="font-extrabold text-sm text-[#054223] dark:text-white tabular-nums">
-                        {formatStorePrice(ord.total, currency)}
-                      </p>
-                      <div className="flex items-center justify-end gap-2">
-                        {ord.paymentRedirectUrl && statusLower === 'pending payment' && (
-                          <a
-                            href={ord.paymentRedirectUrl}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="px-3 py-1 rounded-md bg-[#dcb555] text-[#142611] text-[11px] font-bold"
-                          >
-                            Pay Now
-                          </a>
+                        <p className="text-[11px] text-gray-500 dark:text-gray-400">
+                          {ord.items.map((i) => `${i.name} x${i.quantity}`).join(', ')}
+                        </p>
+                        {ord.trackingNumber && (
+                          <p className="text-[11px] font-semibold text-[#074d1b] dark:text-emerald-300">
+                            Tracking: {ord.trackingNumber}
+                            {ord.courierPartner ? ` (${ord.courierPartner})` : ''}
+                          </p>
                         )}
-                        <button
-                          type="button"
-                          onClick={() => onTrackOrder(ord.orderId)}
-                          className="px-3 py-1 rounded-md border border-[#074d1b] dark:border-emerald-700 text-[#074d1b] dark:text-[#facc15] text-[11px] font-bold cursor-pointer hover:bg-emerald-50 dark:hover:bg-emerald-950"
-                        >
-                          Live Tracking
-                        </button>
+                      </div>
+                      <div className="text-right space-y-1.5">
+                        <p className="font-extrabold text-sm text-[#054223] dark:text-white tabular-nums">
+                          {formatStorePrice(ord.total, currency)}
+                        </p>
+                        <div className="flex flex-wrap items-center justify-end gap-2">
+                          {ord.paymentRedirectUrl &&
+                            ord.paymentRedirectUrl.startsWith('https://') &&
+                            statusLower === 'pending payment' && (
+                              <a
+                                href={ord.paymentRedirectUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="px-3 py-1 rounded-md bg-[#dcb555] text-[#142611] text-[11px] font-bold"
+                              >
+                                Pay Now
+                              </a>
+                            )}
+                          <button
+                            type="button"
+                            onClick={() => setExpandedOrderId(isExpanded ? null : ord.orderId)}
+                            className="px-3 py-1 rounded-md bg-[#eef8eb] dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 text-[#074d1b] dark:text-emerald-200 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                          >
+                            <span>{isExpanded ? 'Hide Details' : 'Order Details'}</span>
+                            {isExpanded ? (
+                              <ChevronUp className="w-3.5 h-3.5" />
+                            ) : (
+                              <ChevronDown className="w-3.5 h-3.5" />
+                            )}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => onTrackOrder(ord.orderId)}
+                            className="px-3 py-1 rounded-md border border-[#074d1b] dark:border-emerald-700 text-[#074d1b] dark:text-[#facc15] text-[11px] font-bold cursor-pointer hover:bg-emerald-50 dark:hover:bg-emerald-950"
+                          >
+                            Live Tracking
+                          </button>
+                        </div>
                       </div>
                     </div>
+
+                    {isExpanded && (
+                      <div className="border-t border-gray-100 dark:border-emerald-900 bg-[#f8fbf8] dark:bg-[#0e1b14] p-4 space-y-4 text-xs">
+                        {/* Line Items */}
+                        <div className="space-y-2">
+                          <h4 className="font-bold text-[#054223] dark:text-[#facc15] uppercase tracking-wider text-[10.5px]">
+                            Ordered Items ({ord.items.length})
+                          </h4>
+                          <div className="divide-y divide-gray-100 dark:divide-emerald-900/60 bg-white dark:bg-[#13241b] rounded-lg border border-gray-100 dark:border-emerald-900/60">
+                            {ord.items.map((it, idx) => (
+                              <div key={`${ord.orderId}-it-${idx}`} className="p-2.5 flex items-center justify-between gap-3">
+                                <div className="flex items-center gap-2.5 min-w-0">
+                                  <img
+                                    src={it.image || '/images/cat-pure-herbs.png'}
+                                    alt={it.name}
+                                    className="w-10 h-10 object-contain rounded border border-gray-100 bg-white p-0.5 shrink-0"
+                                  />
+                                  <div className="min-w-0">
+                                    <p className="font-bold text-gray-900 dark:text-white truncate">{it.name}</p>
+                                    {it.subtitle && (
+                                      <p className="text-[10.5px] text-gray-500 truncate">{it.subtitle}</p>
+                                    )}
+                                    <p className="text-[10.5px] text-gray-500">
+                                      Qty: {it.quantity} × {formatStorePrice(it.price, currency)}
+                                    </p>
+                                  </div>
+                                </div>
+                                <span className="font-extrabold text-[#054223] dark:text-emerald-300 tabular-nums shrink-0">
+                                  {formatStorePrice(it.price * it.quantity, currency)}
+                                </span>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+
+                        {/* Addresses & Payment Meta */}
+                        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                          <div className="p-3 rounded-lg bg-white dark:bg-[#13241b] border border-gray-100 dark:border-emerald-900/60 space-y-1">
+                            <p className="font-bold text-[#054223] dark:text-emerald-300 inline-flex items-center gap-1">
+                              <Truck className="w-3.5 h-3.5" />
+                              <span>Shipping Address</span>
+                            </p>
+                            <p className="text-gray-700 dark:text-gray-300 font-semibold">{ord.customerName}</p>
+                            <p className="text-gray-600 dark:text-gray-400">
+                              {[ord.address, ord.city, ord.postalCode, ord.country].filter(Boolean).join(', ')}
+                            </p>
+                            {ord.phone && <p className="text-gray-600 dark:text-gray-400">{ord.phone}</p>}
+                          </div>
+
+                          <div className="p-3 rounded-lg bg-white dark:bg-[#13241b] border border-gray-100 dark:border-emerald-900/60 space-y-1">
+                            <p className="font-bold text-[#054223] dark:text-emerald-300 inline-flex items-center gap-1">
+                              <CreditCard className="w-3.5 h-3.5" />
+                              <span>Payment &amp; Shipping</span>
+                            </p>
+                            <p className="text-gray-700 dark:text-gray-300">
+                              Method: <span className="font-semibold">{ord.paymentMethod || 'Cash on Delivery'}</span>
+                            </p>
+                            <p className="text-gray-600 dark:text-gray-400">
+                              Courier: {ord.shippingMethod || 'Standard Courier'}
+                            </p>
+                            {ord.email && <p className="text-gray-600 dark:text-gray-400 truncate">{ord.email}</p>}
+                            {ord.notes && (
+                              <p className="text-[11px] text-amber-700 dark:text-amber-300 pt-1">
+                                Note: {ord.notes}
+                              </p>
+                            )}
+                          </div>
+
+                          <div className="p-3 rounded-lg bg-white dark:bg-[#13241b] border border-gray-100 dark:border-emerald-900/60 space-y-1 tabular-nums">
+                            <p className="font-bold text-[#054223] dark:text-emerald-300 mb-1">Order Totals</p>
+                            <div className="flex justify-between text-gray-600 dark:text-gray-400">
+                              <span>Subtotal</span>
+                              <span>{formatStorePrice(ord.subtotal ?? ord.total, currency)}</span>
+                            </div>
+                            {(ord.discount ?? 0) > 0 && (
+                              <div className="flex justify-between text-emerald-700 dark:text-emerald-300">
+                                <span>Discount{ord.couponCode ? ` (${ord.couponCode})` : ''}</span>
+                                <span>-{formatStorePrice(ord.discount || 0, currency)}</span>
+                              </div>
+                            )}
+                            <div className="flex justify-between text-gray-600 dark:text-gray-400">
+                              <span>Shipping</span>
+                              <span>{(ord.shippingFee ?? 0) > 0 ? formatStorePrice(ord.shippingFee || 0, currency) : 'Free'}</span>
+                            </div>
+                            {(ord.tax ?? 0) > 0 && (
+                              <div className="flex justify-between text-gray-600 dark:text-gray-400">
+                                <span>Tax</span>
+                                <span>{formatStorePrice(ord.tax || 0, currency)}</span>
+                              </div>
+                            )}
+                            <div className="flex justify-between font-extrabold text-[#054223] dark:text-white pt-1 border-t border-gray-100 dark:border-emerald-900">
+                              <span>Total</span>
+                              <span>{formatStorePrice(ord.total, currency)}</span>
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    )}
                   </div>
                 );
               })
@@ -522,7 +699,9 @@ export function CustomerDashboardPage({
                 <h3 className="font-display font-extrabold text-base text-gray-900 dark:text-white">
                   {user?.name || 'Customer Account'}
                 </h3>
-                <p className="text-xs text-gray-500 dark:text-gray-400">{user?.email || 'Registered via Supabase Auth'}</p>
+                <p className="text-xs text-gray-500 dark:text-gray-400">
+                  {user?.email || (wcProfile ? 'WooCommerce Customer Account' : 'Customer Account')}
+                </p>
               </div>
             </div>
 
@@ -550,7 +729,11 @@ export function CustomerDashboardPage({
                     className="w-full pl-9 pr-3 py-2 border rounded-lg bg-gray-50 dark:bg-emerald-950/30 text-gray-500 cursor-not-allowed"
                   />
                 </div>
-                <p className="text-[10px] text-gray-400 mt-0.5">Email is verified via Supabase Authentication</p>
+                <p className="text-[10px] text-gray-400 mt-0.5">
+                  {wcProfile
+                    ? 'Connected to your WordPress WooCommerce customer account'
+                    : 'Verified account email'}
+                </p>
               </div>
 
               <div>
@@ -566,7 +749,41 @@ export function CustomerDashboardPage({
                 </div>
               </div>
 
-              <div className="pt-2">
+              {wcProfile && (
+                <>
+                  <div>
+                    <label className="block font-bold text-gray-700 dark:text-gray-300 mb-1">Default Shipping Address</label>
+                    <input
+                      value={profileAddress}
+                      onChange={(e) => setProfileAddress(e.target.value)}
+                      placeholder="House / Street / Area"
+                      className="w-full px-3 py-2 border rounded-lg dark:bg-[#0b1610] dark:border-emerald-800 dark:text-white"
+                    />
+                  </div>
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="block font-bold text-gray-700 dark:text-gray-300 mb-1">City</label>
+                      <input
+                        value={profileCity}
+                        onChange={(e) => setProfileCity(e.target.value)}
+                        placeholder="Lahore"
+                        className="w-full px-3 py-2 border rounded-lg dark:bg-[#0b1610] dark:border-emerald-800 dark:text-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-bold text-gray-700 dark:text-gray-300 mb-1">Postal Code</label>
+                      <input
+                        value={profilePostal}
+                        onChange={(e) => setProfilePostal(e.target.value)}
+                        placeholder="54000"
+                        className="w-full px-3 py-2 border rounded-lg dark:bg-[#0b1610] dark:border-emerald-800 dark:text-white"
+                      />
+                    </div>
+                  </div>
+                </>
+              )}
+
+              <div className="pt-2 flex flex-col gap-2">
                 <button
                   type="submit"
                   disabled={savingProfile}
@@ -575,6 +792,26 @@ export function CustomerDashboardPage({
                   <Save className="w-4 h-4" />
                   <span>{savingProfile ? 'Updating Profile...' : 'Save Profile Changes'}</span>
                 </button>
+                {onLogout && (
+                  <button
+                    type="button"
+                    onClick={onLogout}
+                    className="w-full py-2 rounded-lg border border-red-200 dark:border-red-900/60 text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30 font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    <LogOut className="w-3.5 h-3.5" />
+                    <span>Sign Out</span>
+                  </button>
+                )}
+                {wcProfile && onLogoutAllDevices && (
+                  <button
+                    type="button"
+                    onClick={onLogoutAllDevices}
+                    className="w-full py-2 rounded-lg border border-amber-200 dark:border-amber-900/60 text-amber-800 dark:text-amber-300 hover:bg-amber-50 dark:hover:bg-amber-950/30 font-semibold text-[11px] inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    <LogOut className="w-3 h-3" />
+                    <span>Sign Out of All Devices</span>
+                  </button>
+                )}
               </div>
             </form>
           </div>

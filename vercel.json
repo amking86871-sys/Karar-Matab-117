@@ -51,6 +51,10 @@
       "destination": "/api/wc-admin?path=:path*"
     },
     {
+      "source": "/api/wc-auth/:path*",
+      "destination": "/api/wc-auth?path=:path*"
+    },
+    {
       "source": "/((?!api(?:/|$)|sw\\.js|version\\.json|manifest\\.webmanifest|assets/|images/).*)",
       "destination": "/index.html"
     }

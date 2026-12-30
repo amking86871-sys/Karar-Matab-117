@@ -170,6 +170,11 @@ import {
   updateWcCartItem,
 } from './lib/woocommerceStoreApi';
 import {
+  wcCustomerLogout,
+  wcCustomerMe,
+  type WcCustomerProfile,
+} from './lib/woocommerceAuth';
+import {
   CategoryRecord,
   fetchSupabaseProducts,
   fetchSupabaseSettings,
@@ -380,6 +385,11 @@ export default function App() {
   const [notifySubmitting, setNotifySubmitting] = useState(false);
   const [user, setUser] = useState<{ name: string; email: string } | null>(null);
   const [authToken, setAuthToken] = useState<string | null>(null);
+  const [wcCustomerProfile, setWcCustomerProfile] = useState<WcCustomerProfile | null>(null);
+  const authTokenRef = useRef<string | null>(null);
+  authTokenRef.current = authToken;
+  const wcCustomerProfileRef = useRef<WcCustomerProfile | null>(null);
+  wcCustomerProfileRef.current = wcCustomerProfile;
   const isAdminSession = Boolean(
     authToken && user?.email?.toLowerCase() === 'mushahidrafiqe744@gmail.com'
   );
@@ -821,8 +831,8 @@ export default function App() {
 
   const refreshWcCustomerOrders = useCallback(
     async (tokenOverride?: string | null) => {
-      const token = tokenOverride ?? authToken;
-      if (!token) return;
+      const token = tokenOverride ?? authTokenRef.current;
+      if (!token && !wcCustomerProfileRef.current) return;
       const wcRes = await fetchMyWcOrders(token);
       if (wcRes.ok) {
         setOrders(wcRes.orders);
@@ -835,7 +845,7 @@ export default function App() {
         setWcOrdersNote(wcRes.error);
       }
     },
-    [authToken]
+    []
   );
 
   const refreshCategories = useCallback(async () => {
@@ -1146,6 +1156,7 @@ export default function App() {
           }
         }
       } else if (event === 'SIGNED_OUT') {
+        if (wcCustomerProfileRef.current) return;
         if (loginRewardTimerRef.current) {
           window.clearTimeout(loginRewardTimerRef.current);
           loginRewardTimerRef.current = null;
@@ -1154,6 +1165,7 @@ export default function App() {
         setIsDailyRewardOpen(false);
         setUser(null);
         setAuthToken(null);
+        setWcCustomerProfile(null);
       }
     });
 
@@ -1193,6 +1205,26 @@ export default function App() {
       // ignore storage errors
     }
   }, [savedProducts]);
+
+  useEffect(() => {
+    let active = true;
+    wcCustomerMe()
+      .then((res) => {
+        if (!active) return;
+        if (res.ok && res.customer) {
+          wcCustomerProfileRef.current = res.customer;
+          setWcCustomerProfile(res.customer);
+          setUser({ name: res.customer.name, email: res.customer.email });
+          void refreshWcCustomerOrders(null);
+        }
+      })
+      .catch(() => {
+        // ignore transient network check errors on initial boot
+      });
+    return () => {
+      active = false;
+    };
+  }, [refreshWcCustomerOrders]);
 
   useEffect(() => {
     if (!authToken) return;
@@ -1250,17 +1282,33 @@ export default function App() {
   );
 
   const handleAuthenticatedUser = useCallback(
-    (loggedUser: { name: string; email: string }, token?: string | null, toastMsg?: string) => {
+    (
+      loggedUser: { name: string; email: string },
+      token?: string | null,
+      toastMsg?: string,
+      wcProfile?: WcCustomerProfile
+    ) => {
       if (token !== undefined) {
+        authTokenRef.current = token;
         setAuthToken(token);
+      }
+      if (wcProfile) {
+        wcCustomerProfileRef.current = wcProfile;
+        setWcCustomerProfile(wcProfile);
+      } else if (token) {
+        wcCustomerProfileRef.current = null;
+        setWcCustomerProfile(null);
       }
       setUser(loggedUser);
       if (toastMsg) {
         showToast(toastMsg);
       }
+      if (wcProfile) {
+        void refreshWcCustomerOrders(null);
+      }
       triggerDailyRewardOnAuth(loggedUser);
     },
-    [showToast, triggerDailyRewardOnAuth]
+    [refreshWcCustomerOrders, showToast, triggerDailyRewardOnAuth]
   );
 
   const resetAuthenticatedUserState = useCallback(() => {
@@ -1269,10 +1317,48 @@ export default function App() {
       loginRewardTimerRef.current = null;
     }
     lastAuthPromptedEmailRef.current = null;
+    authTokenRef.current = null;
+    wcCustomerProfileRef.current = null;
     setIsDailyRewardOpen(false);
     setAuthToken(null);
     setUser(null);
+    setWcCustomerProfile(null);
   }, []);
+
+  const handleCustomerLogout = useCallback(
+    async (allDevices?: boolean) => {
+      const revokeAll = allDevices === true;
+      const token = authTokenRef.current;
+      const hadWcSession = Boolean(wcCustomerProfileRef.current);
+      if (hadWcSession) {
+        await wcCustomerLogout({ allDevices: revokeAll });
+      }
+      if (token) {
+        try {
+          await fetch('/api/auth/logout', {
+            method: 'POST',
+            headers: { Authorization: `Bearer ${token}` },
+          });
+        } catch {
+          // ignore logout request errors
+        }
+      }
+      if (supabase) {
+        try {
+          await supabase.auth.signOut();
+        } catch {
+          // ignore supabase signout errors
+        }
+      }
+      resetAuthenticatedUserState();
+      showToast(
+        revokeAll
+          ? 'You have been signed out on all devices.'
+          : 'You have signed out safely.'
+      );
+    },
+    [resetAuthenticatedUserState, showToast]
+  );
 
   const launchProductFlight = useCallback(
     (product: Product, target: 'cart' | 'fav', sourceRect?: FlightSourceRect) => {
@@ -3186,11 +3272,14 @@ export default function App() {
               {user ? (
                 <button
                   type="button"
-                  onClick={() => openSitePage('login')}
-                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md bg-[#054223] text-[#facc15] font-bold text-[12px] whitespace-nowrap hover:bg-[#074d1b] transition-colors cursor-pointer"
+                  onClick={() => openCustomerPage()}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md bg-[#054223] text-[#facc15] font-bold text-[12px] whitespace-nowrap hover:bg-[#074d1b] transition-colors cursor-pointer"
                 >
                   <UserCheck className="w-3.5 h-3.5" />
-                  <span>{user.name}</span>
+                  <span>{language === 'ur' ? 'میرا اکاؤنٹ' : 'My Account'}</span>
+                  <span className="hidden xl:inline text-emerald-100/90 font-semibold max-w-[96px] truncate">
+                    · {user.name}
+                  </span>
                 </button>
               ) : (
                 <>
@@ -3478,7 +3567,21 @@ export default function App() {
           }}
           onBackHome={() => goHome()}
           onOpenAuth={(mode) => openSitePage(mode === 'register' ? 'signup' : 'login')}
-          onRefreshOrders={wcActive ? () => refreshWcCustomerOrders() : undefined}
+          onLogout={async () => {
+            await handleCustomerLogout(false);
+            goHome();
+          }}
+          onLogoutAllDevices={async () => {
+            await handleCustomerLogout(true);
+            goHome();
+          }}
+          wcProfile={wcCustomerProfile}
+          onWcProfileUpdated={(profile) => {
+            wcCustomerProfileRef.current = profile;
+            setWcCustomerProfile(profile);
+            setUser({ name: profile.name, email: profile.email });
+          }}
+          onRefreshOrders={wcActive || authToken || wcCustomerProfile ? () => refreshWcCustomerOrders() : undefined}
           wcOrdersNote={wcActive ? wcOrdersNote : null}
           onNotify={showToast}
         />
@@ -3539,30 +3642,17 @@ export default function App() {
           initialMode={activeSitePage === 'signup' ? 'register' : 'login'}
           user={user}
           orders={orders}
-          onLogin={(loggedUser, token) =>
-            handleAuthenticatedUser(loggedUser, token, `Welcome, ${loggedUser.name}!`)
-          }
-          onLogout={async () => {
-            if (authToken) {
-              try {
-                await fetch('/api/auth/logout', {
-                  method: 'POST',
-                  headers: { Authorization: `Bearer ${authToken}` },
-                });
-              } catch {
-                // ignore logout request errors
-              }
-            }
-            if (supabase) {
-              try {
-                await supabase.auth.signOut();
-              } catch {
-                // ignore supabase signout errors
-              }
-            }
-            resetAuthenticatedUserState();
-            showToast('You have signed out safely.');
+          wcActive={wcActive}
+          onLogin={(loggedUser, token, wcProfile) => {
+            handleAuthenticatedUser(
+              loggedUser,
+              token,
+              `Welcome, ${loggedUser.name}!`,
+              wcProfile
+            );
+            openCustomerPage();
           }}
+          onLogout={() => void handleCustomerLogout(false)}
           onBackHome={() => goHome()}
           onOpenCustomerHub={() => openCustomerPage()}
           onTrackOrders={() => openSitePage('track')}
@@ -3581,27 +3671,7 @@ export default function App() {
           onLogin={(loggedUser, token) =>
             handleAuthenticatedUser(loggedUser, token, `Welcome, ${loggedUser.name}!`)
           }
-          onLogout={async () => {
-            if (authToken) {
-              try {
-                await fetch('/api/auth/logout', {
-                  method: 'POST',
-                  headers: { Authorization: `Bearer ${authToken}` },
-                });
-              } catch {
-                // ignore logout request errors
-              }
-            }
-            if (supabase) {
-              try {
-                await supabase.auth.signOut();
-              } catch {
-                // ignore supabase signout errors
-              }
-            }
-            resetAuthenticatedUserState();
-            showToast('You have signed out safely.');
-          }}
+          onLogout={() => void handleCustomerLogout(false)}
           onBackHome={() => goHome()}
           onNavigatePage={(p) => openSitePage(p)}
           onOpenCategory={(name) => openCategoryPage(name)}

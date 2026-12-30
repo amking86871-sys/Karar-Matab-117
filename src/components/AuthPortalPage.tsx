@@ -18,6 +18,12 @@ import {
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { getProfile } from '../lib/supabaseService';
+import {
+  wcCustomerForgotPassword,
+  wcCustomerLogin,
+  wcCustomerRegister,
+  type WcCustomerProfile,
+} from '../lib/woocommerceAuth';
 import type { PlacedOrder } from './StoreModals';
 
 const MALE_VOICE_EXCLUDE_RE =
@@ -123,10 +129,11 @@ function speakAuthMessage(text: string) {
 }
 
 interface AuthPortalPageProps {
-  initialMode?: 'login' | 'register';
+  initialMode?: 'login' | 'register' | 'forgot';
+  wcActive?: boolean;
   user: { name: string; email: string } | null;
   orders: PlacedOrder[];
-  onLogin: (user: { name: string; email: string }, token: string) => void;
+  onLogin: (user: { name: string; email: string }, token: string | null, wcProfile?: WcCustomerProfile) => void;
   onLogout: () => void;
   onBackHome: () => void;
   onOpenCustomerHub: () => void;
@@ -135,6 +142,7 @@ interface AuthPortalPageProps {
 
 export function AuthPortalPage({
   initialMode = 'login',
+  wcActive = false,
   user,
   orders,
   onLogin,
@@ -144,7 +152,7 @@ export function AuthPortalPage({
   onTrackOrders,
 }: AuthPortalPageProps) {
   const prefersReduced = useReducedMotion();
-  const [authMode, setAuthMode] = useState<'login' | 'register'>(initialMode);
+  const [authMode, setAuthMode] = useState<'login' | 'register' | 'forgot'>(initialMode);
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
   const [phone, setPhone] = useState('');
@@ -153,6 +161,7 @@ export function AuthPortalPage({
   const [showPassword, setShowPassword] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
   const [authNotice, setAuthNotice] = useState<string | null>(null);
+  const [lostPasswordUrl, setLostPasswordUrl] = useState<string | null>(null);
   const [authPhase, setAuthPhase] = useState<'idle' | 'loading' | 'success'>('idle');
   const [resetBusy, setResetBusy] = useState(false);
   const [activeSpokenText, setActiveSpokenText] = useState<string>('');
@@ -161,9 +170,12 @@ export function AuthPortalPage({
     setAuthMode(initialMode);
     setAuthError(null);
     setAuthNotice(null);
+    setLostPasswordUrl(null);
     const greeting =
       initialMode === 'register'
         ? 'Create your Karar Matab account. Please fill in your details.'
+        : initialMode === 'forgot'
+        ? 'Enter your email address to reset your Karar Matab password.'
         : 'Welcome to Karar Matab login. Please enter your email and password.';
     setActiveSpokenText(greeting);
     const timer = window.setTimeout(() => speakAuthMessage(greeting), 350);
@@ -179,19 +191,26 @@ export function AuthPortalPage({
     }
   }, [user]);
 
-  const switchMode = (nextMode: 'login' | 'register') => {
+  const switchMode = (nextMode: 'login' | 'register' | 'forgot') => {
     setAuthMode(nextMode);
     setAuthError(null);
     setAuthNotice(null);
+    setLostPasswordUrl(null);
     const greeting =
       nextMode === 'register'
         ? 'Switching to sign up. Create your new account.'
+        : nextMode === 'forgot'
+        ? 'Reset your password. Enter your registered email address.'
         : 'Switching to login. Please enter your credentials.';
     setActiveSpokenText(greeting);
     speakAuthMessage(greeting);
   };
 
-  const finishSuccessLogin = (loggedUser: { name: string; email: string }, token: string) => {
+  const finishSuccessLogin = (
+    loggedUser: { name: string; email: string },
+    token: string | null,
+    wcProfile?: WcCustomerProfile
+  ) => {
     setAuthPhase('success');
     setPassword('');
     setConfirmPassword('');
@@ -199,30 +218,57 @@ export function AuthPortalPage({
     setActiveSpokenText(successMsg);
     speakAuthMessage(successMsg);
     if (prefersReduced) {
-      onLogin(loggedUser, token);
+      onLogin(loggedUser, token, wcProfile);
       setAuthPhase('idle');
     } else {
       window.setTimeout(() => {
-        onLogin(loggedUser, token);
+        onLogin(loggedUser, token, wcProfile);
         setAuthPhase('idle');
       }, 650);
     }
   };
 
-  const handleForgotPassword = async () => {
+  const handleForgotPassword = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
     setAuthError(null);
     setAuthNotice(null);
+    setLostPasswordUrl(null);
     const emailNormalized = email.trim().toLowerCase();
     if (!emailNormalized || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emailNormalized)) {
       setAuthError('Please enter your email address first to receive a reset link.');
       return;
     }
-    if (!supabase) {
-      setAuthError('Password reset requires Supabase connection.');
-      return;
-    }
     setResetBusy(true);
     try {
+      // 1. Try WooCommerce / WordPress password reset first when active
+      if (wcActive) {
+        const wcRes = await wcCustomerForgotPassword(emailNormalized);
+        if (wcRes.ok) {
+          setAuthNotice(
+            wcRes.message ||
+              `If an account exists for ${emailNormalized}, WordPress has sent a password reset link.`
+          );
+          if (wcRes.lostPasswordUrl && wcRes.lostPasswordUrl.startsWith('https://')) {
+            setLostPasswordUrl(wcRes.lostPasswordUrl);
+          }
+          return;
+        }
+        if (wcRes.code !== 'WC_AUTH_NOT_CONFIGURED') {
+          setAuthError(wcRes.error || 'Could not request password reset from WordPress.');
+          if (wcRes.lostPasswordUrl && wcRes.lostPasswordUrl.startsWith('https://')) {
+            setLostPasswordUrl(wcRes.lostPasswordUrl);
+          }
+          return;
+        }
+      }
+
+      // 2. Fallback to Supabase Auth password reset
+      if (!supabase) {
+        setAuthError(
+          'Password reset requires WooCommerce server credentials (WOOCOMMERCE_URL, CONSUMER_KEY, CONSUMER_SECRET) or Supabase connection.'
+        );
+        return;
+      }
       const { error } = await supabase.auth.resetPasswordForEmail(emailNormalized, {
         redirectTo: `${window.location.origin}/#page/login`,
       });
@@ -240,9 +286,14 @@ export function AuthPortalPage({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (authMode === 'forgot') {
+      await handleForgotPassword();
+      return;
+    }
     if (authPhase !== 'idle') return;
     setAuthError(null);
     setAuthNotice(null);
+    setLostPasswordUrl(null);
 
     const emailNormalized = email.trim().toLowerCase();
     if (!emailNormalized || !password) {
@@ -268,6 +319,30 @@ export function AuthPortalPage({
 
       setAuthPhase('loading');
       try {
+        // 1. Primary: Create real WooCommerce customer account via server-side API
+        if (wcActive) {
+          const wcReg = await wcCustomerRegister({
+            name: displayName,
+            email: emailNormalized,
+            phone: phone.trim(),
+            password,
+          });
+          if (wcReg.ok && wcReg.customer) {
+            setAuthNotice('Welcome to Karar Matab! Your WooCommerce account is active.');
+            finishSuccessLogin(
+              { name: wcReg.customer.name, email: wcReg.customer.email },
+              null,
+              wcReg.customer
+            );
+            return;
+          }
+          if (wcReg.code !== 'WC_AUTH_NOT_CONFIGURED' && wcReg.configured !== false) {
+            setAuthError(wcReg.error || 'Could not create your WooCommerce account.');
+            setAuthPhase('idle');
+            return;
+          }
+        }
+
         if (supabase) {
           const { data: signUpData, error: signUpErr } = await supabase.auth.signUp({
             email: emailNormalized,
@@ -355,9 +430,26 @@ export function AuthPortalPage({
       return;
     }
 
-    // 2. LOGIN WITH SUPABASE AUTH
+    // 2. LOGIN (WooCommerce primary, Supabase fallback when REST keys unset)
     setAuthPhase('loading');
     try {
+      if (wcActive) {
+        const wcLogin = await wcCustomerLogin(emailNormalized, password);
+        if (wcLogin.ok && wcLogin.customer) {
+          finishSuccessLogin(
+            { name: wcLogin.customer.name, email: wcLogin.customer.email },
+            null,
+            wcLogin.customer
+          );
+          return;
+        }
+        if (wcLogin.code !== 'WC_AUTH_NOT_CONFIGURED' && wcLogin.configured !== false) {
+          setAuthError(wcLogin.error || 'Invalid email or password.');
+          setAuthPhase('idle');
+          return;
+        }
+      }
+
       if (supabase) {
         const { data: signInData, error: signInErr } = await supabase.auth.signInWithPassword({
           email: emailNormalized,
@@ -469,6 +561,10 @@ export function AuthPortalPage({
               ) : authMode === 'register' ? (
                 <>
                   Create Your <span className="text-[#facc15]">Karar Matab</span> Account
+                </>
+              ) : authMode === 'forgot' ? (
+                <>
+                  Reset Your <span className="text-[#facc15]">Account Password</span>
                 </>
               ) : (
                 <>
@@ -601,12 +697,18 @@ export function AuthPortalPage({
               <>
                 <div className="text-center mb-5">
                   <h2 className="font-display font-extrabold text-xl text-gray-900 dark:text-white mb-1">
-                    {authMode === 'register' ? 'Customer Sign Up' : 'Customer Login'}
+                    {authMode === 'register'
+                      ? 'Create Account'
+                      : authMode === 'forgot'
+                      ? 'Forgot Password'
+                      : 'Customer Login'}
                   </h2>
                   <p className="text-xs text-gray-500 dark:text-emerald-300/80">
                     {authMode === 'register'
-                      ? 'Create a free member account in seconds'
-                      : 'Sign in to access your account'}
+                      ? 'Create your WooCommerce customer account in seconds'
+                      : authMode === 'forgot'
+                      ? 'Enter your email and we will send a password reset link'
+                      : 'Sign in to access your My Account dashboard & orders'}
                   </p>
                 </div>
 
@@ -670,8 +772,18 @@ export function AuthPortalPage({
                 </AnimatePresence>
 
                 {authNotice && (
-                  <div className="mb-4 p-3 rounded-xl bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800 text-xs text-emerald-800 dark:text-emerald-200 font-medium leading-relaxed">
-                    {authNotice}
+                  <div className="mb-4 p-3 rounded-xl bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800 text-xs text-emerald-800 dark:text-emerald-200 font-medium leading-relaxed space-y-1.5">
+                    <p>{authNotice}</p>
+                    {lostPasswordUrl && (
+                      <a
+                        href={lostPasswordUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-block font-bold text-[#074d1b] dark:text-[#facc15] underline"
+                      >
+                        Reset directly on WordPress My Account →
+                      </a>
+                    )}
                   </div>
                 )}
 
@@ -721,29 +833,31 @@ export function AuthPortalPage({
                     </div>
                   )}
 
-                  <div className="relative">
-                    <Lock className="w-4 h-4 text-gray-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-                    <input
-                      type={showPassword ? 'text' : 'password'}
-                      required
-                      autoComplete={authMode === 'register' ? 'new-password' : 'current-password'}
-                      disabled={authPhase !== 'idle'}
-                      value={password}
-                      onChange={(e) => setPassword(e.target.value)}
-                      placeholder="Password"
-                      className="w-full pl-10 pr-10 py-3 text-sm border border-gray-300 dark:border-emerald-800 rounded-xl bg-white dark:bg-[#13241b] text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#074d1b] transition-shadow disabled:opacity-75"
-                    />
-                    <motion.button
-                      whileHover={{ scale: 1.12 }}
-                      whileTap={{ scale: 0.88 }}
-                      type="button"
-                      onClick={() => setShowPassword((v) => !v)}
-                      aria-label={showPassword ? 'Hide password' : 'Show password'}
-                      className="absolute right-3.5 top-1/2 -translate-y-1/2 text-gray-400 hover:text-[#074d1b] dark:hover:text-[#facc15] cursor-pointer transition-colors"
-                    >
-                      {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                    </motion.button>
-                  </div>
+                  {authMode !== 'forgot' && (
+                    <div className="relative">
+                      <Lock className="w-4 h-4 text-gray-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                      <input
+                        type={showPassword ? 'text' : 'password'}
+                        required
+                        autoComplete={authMode === 'register' ? 'new-password' : 'current-password'}
+                        disabled={authPhase !== 'idle'}
+                        value={password}
+                        onChange={(e) => setPassword(e.target.value)}
+                        placeholder="Password"
+                        className="w-full pl-10 pr-10 py-3 text-sm border border-gray-300 dark:border-emerald-800 rounded-xl bg-white dark:bg-[#13241b] text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#074d1b] transition-shadow disabled:opacity-75"
+                      />
+                      <motion.button
+                        whileHover={{ scale: 1.12 }}
+                        whileTap={{ scale: 0.88 }}
+                        type="button"
+                        onClick={() => setShowPassword((v) => !v)}
+                        aria-label={showPassword ? 'Hide password' : 'Show password'}
+                        className="absolute right-3.5 top-1/2 -translate-y-1/2 text-gray-400 hover:text-[#074d1b] dark:hover:text-[#facc15] cursor-pointer transition-colors"
+                      >
+                        {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                      </motion.button>
+                    </div>
+                  )}
 
                   {authMode === 'register' && (
                     <div className="relative">
@@ -765,11 +879,22 @@ export function AuthPortalPage({
                     <div className="flex justify-end">
                       <button
                         type="button"
-                        disabled={resetBusy}
-                        onClick={handleForgotPassword}
-                        className="text-xs font-semibold text-[#074d1b] dark:text-[#facc15] hover:underline cursor-pointer disabled:opacity-60"
+                        onClick={() => switchMode('forgot')}
+                        className="text-xs font-semibold text-[#074d1b] dark:text-[#facc15] hover:underline cursor-pointer"
                       >
-                        {resetBusy ? 'Sending reset link...' : 'Forgot Password?'}
+                        Forgot Password?
+                      </button>
+                    </div>
+                  )}
+
+                  {authMode === 'forgot' && (
+                    <div className="flex justify-end">
+                      <button
+                        type="button"
+                        onClick={() => switchMode('login')}
+                        className="text-xs font-semibold text-[#074d1b] dark:text-[#facc15] hover:underline cursor-pointer"
+                      >
+                        ← Back to Login
                       </button>
                     </div>
                   )}
@@ -811,7 +936,15 @@ export function AuthPortalPage({
                             transition={{ duration: 0.18 }}
                             className="inline-flex items-center justify-center gap-2 whitespace-nowrap px-4"
                           >
-                            <span>{authMode === 'register' ? 'Create Account' : 'Sign In'}</span>
+                            <span>
+                              {authMode === 'register'
+                                ? 'Create Account'
+                                : authMode === 'forgot'
+                                ? resetBusy
+                                  ? 'Sending Reset Link...'
+                                  : 'Send Reset Link'
+                                : 'Sign In'}
+                            </span>
                             <span className="text-amber-400 font-bold">→</span>
                           </motion.span>
                         )}

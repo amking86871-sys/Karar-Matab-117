@@ -1354,19 +1354,22 @@ export async function createWcCodOrder(params: {
   return createWcOrder({ ...params, paymentMethodId: 'cod' });
 }
 
-export async function fetchMyWcOrders(bearerToken: string): Promise<{
+export async function fetchMyWcOrders(bearerToken?: string | null): Promise<{
   ok: boolean;
   orders: PlacedOrder[];
   restNotConfigured?: boolean;
   error?: string;
 }> {
-  if (!bearerToken) return { ok: false, orders: [], error: 'Sign in required.' };
   try {
+    const headers: Record<string, string> = {
+      Accept: 'application/json',
+    };
+    if (bearerToken) {
+      headers.Authorization = `Bearer ${bearerToken}`;
+    }
     const res = await fetch('/api/wc-orders?mine=1', {
-      headers: {
-        Accept: 'application/json',
-        Authorization: `Bearer ${bearerToken}`,
-      },
+      credentials: 'same-origin',
+      headers,
       cache: 'no-store',
     });
     const data = (await res.json().catch(() => null)) as {

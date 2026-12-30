@@ -59,6 +59,7 @@ function sendJson(res: ServerResponse, statusCode: number, body: Record<string, 
   res.statusCode = statusCode;
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
   res.setHeader('Cache-Control', 'no-store');
+  res.setHeader('Vary', 'Origin, Cookie');
   res.end(JSON.stringify(body));
 }
 
@@ -334,6 +335,189 @@ export async function wcRestFetch(
   }
 }
 
+const SESSION_COOKIE_NAME = 'km_wc_session';
+const SESSION_ISSUER = 'karar-matab';
+const SESSION_AUDIENCE = 'wc-storefront';
+const CLOCK_SKEW_SECONDS = 30;
+const META_SESSION_VERSION = '_karar_session_version';
+const META_REVOKED_JTIS = '_karar_revoked_jtis';
+const SHARED_FALLBACK_KEY_SYM = Symbol.for('karar.wcAuth.fallbackSigningKey');
+
+function parseCookies(cookieHeader: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (!cookieHeader) return out;
+  for (const part of cookieHeader.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx <= 0) continue;
+    const key = part.slice(0, idx).trim();
+    const val = part.slice(idx + 1).trim();
+    if (!key) continue;
+    try {
+      out[key] = decodeURIComponent(val);
+    } catch {
+      out[key] = val;
+    }
+  }
+  return out;
+}
+
+function clearSessionCookie(res: ServerResponse) {
+  const existing = res.getHeader('Set-Cookie');
+  const cleared = `${SESSION_COOKIE_NAME}=; Path=/; HttpOnly; Secure; SameSite=None; Partitioned; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT`;
+  if (!existing) res.setHeader('Set-Cookie', cleared);
+  else if (Array.isArray(existing)) res.setHeader('Set-Cookie', [...existing.map(String), cleared]);
+  else res.setHeader('Set-Cookie', [String(existing), cleared]);
+}
+
+function resolveWcAuthSigningKey(): { key: Buffer; kid: string } | null {
+  const explicitSecret = (
+    process.env.WC_AUTH_SESSION_SECRET ||
+    process.env.SESSION_SECRET ||
+    ''
+  ).trim();
+  if (explicitSecret.length >= 16) {
+    const key = Buffer.from(
+      crypto.hkdfSync('sha256', explicitSecret, 'karar-matab:wc-auth', 'session-signing:v1', 32)
+    );
+    const kid = crypto.createHash('sha256').update(key).digest('hex').slice(0, 12);
+    return { key, kid };
+  }
+
+  const wcSecret = (process.env.WOOCOMMERCE_CONSUMER_SECRET || '').trim();
+  const wcBase = validateWooBaseUrl(process.env.WOOCOMMERCE_URL || '') || '';
+  if (wcSecret.length >= 16 && wcBase) {
+    const key = Buffer.from(
+      crypto.hkdfSync('sha256', wcSecret, `${wcBase}|karar-matab`, 'wc-auth-session-derived:v1', 32)
+    );
+    const kid = crypto.createHash('sha256').update(key).digest('hex').slice(0, 12);
+    return { key, kid };
+  }
+
+  if (process.env.VERCEL || process.env.NODE_ENV === 'production') {
+    return null;
+  }
+
+  const g = globalThis as Record<symbol, string | undefined>;
+  if (!g[SHARED_FALLBACK_KEY_SYM]) {
+    g[SHARED_FALLBACK_KEY_SYM] = crypto.randomBytes(32).toString('hex');
+  }
+  const key = Buffer.from(
+    crypto.hkdfSync('sha256', g[SHARED_FALLBACK_KEY_SYM]!, 'karar-matab:dev', 'session-signing:v1', 32)
+  );
+  const kid = crypto.createHash('sha256').update(key).digest('hex').slice(0, 12);
+  return { key, kid };
+}
+
+function verifyWcSessionCookieClaims(
+  cookieHeader: string
+):
+  | {
+      ok: true;
+      email: string;
+      customerId: number;
+      sessionVersion: number;
+      jti: string;
+    }
+  | { ok: false; hadCookie: boolean } {
+  const cookies = parseCookies(cookieHeader);
+  const token = cookies[SESSION_COOKIE_NAME] || '';
+  if (!token) return { ok: false, hadCookie: false };
+
+  const signing = resolveWcAuthSigningKey();
+  if (!signing) return { ok: false, hadCookie: true };
+
+  const parts = token.split('.');
+  if (parts.length !== 3) return { ok: false, hadCookie: true };
+  const [headerB64, payloadB64, sigB64] = parts;
+  const expectedSig = crypto
+    .createHmac('sha256', signing.key)
+    .update(`${headerB64}.${payloadB64}`)
+    .digest('base64url');
+  if (!safeEqual(sigB64, expectedSig)) return { ok: false, hadCookie: true };
+
+  try {
+    const header = JSON.parse(Buffer.from(headerB64, 'base64url').toString('utf8')) as {
+      alg?: string;
+      typ?: string;
+      kid?: string;
+    };
+    if (header.alg !== 'HS256' || header.typ !== 'JWT' || (header.kid && header.kid !== signing.kid)) {
+      return { ok: false, hadCookie: true };
+    }
+    const parsed = JSON.parse(Buffer.from(payloadB64, 'base64url').toString('utf8')) as {
+      typ?: string;
+      iss?: string;
+      aud?: string;
+      cid?: number;
+      email?: string;
+      sv?: number;
+      iat?: number;
+      exp?: number;
+      jti?: string;
+    };
+    const nowSec = Math.floor(Date.now() / 1000);
+    if (
+      parsed.typ !== 'wc_customer' ||
+      parsed.iss !== SESSION_ISSUER ||
+      parsed.aud !== SESSION_AUDIENCE ||
+      !Number.isInteger(parsed.cid) ||
+      Number(parsed.cid) <= 0 ||
+      typeof parsed.email !== 'string' ||
+      !parsed.email.trim() ||
+      typeof parsed.jti !== 'string' ||
+      parsed.jti.length < 16 ||
+      !Number.isFinite(parsed.iat) ||
+      !Number.isFinite(parsed.exp) ||
+      Number(parsed.iat) > nowSec + CLOCK_SKEW_SECONDS ||
+      nowSec >= Number(parsed.exp)
+    ) {
+      return { ok: false, hadCookie: true };
+    }
+    return {
+      ok: true,
+      email: parsed.email.trim().toLowerCase(),
+      customerId: Number(parsed.cid),
+      sessionVersion: Math.max(1, Number(parsed.sv || 1)),
+      jti: parsed.jti,
+    };
+  } catch {
+    return { ok: false, hadCookie: true };
+  }
+}
+
+function isWcSessionRevoked(
+  rawCustomer: any,
+  sessionVersion: number,
+  jti: string
+): boolean {
+  const meta = Array.isArray(rawCustomer?.meta_data) ? rawCustomer.meta_data : [];
+  const versionEntry = meta.find((m: any) => m?.key === META_SESSION_VERSION);
+  const currentVersion =
+    Number.isInteger(Number(versionEntry?.value)) && Number(versionEntry?.value) >= 1
+      ? Number(versionEntry.value)
+      : 1;
+  if (sessionVersion !== currentVersion) return true;
+
+  const revokedEntry = meta.find((m: any) => m?.key === META_REVOKED_JTIS);
+  if (!revokedEntry || revokedEntry.value === undefined || revokedEntry.value === null) {
+    return false;
+  }
+  const nowSec = Math.floor(Date.now() / 1000);
+  const targetHash = crypto.createHash('sha256').update(jti, 'utf8').digest('hex').slice(0, 16);
+  try {
+    const parsed =
+      typeof revokedEntry.value === 'string'
+        ? JSON.parse(revokedEntry.value)
+        : revokedEntry.value;
+    if (!Array.isArray(parsed)) return false;
+    return parsed.some(
+      (entry: any) => entry && entry.j === targetHash && typeof entry.e === 'number' && entry.e > nowSec
+    );
+  } catch {
+    return false;
+  }
+}
+
 export default async function handler(req: ApiRequest, res: ServerResponse) {
   if ((req.method || 'GET').toUpperCase() !== 'GET') {
     res.setHeader('Allow', 'GET');
@@ -349,28 +533,80 @@ export default async function handler(req: ApiRequest, res: ServerResponse) {
     return typeof q === 'string' ? q.trim() : '';
   };
 
-  // Mode 1: Authenticated customer's own WooCommerce orders
+  // Mode 1: Authenticated customer's own WooCommerce orders (accepts HttpOnly WC session cookie OR Supabase Bearer token)
   const mine = getParam('mine');
   if (mine === '1' || mine === 'true') {
-    const auth = await verifySupabaseBearerUser(readHeader(req, 'authorization'));
-    if (!auth.ok) {
-      return sendJson(res, auth.status, { error: auth.error });
+    const authHeader = readHeader(req, 'authorization');
+    const cookieHeader = readHeader(req, 'cookie');
+    const wcCookie = verifyWcSessionCookieClaims(cookieHeader);
+    let authEmail = '';
+    let authCustomerId = 0;
+
+    if (wcCookie.ok) {
+      const custRes = await wcRestFetch(`customers/${wcCookie.customerId}`);
+      if (!custRes.ok) {
+        if (custRes.status === 404) {
+          clearSessionCookie(res);
+          return sendJson(res, 401, { error: 'Session expired. Please sign in again.' });
+        }
+        return sendJson(res, custRes.status, {
+          configured: !custRes.notConfigured,
+          error: custRes.error || 'Could not verify customer session.',
+        });
+      }
+      if (!custRes.data?.id || isWcSessionRevoked(custRes.data, wcCookie.sessionVersion, wcCookie.jti)) {
+        clearSessionCookie(res);
+        return sendJson(res, 401, { error: 'Session has been signed out. Please sign in again.' });
+      }
+      authEmail = wcCookie.email;
+      authCustomerId = wcCookie.customerId;
+    } else if (authHeader) {
+      const supaAuth = await verifySupabaseBearerUser(authHeader);
+      if (!supaAuth.ok) {
+        return sendJson(res, supaAuth.status, { error: supaAuth.error });
+      }
+      authEmail = supaAuth.email;
+    } else {
+      if (wcCookie.hadCookie) clearSessionCookie(res);
+      return sendJson(res, 401, { error: 'Sign-in required.' });
     }
 
-    const searchRes = await wcRestFetch(
-      `orders?search=${encodeURIComponent(auth.email)}&per_page=50&orderby=date&order=desc`
-    );
-    if (!searchRes.ok) {
-      return sendJson(res, searchRes.status, {
-        configured: !searchRes.notConfigured,
-        code: searchRes.notConfigured ? 'WC_REST_NOT_CONFIGURED' : 'WC_ORDERS_ERROR',
-        error: searchRes.error || 'Could not load WooCommerce orders.',
+    const fetches = [
+      wcRestFetch(`orders?search=${encodeURIComponent(authEmail)}&per_page=50&orderby=date&order=desc`),
+    ];
+    if (authCustomerId > 0) {
+      fetches.push(
+        wcRestFetch(`orders?customer=${authCustomerId}&per_page=50&orderby=date&order=desc`)
+      );
+    }
+
+    const results = await Promise.all(fetches);
+    const anyOk = results.some((r) => r.ok);
+    if (!anyOk) {
+      const firstErr = results[0];
+      return sendJson(res, firstErr.status, {
+        configured: !firstErr.notConfigured,
+        code: firstErr.notConfigured ? 'WC_REST_NOT_CONFIGURED' : 'WC_ORDERS_ERROR',
+        error: firstErr.error || 'Could not load WooCommerce orders.',
       });
     }
 
-    const rows = Array.isArray(searchRes.data) ? searchRes.data : [];
-    const matched = rows
-      .filter((o: any) => String(o?.billing?.email || '').trim().toLowerCase() === auth.email)
+    const dedup = new Map<number, any>();
+    for (const r of results) {
+      if (!r.ok || !Array.isArray(r.data)) continue;
+      for (const row of r.data) {
+        const oid = Number(row?.id || 0);
+        if (!oid) continue;
+        const rowEmail = String(row?.billing?.email || '').trim().toLowerCase();
+        const rowCustId = Number(row?.customer_id || 0);
+        if (rowEmail === authEmail || (authCustomerId > 0 && rowCustId === authCustomerId)) {
+          dedup.set(oid, row);
+        }
+      }
+    }
+
+    const matched = Array.from(dedup.values())
+      .sort((a, b) => new Date(b?.date_created_gmt || b?.date_created || 0).getTime() - new Date(a?.date_created_gmt || a?.date_created || 0).getTime())
       .map(formatRestOrderToClient);
 
     return sendJson(res, 200, { ok: true, orders: matched });
