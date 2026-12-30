@@ -544,6 +544,9 @@ export function AiRecommendedSection({
                   <h3 className="text-[13.5px] font-bold text-gray-900 dark:text-white group-hover:text-[#074d1b] dark:group-hover:text-[#facc15] line-clamp-2 leading-snug">
                     {product.name}
                   </h3>
+                  <p className="mt-1 text-[13.5px] font-extrabold text-[#074d1b] dark:text-[#facc15] tabular-nums">
+                    {formatStorePrice(product.price, currency)}
+                  </p>
                 </button>
               ))}
             </div>

@@ -66,6 +66,79 @@ function sendJson(res: ServerResponse, statusCode: number, body: Record<string, 
   res.end(JSON.stringify(body));
 }
 
+function decodeWcText(input: unknown): string {
+  if (typeof input !== 'string') return '';
+  return input
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#0?39;|&#8216;|&#8217;|&#x2018;|&#x2019;|&apos;|&lsquo;|&rsquo;/gi, "'")
+    .replace(/&#8220;|&#8221;|&#x201c;|&#x201d;|&ldquo;|&rdquo;/gi, '"')
+    .replace(/&#8211;|&#x2013;|&ndash;/gi, '–')
+    .replace(/&#8212;|&#x2014;|&mdash;/gi, '—')
+    .replace(/&#8360;|&#x20a8;/gi, 'Rs.')
+    .replace(/&#(\d+);/g, (_m, dec) => {
+      const code = Number(dec);
+      return Number.isFinite(code) && code > 0 && code < 65535 ? String.fromCharCode(code) : '';
+    })
+    .replace(/&#x([0-9a-f]+);/gi, (_m, hex) => {
+      const code = parseInt(hex, 16);
+      return Number.isFinite(code) && code > 0 && code < 65535 ? String.fromCharCode(code) : '';
+    })
+    .replace(/&nbsp;/g, ' ');
+}
+
+function sanitizeWcStoreItemNames(node: unknown): unknown {
+  if (Array.isArray(node)) {
+    return node.map((item) => sanitizeWcStoreItemNames(item));
+  }
+  if (!node || typeof node !== 'object') {
+    return node;
+  }
+  const obj = { ...(node as Record<string, unknown>) };
+  if (typeof obj.name === 'string') {
+    obj.name = decodeWcText(obj.name);
+  }
+  if (typeof obj.variation === 'string') {
+    obj.variation = decodeWcText(obj.variation);
+  }
+  if (Array.isArray(obj.categories)) {
+    obj.categories = obj.categories.map((cat) => sanitizeWcStoreItemNames(cat));
+  }
+  if (Array.isArray(obj.attributes)) {
+    obj.attributes = obj.attributes.map((attr) => sanitizeWcStoreItemNames(attr));
+  }
+  if (Array.isArray(obj.terms)) {
+    obj.terms = obj.terms.map((term) => sanitizeWcStoreItemNames(term));
+  }
+  if (obj.stock_availability && typeof obj.stock_availability === 'object') {
+    const stockObj = { ...(obj.stock_availability as Record<string, unknown>) };
+    if (typeof stockObj.text === 'string') {
+      stockObj.text = decodeWcText(stockObj.text);
+    }
+    obj.stock_availability = stockObj;
+  }
+  return obj;
+}
+
+function normalizeStoreApiJson(allowedRoute: string, rawText: string): string {
+  if (
+    allowedRoute !== 'products/categories' &&
+    allowedRoute !== 'products' &&
+    !/^products\/\d+$/.test(allowedRoute)
+  ) {
+    return rawText;
+  }
+  try {
+    const parsed = JSON.parse(rawText);
+    const cleaned = sanitizeWcStoreItemNames(parsed);
+    return JSON.stringify(cleaned);
+  } catch {
+    return rawText;
+  }
+}
+
 function isBlockedPrivateHost(hostname: string): boolean {
   const host = hostname.trim().toLowerCase().replace(/^\[|\]$/g, '');
   if (!host) return true;
@@ -383,7 +456,7 @@ export default async function handler(req: ProxyRequest, res: ServerResponse) {
     res.statusCode = upstream.status;
     res.setHeader('Content-Type', 'application/json; charset=utf-8');
     res.setHeader('Cache-Control', 'no-store');
-    res.end(rawText);
+    res.end(normalizeStoreApiJson(allowedRoute, rawText));
   } catch (err) {
     const aborted = err instanceof Error && err.name === 'AbortError';
     return sendJson(res, aborted ? 504 : 502, {

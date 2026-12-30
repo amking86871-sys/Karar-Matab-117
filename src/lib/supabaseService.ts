@@ -1145,6 +1145,20 @@ export async function saveSupabaseSettings(settings: StoreConfig): Promise<Actio
 /* -------------------------------------------------------------------------- */
 /*                              CATEGORIES SERVICE                            */
 /* -------------------------------------------------------------------------- */
+function decodeCategoryEntities(raw: unknown): string {
+  return String(raw || '')
+    .replace(/&amp;/gi, '&')
+    .replace(/&#0?39;|&#8216;|&#8217;|&#x2018;|&#x2019;|&apos;|&lsquo;|&rsquo;/gi, "'")
+    .replace(/&#8220;|&#8221;|&ldquo;|&rdquo;/gi, '"')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&#(\d+);/g, (_m, dec) => {
+      const code = Number(dec);
+      return Number.isFinite(code) && code > 0 && code < 65535 ? String.fromCharCode(code) : '';
+    })
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 export async function fetchSupabaseCategories(): Promise<CategoryRecord[]> {
   if (!supabase) return [];
   try {
@@ -1153,22 +1167,34 @@ export async function fetchSupabaseCategories(): Promise<CategoryRecord[]> {
       .select('*')
       .order('display_order', { ascending: true });
     if (error || !data) return [];
-    return data.map((c) => ({
-      id: c.id,
-      name: c.name,
-      slug: c.slug,
-      description: c.description || '',
-      icon: c.icon || '',
-      iconType: inferCategoryIconType({
+    const seen = new Set<string>();
+    const result: CategoryRecord[] = [];
+    for (const c of data) {
+      const cleanName = decodeCategoryEntities(c.name);
+      const slugKey = String(c.slug || '').trim().toLowerCase();
+      const nameKey = cleanName.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+      if (!nameKey || nameKey === 'uncategorized' || slugKey === 'uncategorized') continue;
+      if (seen.has(nameKey) || (slugKey && seen.has(slugKey))) continue;
+      seen.add(nameKey);
+      if (slugKey) seen.add(slugKey);
+      result.push({
         id: c.id,
+        name: cleanName,
         slug: c.slug,
-        icon: c.icon,
-        name: c.name,
-      }),
-      image: c.image || '',
-      productCount: c.product_count || 0,
-      displayOrder: c.display_order || 0,
-    }));
+        description: decodeCategoryEntities(c.description),
+        icon: c.icon || '',
+        iconType: inferCategoryIconType({
+          id: c.id,
+          slug: c.slug,
+          icon: c.icon,
+          name: cleanName,
+        }),
+        image: c.image || '',
+        productCount: c.product_count || 0,
+        displayOrder: c.display_order || 0,
+      });
+    }
+    return result;
   } catch {
     return [];
   }

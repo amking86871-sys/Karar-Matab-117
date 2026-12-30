@@ -2269,12 +2269,15 @@ export function registerWooCommerceRoutes(app: Express, deps: WooCommerceDeps) {
       .prepare('SELECT category, COUNT(*) as count FROM products GROUP BY category ORDER BY count DESC')
       .all() as Array<{ category: string; count: number }>;
     return res.json(
-      rows.map((r, idx) => ({
-        id: idx + 1,
-        name: r.category,
-        slug: slugify(r.category),
-        count: r.count,
-      }))
+      rows.map((r, idx) => {
+        const cleanName = decodeWcEntities(r.category);
+        return {
+          id: idx + 1,
+          name: cleanName,
+          slug: slugify(cleanName),
+          count: r.count,
+        };
+      })
     );
   });
 

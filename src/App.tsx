@@ -850,33 +850,63 @@ export default function App() {
   );
 
   const refreshCategories = useCallback(async () => {
+    const decodeCatName = (s: string) =>
+      String(s || '')
+        .replace(/&amp;/gi, '&')
+        .replace(/&#0?39;|&#8216;|&#8217;|&#x2018;|&#x2019;|&apos;|&rsquo;|&lsquo;/gi, "'")
+        .replace(/&#8220;|&#8221;|&ldquo;|&rdquo;/gi, '"')
+        .replace(/&nbsp;/gi, ' ')
+        .replace(/&#(\d+);/g, (_m, dec) => {
+          const code = Number(dec);
+          return Number.isFinite(code) && code > 0 && code < 65535 ? String.fromCharCode(code) : '';
+        })
+        .replace(/\s+/g, ' ')
+        .trim();
+
+    const normCat = (s: string) =>
+      decodeCatName(s)
+        .toLowerCase()
+        .replace(/[\u2018\u2019']/g, "'")
+        .replace(/[^a-z0-9]+/g, ' ')
+        .trim();
+
+    const baseIds = new Set(HEALTH_CATEGORIES.map((c) => c.id.toLowerCase()));
+    const baseNames = new Set(HEALTH_CATEGORIES.map((c) => normCat(c.name)));
+
+    const mergeUniqueCategories = (incoming: CategoryRecord[]) => {
+      const seenIds = new Set(baseIds);
+      const seenNames = new Set(baseNames);
+      const extras: CategoryRecord[] = [];
+      for (const rawCat of incoming) {
+        const cleanName = decodeCatName(rawCat.name || '');
+        const nameKey = normCat(cleanName);
+        const idKey = String(rawCat.id || '').trim().toLowerCase();
+        const slugKey = String(rawCat.slug || '').trim().toLowerCase();
+        if (!nameKey || nameKey === 'uncategorized' || slugKey === 'uncategorized') continue;
+        if (seenNames.has(nameKey)) continue;
+        if ((idKey && seenIds.has(idKey)) || (slugKey && seenIds.has(slugKey))) continue;
+        seenNames.add(nameKey);
+        if (idKey) seenIds.add(idKey);
+        if (slugKey) seenIds.add(slugKey);
+        extras.push({
+          ...rawCat,
+          name: cleanName,
+          description: rawCat.description ? decodeCatName(rawCat.description) : rawCat.description,
+        });
+      }
+      return [...HEALTH_CATEGORIES, ...extras];
+    };
+
     try {
       const wcCats = await fetchWcStoreCategories();
       if (wcCats.ok) {
-        const normCat = (s: string) =>
-          s
-            .trim()
-            .toLowerCase()
-            .replace(/[\u2018\u2019']/g, "'")
-            .replace(/&#8217;|&#8216;|&rsquo;|&lsquo;/gi, "'");
-        const baseIds = new Set(HEALTH_CATEGORIES.map((c) => c.id.toLowerCase()));
-        const baseNames = new Set(HEALTH_CATEGORIES.map((c) => normCat(c.name)));
-        const seenIds = new Set(baseIds);
-        const extraWcCats = wcCats.categories.filter((c) => {
-          const idKey = String(c.id || '').toLowerCase();
-          const nameKey = normCat(c.name || '');
-          if (!nameKey || nameKey === 'uncategorized') return false;
-          if (baseNames.has(nameKey) || (idKey && seenIds.has(idKey))) return false;
-          if (idKey) seenIds.add(idKey);
-          return true;
-        });
-        setLiveCategories([...HEALTH_CATEGORIES, ...extraWcCats]);
+        setLiveCategories(mergeUniqueCategories(wcCats.categories));
         return;
       }
       if (!wcCats.notConfigured) return;
       const cats = await fetchSupabaseCategories();
       if (cats && cats.length > 0) {
-        setLiveCategories(cats);
+        setLiveCategories(mergeUniqueCategories(cats));
       }
     } catch {
       // Keep current categories
@@ -4135,8 +4165,11 @@ export default function App() {
                     <StoreProductCard
                       product={product}
                       currency={storeConfig.currency}
+                      isSaved={savedProducts.some((p) => p.id === product.id)}
                       onOpenProduct={openProduct}
                       onAddToCart={(p, r) => handleAddToCart(p, 1, undefined, r)}
+                      onBuyNow={(p) => handleBuyNow(p, 1)}
+                      onToggleSave={handleToggleSaveProduct}
                     />
                   </StaggerItem>
                 ))}
@@ -4187,6 +4220,16 @@ export default function App() {
                     <p className="mt-2 line-clamp-2 text-[13.5px] font-bold text-[#142314] dark:text-white leading-snug">
                       {bundle.name}
                     </p>
+                    <div className="mt-1 flex items-center justify-center gap-1.5 tabular-nums">
+                      <span className="text-[13.5px] font-extrabold text-[#074d1b] dark:text-[#facc15]">
+                        {formatStorePrice(bundle.price, storeConfig.currency)}
+                      </span>
+                      {bundle.originalPrice && bundle.originalPrice > bundle.price && (
+                        <span className="text-[11px] text-gray-400 line-through">
+                          {formatStorePrice(bundle.originalPrice, storeConfig.currency)}
+                        </span>
+                      )}
+                    </div>
                   </button>
                 ))}
               </div>
@@ -4223,6 +4266,16 @@ export default function App() {
                     <p className="mt-2 line-clamp-2 text-[13.5px] font-bold text-[#142314] dark:text-white leading-snug">
                       {deal.name}
                     </p>
+                    <div className="mt-1 flex items-center justify-center gap-1.5 tabular-nums">
+                      <span className="text-[13.5px] font-extrabold text-[#074d1b] dark:text-[#facc15]">
+                        {formatStorePrice(deal.price, storeConfig.currency)}
+                      </span>
+                      {deal.originalPrice && deal.originalPrice > deal.price && (
+                        <span className="text-[11px] text-gray-400 line-through">
+                          {formatStorePrice(deal.originalPrice, storeConfig.currency)}
+                        </span>
+                      )}
+                    </div>
                   </button>
                 ))}
               </div>
@@ -4436,6 +4489,9 @@ export default function App() {
                     <p className="text-[12px] font-bold text-[#142314] dark:text-white leading-tight line-clamp-2">
                       {product.name}
                     </p>
+                    <p className="mt-1 text-[12px] font-extrabold text-[#074d1b] dark:text-[#facc15] tabular-nums">
+                      {formatStorePrice(product.price, storeConfig.currency)}
+                    </p>
                   </button>
                 </StaggerItem>
               ))}
@@ -4470,6 +4526,9 @@ export default function App() {
                     </div>
                     <p className="text-[12px] font-bold text-[#142314] dark:text-white leading-tight line-clamp-2">
                       {product.name}
+                    </p>
+                    <p className="mt-1 text-[12px] font-extrabold text-[#074d1b] dark:text-[#facc15] tabular-nums">
+                      {formatStorePrice(product.price, storeConfig.currency)}
                     </p>
                   </button>
                 </StaggerItem>
