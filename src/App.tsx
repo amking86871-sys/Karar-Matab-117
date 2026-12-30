@@ -142,7 +142,6 @@ import {
   unsubscribeUserFromPush,
 } from './lib/pushClient';
 import { MobileQRSection } from './components/MobileQRSection';
-import { AIAssistantWidget } from './components/AIAssistantWidget';
 import {
   OrderLiveAlertBanner,
   OrderNotificationDropdown,
@@ -5257,32 +5256,20 @@ export default function App() {
       />
 
       {!activeAdminPage && !isStandaloneAuthPage && (
-        <>
-          <motion.button
-            type="button"
-            initial={{ opacity: 0, scale: 0.8, y: 12 }}
-            animate={{ opacity: 1, scale: 1, y: 0 }}
-            whileHover={{ scale: 1.08, y: -2 }}
-            whileTap={{ scale: 0.94 }}
-            transition={{ duration: 0.22, ease: EASE_PREMIUM }}
-            onClick={openOnlineOrderFromCart}
-            aria-label="Order on WhatsApp"
-            title="Order on WhatsApp"
-            className="fixed bottom-[86px] right-4 sm:right-5 z-[74] w-12 h-12 rounded-full bg-[#25D366] hover:bg-[#1ebe5d] text-white shadow-[0_10px_26px_rgba(37,211,102,0.45)] border-2 border-white dark:border-[#0d1c14] flex items-center justify-center cursor-pointer"
-          >
-            <MessageCircle className="w-6 h-6 fill-white/15" />
-          </motion.button>
-          <AIAssistantWidget
-            catalog={catalog}
-            currency={storeConfig.currency}
-            language={language}
-            cartIds={cart.map((c) => c.id.split('::')[0])}
-            onOpenProduct={(p) => openProductPage(p)}
-            onAddToCart={(p) => handleAddToCart(p)}
-            onOpenConsult={() => openSitePage('consult')}
-            onOpenTrackOrder={() => openSitePage('track')}
-          />
-        </>
+        <motion.button
+          type="button"
+          initial={{ opacity: 0, scale: 0.8, y: 12 }}
+          animate={{ opacity: 1, scale: 1, y: 0 }}
+          whileHover={{ scale: 1.08, y: -2 }}
+          whileTap={{ scale: 0.94 }}
+          transition={{ duration: 0.22, ease: EASE_PREMIUM }}
+          onClick={openOnlineOrderFromCart}
+          aria-label="Order on WhatsApp"
+          title="Order on WhatsApp"
+          className="fixed bottom-5 right-4 sm:right-5 z-[74] w-12 h-12 rounded-full bg-[#25D366] hover:bg-[#1ebe5d] text-white shadow-[0_10px_26px_rgba(37,211,102,0.45)] border-2 border-white dark:border-[#0d1c14] flex items-center justify-center cursor-pointer"
+        >
+          <MessageCircle className="w-6 h-6 fill-white/15" />
+        </motion.button>
       )}
 
       <VoiceAIHologramModal
