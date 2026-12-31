@@ -18,7 +18,7 @@ import {
   DEFAULT_HOMEPAGE_SECTIONS,
   DEFAULT_STORE_CONFIG,
 } from './src/data/products.ts';
-import type { AffiliateProduct, Product, StoreConfig } from './src/data/products.ts';
+import type { AffiliateClickReport, AffiliateProduct, Product, StoreConfig } from './src/data/products.ts';
 import { registerWooCommerceRoutes, WC_STATUS_LIST } from './server-woocommerce.ts';
 import wcStoreProxyHandler from './api/wc-store.ts';
 import wcOrdersProxyHandler from './api/wc-orders.ts';
@@ -225,19 +225,61 @@ db.exec(`
   CREATE TABLE IF NOT EXISTS affiliate_products (
     id TEXT PRIMARY KEY,
     name TEXT NOT NULL,
+    description TEXT DEFAULT '',
     price REAL NOT NULL,
     original_price REAL,
+    currency TEXT NOT NULL DEFAULT 'PKR',
+    country TEXT NOT NULL DEFAULT 'Pakistan',
     image TEXT NOT NULL,
     supplier_name TEXT NOT NULL,
-    tracking_url TEXT NOT NULL,
+    tracking_url TEXT NOT NULL DEFAULT '',
     category TEXT NOT NULL,
     short_description TEXT DEFAULT '',
+    is_demo INTEGER NOT NULL DEFAULT 0,
     is_featured_on_home INTEGER NOT NULL DEFAULT 1,
     is_active INTEGER NOT NULL DEFAULT 1,
+    clicks_count INTEGER NOT NULL DEFAULT 0,
+    last_clicked_at TEXT DEFAULT '',
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
   );
+
+  CREATE TABLE IF NOT EXISTS affiliate_clicks (
+    id TEXT PRIMARY KEY,
+    product_id TEXT NOT NULL,
+    product_name TEXT NOT NULL,
+    supplier_name TEXT NOT NULL,
+    country TEXT NOT NULL DEFAULT 'Pakistan',
+    currency TEXT NOT NULL DEFAULT 'PKR',
+    category TEXT NOT NULL DEFAULT 'Health & Wellness',
+    tracking_url TEXT NOT NULL,
+    source_page TEXT NOT NULL DEFAULT 'affiliate-store',
+    user_agent TEXT DEFAULT '',
+    clicked_at TEXT NOT NULL
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_affiliate_clicks_product_id ON affiliate_clicks(product_id);
+  CREATE INDEX IF NOT EXISTS idx_affiliate_clicks_clicked_at ON affiliate_clicks(clicked_at);
 `);
+
+// Safely migrate existing affiliate_products columns if upgrading from prior version
+(() => {
+  const cols = db.prepare('PRAGMA table_info(affiliate_products)').all() as Array<{ name: string }>;
+  const existing = new Set(cols.map((c) => c.name));
+  const migrations: Array<[string, string]> = [
+    ['description', "ALTER TABLE affiliate_products ADD COLUMN description TEXT DEFAULT ''"],
+    ['currency', "ALTER TABLE affiliate_products ADD COLUMN currency TEXT NOT NULL DEFAULT 'PKR'"],
+    ['country', "ALTER TABLE affiliate_products ADD COLUMN country TEXT NOT NULL DEFAULT 'Pakistan'"],
+    ['clicks_count', 'ALTER TABLE affiliate_products ADD COLUMN clicks_count INTEGER NOT NULL DEFAULT 0'],
+    ['last_clicked_at', "ALTER TABLE affiliate_products ADD COLUMN last_clicked_at TEXT DEFAULT ''"],
+    ['is_demo', 'ALTER TABLE affiliate_products ADD COLUMN is_demo INTEGER NOT NULL DEFAULT 0'],
+  ];
+  for (const [colName, ddl] of migrations) {
+    if (!existing.has(colName)) {
+      db.exec(ddl);
+    }
+  }
+})();
 
 // Seed baseline release v1.0.0 if app_updates is empty
 (() => {
@@ -741,65 +783,201 @@ function seedDatabaseIfEmpty() {
     );
   }
 
-  const affSeededRow = db
+  // Remove legacy invented starter affiliate links if present
+  const legacyPlaceholderIds = [
+    'aff-partner-1',
+    'aff-partner-2',
+    'aff-partner-3',
+    'aff-partner-4',
+    'aff-partner-5',
+  ];
+  db.prepare(
+    `DELETE FROM affiliate_products WHERE id IN (${legacyPlaceholderIds.map(() => '?').join(', ')})`
+  ).run(...legacyPlaceholderIds);
+  if (settingsRow) {
+    const parsedCfg = safeJsonParse<Partial<StoreConfig>>(settingsRow.value_json, {});
+    if (Array.isArray(parsedCfg.affiliateProducts)) {
+      const cleaned = parsedCfg.affiliateProducts.filter(
+        (item) => !legacyPlaceholderIds.includes(String(item?.id || ''))
+      );
+      if (cleaned.length !== parsedCfg.affiliateProducts.length) {
+        db.prepare('UPDATE store_settings SET value_json = ? WHERE key = ?').run(
+          JSON.stringify({ ...parsedCfg, affiliateProducts: cleaned }),
+          'store_config'
+        );
+      }
+    }
+  }
+
+  // Seed the 32 affiliate products once when catalog is empty
+  const demoSeedFlag = db
     .prepare('SELECT value_json FROM store_settings WHERE key = ?')
-    .get('affiliate_products_seeded') as { value_json: string } | undefined;
-  const affCountRow = db.prepare('SELECT COUNT(*) as cnt FROM affiliate_products').get() as { cnt: number };
-  if (!affSeededRow && affCountRow.cnt === 0) {
-    const stmt = db.prepare(
-      `INSERT INTO affiliate_products
-       (id, name, price, original_price, image, supplier_name, tracking_url, category, short_description, is_featured_on_home, is_active, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    .get('affiliate_demo_seeded_v1') as { value_json: string } | undefined;
+  const affCountRow = db
+    .prepare('SELECT COUNT(*) as cnt FROM affiliate_products')
+    .get() as { cnt: number };
+  if (!demoSeedFlag && affCountRow.cnt === 0 && DEFAULT_AFFILIATE_PRODUCTS.length > 0) {
+    const insertAffStmt = db.prepare(
+      `INSERT OR IGNORE INTO affiliate_products
+       (id, name, description, price, original_price, currency, country, image, supplier_name, tracking_url, category, short_description, is_demo, is_featured_on_home, is_active, clicks_count, last_clicked_at, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, '', ?, ?)`
     );
-    const now = new Date().toISOString();
+    const nowIso = new Date().toISOString();
     for (const item of DEFAULT_AFFILIATE_PRODUCTS) {
-      stmt.run(
+      const url = sanitizeTrackingExternalUrl(item.trackingUrl) || '';
+      const isDemoFlag = url ? (item.isDemo === true ? 1 : 0) : 1;
+      insertAffStmt.run(
         item.id,
         item.name,
-        item.price,
-        item.originalPrice ?? null,
+        item.description || item.shortDescription || '',
+        Number(item.price) || 0,
+        item.originalPrice != null ? Number(item.originalPrice) : null,
+        item.currency || 'PKR',
+        item.country || 'Pakistan',
         item.image,
         item.supplierName,
-        item.trackingUrl,
+        url,
         item.category,
-        item.shortDescription || '',
+        item.shortDescription || item.description || '',
+        isDemoFlag,
         item.isFeaturedOnHome !== false ? 1 : 0,
         item.isActive !== false ? 1 : 0,
-        item.createdAt || now,
-        item.updatedAt || now
+        item.createdAt || nowIso,
+        nowIso
       );
     }
     db.prepare(
       'INSERT INTO store_settings (key, value_json) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json'
-    ).run('affiliate_products_seeded', JSON.stringify(true));
+    ).run('affiliate_demo_seeded_v1', JSON.stringify({ seededAt: nowIso, count: DEFAULT_AFFILIATE_PRODUCTS.length }));
+    db.prepare(
+      'INSERT INTO store_settings (key, value_json) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json'
+    ).run('affiliate_demo_urls_seeded_v2', JSON.stringify({ seededAt: nowIso, count: DEFAULT_AFFILIATE_PRODUCTS.length }));
+
+    const currentSettingsRow = db
+      .prepare('SELECT value_json FROM store_settings WHERE key = ?')
+      .get('store_config') as { value_json: string } | undefined;
+    if (currentSettingsRow) {
+      const cfg = safeJsonParse<Partial<StoreConfig>>(currentSettingsRow.value_json, {});
+      db.prepare('UPDATE store_settings SET value_json = ? WHERE key = ?').run(
+        JSON.stringify({ ...cfg, affiliateProducts: DEFAULT_AFFILIATE_PRODUCTS, updatedAt: nowIso }),
+        'store_config'
+      );
+    }
+  } else {
+    // One-time backfill to add store URLs onto previously empty-URL demo items
+    const urlBackfillFlag = db
+      .prepare('SELECT value_json FROM store_settings WHERE key = ?')
+      .get('affiliate_demo_urls_seeded_v2') as { value_json: string } | undefined;
+    if (!urlBackfillFlag && DEFAULT_AFFILIATE_PRODUCTS.length > 0) {
+      const nowIso = new Date().toISOString();
+      const updateUrlStmt = db.prepare(
+        `UPDATE affiliate_products
+         SET tracking_url = ?, is_demo = 0, updated_at = ?
+         WHERE id = ? AND (tracking_url IS NULL OR TRIM(tracking_url) = '')`
+      );
+      for (const item of DEFAULT_AFFILIATE_PRODUCTS) {
+        const url = sanitizeTrackingExternalUrl(item.trackingUrl);
+        if (url) {
+          updateUrlStmt.run(url, nowIso, item.id);
+        }
+      }
+      db.prepare(
+        'INSERT INTO store_settings (key, value_json) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json'
+      ).run('affiliate_demo_urls_seeded_v2', JSON.stringify({ updatedAt: nowIso, count: DEFAULT_AFFILIATE_PRODUCTS.length }));
+
+      const currentSettingsRow = db
+        .prepare('SELECT value_json FROM store_settings WHERE key = ?')
+        .get('store_config') as { value_json: string } | undefined;
+      if (currentSettingsRow) {
+        const cfg = safeJsonParse<Partial<StoreConfig>>(currentSettingsRow.value_json, {});
+        const rows = db.prepare('SELECT * FROM affiliate_products ORDER BY created_at DESC').all() as Record<string, unknown>[];
+        const freshList = rows.map((r) => ({
+          id: String(r.id || ''),
+          name: String(r.name || ''),
+          description: r.description ? String(r.description) : undefined,
+          shortDescription: r.short_description ? String(r.short_description) : undefined,
+          price: Number(r.price || 0),
+          originalPrice: r.original_price != null ? Number(r.original_price) : undefined,
+          currency: String(r.currency || 'PKR').toUpperCase(),
+          country: String(r.country || 'Pakistan'),
+          image: String(r.image || ''),
+          supplierName: String(r.supplier_name || ''),
+          trackingUrl: String(r.tracking_url || ''),
+          category: String(r.category || 'Health & Wellness'),
+          isDemo: Boolean(r.is_demo) || !String(r.tracking_url || '').trim(),
+          isFeaturedOnHome: Boolean(r.is_featured_on_home),
+          isActive: r.is_active !== 0,
+          clickCount: Number(r.clicks_count || 0),
+          lastClickedAt: r.last_clicked_at ? String(r.last_clicked_at) : undefined,
+          createdAt: r.created_at ? String(r.created_at) : undefined,
+          updatedAt: r.updated_at ? String(r.updated_at) : undefined,
+        }));
+        db.prepare('UPDATE store_settings SET value_json = ? WHERE key = ?').run(
+          JSON.stringify({ ...cfg, affiliateProducts: freshList, updatedAt: nowIso }),
+          'store_config'
+        );
+      }
+    }
   }
 }
 
 seedDatabaseIfEmpty();
 
 function rowToAffiliateProduct(row: Record<string, unknown>): AffiliateProduct {
+  const desc = row.description
+    ? String(row.description)
+    : row.short_description
+    ? String(row.short_description)
+    : undefined;
   return {
     id: String(row.id || ''),
     name: String(row.name || ''),
+    description: desc,
+    shortDescription: desc,
     price: Number(row.price || 0),
     originalPrice: row.original_price != null ? Number(row.original_price) : undefined,
+    currency: String(row.currency || 'PKR').toUpperCase(),
+    country: String(row.country || 'Pakistan'),
     image: String(row.image || ''),
     supplierName: String(row.supplier_name || ''),
     trackingUrl: String(row.tracking_url || ''),
-    category: String(row.category || 'Herbal Remedies'),
-    shortDescription: row.short_description ? String(row.short_description) : undefined,
+    category: String(row.category || 'Health & Wellness'),
+    isDemo: Boolean(row.is_demo) || !String(row.tracking_url || '').trim(),
     isFeaturedOnHome: Boolean(row.is_featured_on_home),
     isActive: row.is_active !== 0,
+    clickCount: Number(row.clicks_count || 0),
+    lastClickedAt: row.last_clicked_at ? String(row.last_clicked_at) : undefined,
     createdAt: row.created_at ? String(row.created_at) : undefined,
     updatedAt: row.updated_at ? String(row.updated_at) : undefined,
   };
 }
 
-function listAffiliateProducts(includeInactive = false): AffiliateProduct[] {
-  const sql = includeInactive
-    ? 'SELECT * FROM affiliate_products ORDER BY created_at DESC'
-    : 'SELECT * FROM affiliate_products WHERE is_active = 1 ORDER BY created_at DESC';
-  const rows = db.prepare(sql).all() as Record<string, unknown>[];
+function listAffiliateProducts(
+  includeInactive = false,
+  filters?: { country?: string; currency?: string; category?: string }
+): AffiliateProduct[] {
+  const where: string[] = [];
+  const params: Array<string | number> = [];
+
+  if (!includeInactive) {
+    where.push('is_active = 1');
+  }
+  if (filters?.country && filters.country !== 'All') {
+    where.push('LOWER(country) = LOWER(?)');
+    params.push(filters.country.trim());
+  }
+  if (filters?.currency && filters.currency !== 'All') {
+    where.push('UPPER(currency) = UPPER(?)');
+    params.push(filters.currency.trim());
+  }
+  if (filters?.category && filters.category !== 'All') {
+    where.push('LOWER(category) = LOWER(?)');
+    params.push(filters.category.trim());
+  }
+
+  const whereClause = where.length > 0 ? `WHERE ${where.join(' AND ')}` : '';
+  const sql = `SELECT * FROM affiliate_products ${whereClause} ORDER BY created_at DESC`;
+  const rows = db.prepare(sql).all(...params) as Record<string, unknown>[];
   return rows.map(rowToAffiliateProduct);
 }
 
@@ -948,13 +1126,17 @@ function verifySessionToken(
     if (parsed.role === 'admin') {
       const envCreds = getEnvCredentials();
       const claimed = getClaimedAdmin();
-      const activeEmail = envCreds ? envCreds.email : claimed?.email;
-      if (!activeEmail || !safeEqualStrings(normalizedEmail, activeEmail)) {
+      const validAdminEmails = [
+        envCreds?.email?.trim().toLowerCase(),
+        claimed?.email?.trim().toLowerCase(),
+      ].filter((e): e is string => Boolean(e));
+      const matchedAdminEmail = validAdminEmails.find((e) => safeEqualStrings(normalizedEmail, e));
+      if (!matchedAdminEmail) {
         return null;
       }
       return {
-        email: activeEmail,
-        name: parsed.name || activeEmail.split('@')[0],
+        email: matchedAdminEmail,
+        name: parsed.name || matchedAdminEmail.split('@')[0],
         role: 'admin',
       };
     }
@@ -1382,7 +1564,8 @@ async function startServer() {
       | 'product:updated'
       | 'product:deleted'
       | 'review:created'
-      | 'affiliate:updated',
+      | 'affiliate:updated'
+      | 'affiliate:click',
     payload: Record<string, unknown>
   ) => {
     const serialized = `event: ${eventName}\ndata: ${JSON.stringify(payload)}\n\n`;
@@ -1636,9 +1819,12 @@ async function startServer() {
 
   app.get('/api/affiliate-products', (req: Request, res: Response) => {
     const includeInactive = req.query.includeInactive === '1' || req.query.includeInactive === 'true';
+    const country = typeof req.query.country === 'string' ? req.query.country.trim() : undefined;
+    const currency = typeof req.query.currency === 'string' ? req.query.currency.trim() : undefined;
+    const category = typeof req.query.category === 'string' ? req.query.category.trim() : undefined;
     return res.json({
       ok: true,
-      affiliateProducts: listAffiliateProducts(includeInactive),
+      affiliateProducts: listAffiliateProducts(includeInactive, { country, currency, category }),
     });
   });
 
@@ -1646,13 +1832,30 @@ async function startServer() {
     const body = (req.body || {}) as Partial<AffiliateProduct>;
     const name = typeof body.name === 'string' ? body.name.trim() : '';
     const supplierName = typeof body.supplierName === 'string' ? body.supplierName.trim() : '';
-    const category = typeof body.category === 'string' && body.category.trim() ? body.category.trim() : 'Herbal Remedies';
+    const category =
+      typeof body.category === 'string' && body.category.trim()
+        ? body.category.trim()
+        : 'Health & Wellness';
+    const country =
+      typeof body.country === 'string' && body.country.trim() ? body.country.trim() : 'Pakistan';
+    const currency =
+      typeof body.currency === 'string' && body.currency.trim()
+        ? body.currency.trim().toUpperCase().slice(0, 6)
+        : 'PKR';
+    const descriptionText =
+      typeof body.description === 'string'
+        ? body.description.trim()
+        : typeof body.shortDescription === 'string'
+        ? body.shortDescription.trim()
+        : '';
     const price = Number(body.price);
     const originalPrice =
       body.originalPrice != null && String(body.originalPrice).trim() !== ''
         ? Number(body.originalPrice)
         : undefined;
-    const trackingUrl = sanitizeTrackingExternalUrl(body.trackingUrl);
+    const rawTrackingUrl = typeof body.trackingUrl === 'string' ? body.trackingUrl.trim() : '';
+    const trackingUrl = rawTrackingUrl ? sanitizeTrackingExternalUrl(rawTrackingUrl) : '';
+    const isDemo = trackingUrl ? body.isDemo === true : true;
     const image =
       typeof body.image === 'string' && body.image.trim()
         ? body.image.trim()
@@ -1663,9 +1866,14 @@ async function startServer() {
         error: 'Product name, supplier name, and a valid price are required.',
       });
     }
-    if (!trackingUrl) {
+    if (rawTrackingUrl && !trackingUrl) {
       return res.status(400).json({
         error: 'Please enter a valid affiliate tracking URL starting with https:// or http://.',
+      });
+    }
+    if (!rawTrackingUrl && body.isDemo === false) {
+      return res.status(400).json({
+        error: 'A genuine affiliate tracking URL starting with https:// or http:// is required for live products.',
       });
     }
     if (!isValidUrlOrLocalPath(image)) {
@@ -1680,26 +1888,27 @@ async function startServer() {
 
     db.prepare(
       `INSERT INTO affiliate_products
-       (id, name, price, original_price, image, supplier_name, tracking_url, category, short_description, is_featured_on_home, is_active, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+       (id, name, description, price, original_price, currency, country, image, supplier_name, tracking_url, category, short_description, is_demo, is_featured_on_home, is_active, clicks_count, last_clicked_at, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, '', ?, ?)`
     ).run(
       id,
       name,
+      descriptionText,
       price,
       originalPrice != null && Number.isFinite(originalPrice) && originalPrice > price ? originalPrice : null,
+      currency,
+      country,
       image,
       supplierName,
-      trackingUrl,
+      trackingUrl || '',
       category,
-      typeof body.shortDescription === 'string' ? body.shortDescription.trim() : '',
+      descriptionText,
+      isDemo ? 1 : 0,
       body.isFeaturedOnHome !== false ? 1 : 0,
       body.isActive !== false ? 1 : 0,
       now,
       now
     );
-    db.prepare(
-      'INSERT INTO store_settings (key, value_json) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json'
-    ).run('affiliate_products_seeded', JSON.stringify(true));
 
     const createdRow = db.prepare('SELECT * FROM affiliate_products WHERE id = ?').get(id) as Record<
       string,
@@ -1731,6 +1940,18 @@ async function startServer() {
       typeof body.supplierName === 'string' ? body.supplierName.trim() : prev.supplierName;
     const category =
       typeof body.category === 'string' && body.category.trim() ? body.category.trim() : prev.category;
+    const country =
+      typeof body.country === 'string' && body.country.trim() ? body.country.trim() : prev.country;
+    const currency =
+      typeof body.currency === 'string' && body.currency.trim()
+        ? body.currency.trim().toUpperCase().slice(0, 6)
+        : prev.currency;
+    const descriptionText =
+      typeof body.description === 'string'
+        ? body.description.trim()
+        : typeof body.shortDescription === 'string'
+        ? body.shortDescription.trim()
+        : prev.description || prev.shortDescription || '';
     const price = body.price != null ? Number(body.price) : prev.price;
     const originalPrice =
       body.originalPrice === undefined
@@ -1738,10 +1959,16 @@ async function startServer() {
         : body.originalPrice != null && String(body.originalPrice).trim() !== ''
         ? Number(body.originalPrice)
         : undefined;
-    const trackingUrl =
+    const rawTrackingUrl =
       body.trackingUrl !== undefined
-        ? sanitizeTrackingExternalUrl(body.trackingUrl)
-        : prev.trackingUrl;
+        ? (typeof body.trackingUrl === 'string' ? body.trackingUrl.trim() : '')
+        : (prev.trackingUrl || '').trim();
+    const trackingUrl = rawTrackingUrl ? sanitizeTrackingExternalUrl(rawTrackingUrl) : '';
+    const nextIsDemo = trackingUrl
+      ? body.isDemo === true
+      : body.isDemo !== undefined
+      ? Boolean(body.isDemo)
+      : true;
     const image =
       typeof body.image === 'string' && body.image.trim() ? body.image.trim() : prev.image;
 
@@ -1750,9 +1977,14 @@ async function startServer() {
         error: 'Product name, supplier name, and a valid price are required.',
       });
     }
-    if (!trackingUrl) {
+    if (rawTrackingUrl && !trackingUrl) {
       return res.status(400).json({
         error: 'Please enter a valid affiliate tracking URL starting with https:// or http://.',
+      });
+    }
+    if (!rawTrackingUrl && body.isDemo === false) {
+      return res.status(400).json({
+        error: 'A genuine affiliate tracking URL starting with https:// or http:// is required for live products.',
       });
     }
     if (!isValidUrlOrLocalPath(image)) {
@@ -1762,19 +1994,21 @@ async function startServer() {
     const now = new Date().toISOString();
     db.prepare(
       `UPDATE affiliate_products
-       SET name = ?, price = ?, original_price = ?, image = ?, supplier_name = ?, tracking_url = ?, category = ?, short_description = ?, is_featured_on_home = ?, is_active = ?, updated_at = ?
+       SET name = ?, description = ?, price = ?, original_price = ?, currency = ?, country = ?, image = ?, supplier_name = ?, tracking_url = ?, category = ?, short_description = ?, is_demo = ?, is_featured_on_home = ?, is_active = ?, updated_at = ?
        WHERE id = ?`
     ).run(
       name,
+      descriptionText,
       price,
       originalPrice != null && Number.isFinite(originalPrice) && originalPrice > price ? originalPrice : null,
+      currency,
+      country,
       image,
       supplierName,
-      trackingUrl,
+      trackingUrl || '',
       category,
-      typeof body.shortDescription === 'string'
-        ? body.shortDescription.trim()
-        : prev.shortDescription || '',
+      descriptionText,
+      nextIsDemo ? 1 : 0,
       body.isFeaturedOnHome !== undefined ? (body.isFeaturedOnHome ? 1 : 0) : prev.isFeaturedOnHome ? 1 : 0,
       body.isActive !== undefined ? (body.isActive ? 1 : 0) : prev.isActive !== false ? 1 : 0,
       now,
@@ -1804,15 +2038,195 @@ async function startServer() {
       return res.status(404).json({ error: 'Affiliate product not found.' });
     }
     db.prepare('DELETE FROM affiliate_products WHERE id = ?').run(id);
-    db.prepare(
-      'INSERT INTO store_settings (key, value_json) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json'
-    ).run('affiliate_products_seeded', JSON.stringify(true));
     const activeList = syncAffiliateListIntoStoreConfig();
     broadcastOrderEvent('affiliate:updated', { affiliateProducts: activeList });
     return res.json({
       ok: true,
       affiliateProducts: listAffiliateProducts(true),
     });
+  });
+
+  app.post('/api/affiliate-clicks', (req: Request, res: Response) => {
+    const body = (req.body || {}) as { productId?: unknown; sourcePage?: unknown };
+    const productId = typeof body.productId === 'string' ? body.productId.trim() : '';
+    if (!productId) {
+      return res.status(400).json({ error: 'Affiliate product ID is required.' });
+    }
+
+    const row = db
+      .prepare('SELECT * FROM affiliate_products WHERE id = ? AND is_active = 1')
+      .get(productId) as Record<string, unknown> | undefined;
+    if (!row) {
+      return res.status(404).json({ error: 'Affiliate product not found.' });
+    }
+
+    const product = rowToAffiliateProduct(row);
+    if (product.isDemo || !sanitizeTrackingExternalUrl(product.trackingUrl)) {
+      return res.status(400).json({
+        error: 'Demo products have Buy Now disabled until a genuine affiliate tracking URL is added.',
+      });
+    }
+    const rawSource = typeof body.sourcePage === 'string' ? body.sourcePage.trim().toLowerCase() : '';
+    const sourcePage = ['homepage', 'affiliate-store', 'admin-preview'].includes(rawSource)
+      ? rawSource
+      : 'affiliate-store';
+    const userAgent = String(req.headers['user-agent'] || '').slice(0, 240);
+    const now = new Date().toISOString();
+    const clickId = `clk-${crypto.randomUUID().slice(0, 12)}`;
+
+    db.prepare(
+      `INSERT INTO affiliate_clicks
+       (id, product_id, product_name, supplier_name, country, currency, category, tracking_url, source_page, user_agent, clicked_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ).run(
+      clickId,
+      product.id,
+      product.name,
+      product.supplierName,
+      product.country || 'Pakistan',
+      product.currency || 'PKR',
+      product.category || 'Health & Wellness',
+      product.trackingUrl,
+      sourcePage,
+      userAgent,
+      now
+    );
+
+    db.prepare(
+      'UPDATE affiliate_products SET clicks_count = COALESCE(clicks_count, 0) + 1, last_clicked_at = ? WHERE id = ?'
+    ).run(now, product.id);
+
+    const updated = db
+      .prepare('SELECT clicks_count, last_clicked_at FROM affiliate_products WHERE id = ?')
+      .get(product.id) as { clicks_count: number; last_clicked_at: string } | undefined;
+
+    broadcastOrderEvent('affiliate:click', {
+      productId: product.id,
+      clickCount: Number(updated?.clicks_count || 1),
+      lastClickedAt: updated?.last_clicked_at || now,
+    });
+
+    return res.status(201).json({
+      ok: true,
+      clickId,
+      productId: product.id,
+      clickCount: Number(updated?.clicks_count || 1),
+      lastClickedAt: updated?.last_clicked_at || now,
+    });
+  });
+
+  app.get('/api/affiliate-clicks/report', requireAdminStrict, (_req: Request, res: Response) => {
+    const now = Date.now();
+    const todayPrefix = new Date(now).toISOString().slice(0, 10);
+    const sevenDaysAgoIso = new Date(now - 7 * 24 * 60 * 60 * 1000).toISOString();
+
+    const totalsRow = db
+      .prepare(
+        `SELECT
+          COUNT(*) as totalClicks,
+          SUM(CASE WHEN substr(clicked_at, 1, 10) = ? THEN 1 ELSE 0 END) as clicksToday,
+          SUM(CASE WHEN clicked_at >= ? THEN 1 ELSE 0 END) as clicksLast7Days,
+          COUNT(DISTINCT product_id) as trackedProductsCount
+         FROM affiliate_clicks`
+      )
+      .get(todayPrefix, sevenDaysAgoIso) as Record<string, unknown>;
+
+    const byProductRows = db
+      .prepare(
+        `SELECT
+          ap.id as productId,
+          ap.name as productName,
+          ap.supplier_name as supplierName,
+          ap.country as country,
+          ap.currency as currency,
+          ap.category as category,
+          ap.price as price,
+          COALESCE(ap.clicks_count, 0) as clicks,
+          ap.last_clicked_at as lastClickedAt
+         FROM affiliate_products ap
+         ORDER BY clicks DESC, ap.created_at DESC`
+      )
+      .all() as Array<Record<string, unknown>>;
+
+    const byCountryRows = db
+      .prepare(
+        `SELECT country, COUNT(*) as clicks
+         FROM affiliate_clicks
+         GROUP BY country
+         ORDER BY clicks DESC`
+      )
+      .all() as Array<Record<string, unknown>>;
+
+    const byCategoryRows = db
+      .prepare(
+        `SELECT category, COUNT(*) as clicks
+         FROM affiliate_clicks
+         GROUP BY category
+         ORDER BY clicks DESC`
+      )
+      .all() as Array<Record<string, unknown>>;
+
+    const bySupplierRows = db
+      .prepare(
+        `SELECT supplier_name as supplierName, COUNT(*) as clicks
+         FROM affiliate_clicks
+         GROUP BY supplier_name
+         ORDER BY clicks DESC`
+      )
+      .all() as Array<Record<string, unknown>>;
+
+    const recentRows = db
+      .prepare(
+        `SELECT id, product_id as productId, product_name as productName, supplier_name as supplierName,
+                country, currency, category, source_page as sourcePage, clicked_at as clickedAt
+         FROM affiliate_clicks
+         ORDER BY clicked_at DESC
+         LIMIT 50`
+      )
+      .all() as Array<Record<string, unknown>>;
+
+    const report: AffiliateClickReport = {
+      totalClicks: Number(totalsRow?.totalClicks || 0),
+      clicksToday: Number(totalsRow?.clicksToday || 0),
+      clicksLast7Days: Number(totalsRow?.clicksLast7Days || 0),
+      trackedProductsCount: Number(totalsRow?.trackedProductsCount || 0),
+      byProduct: byProductRows.map((r) => ({
+        productId: String(r.productId || ''),
+        productName: String(r.productName || ''),
+        supplierName: String(r.supplierName || ''),
+        country: String(r.country || 'Pakistan'),
+        currency: String(r.currency || 'PKR'),
+        category: String(r.category || 'Health & Wellness'),
+        price: Number(r.price || 0),
+        clicks: Number(r.clicks || 0),
+        lastClickedAt: r.lastClickedAt ? String(r.lastClickedAt) : undefined,
+      })),
+      byCountry: byCountryRows.map((r) => ({
+        country: String(r.country || 'International'),
+        clicks: Number(r.clicks || 0),
+      })),
+      byCategory: byCategoryRows.map((r) => ({
+        category: String(r.category || 'Other'),
+        clicks: Number(r.clicks || 0),
+      })),
+      bySupplier: bySupplierRows.map((r) => ({
+        supplierName: String(r.supplierName || 'Partner'),
+        clicks: Number(r.clicks || 0),
+      })),
+      recentClicks: recentRows.map((r) => ({
+        id: String(r.id || ''),
+        productId: String(r.productId || ''),
+        productName: String(r.productName || ''),
+        supplierName: String(r.supplierName || ''),
+        country: String(r.country || 'Pakistan'),
+        currency: String(r.currency || 'PKR'),
+        category: String(r.category || 'Health & Wellness'),
+        sourcePage: String(r.sourcePage || 'affiliate-store'),
+        clickedAt: String(r.clickedAt || ''),
+      })),
+    };
+
+    return res.json({ ok: true, report });
   });
 
   const normReviewProdId = (id: string) => id.trim().toLowerCase().replace(/^wc-/, '');

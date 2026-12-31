@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 400" fill="none">
+  <rect width="400" height="400" fill="#f5f6f7"/>
+  <ellipse cx="200" cy="316" rx="124" ry="16" fill="#000" fill-opacity="0.08"/>
+  <!-- Silicone divided plate -->
+  <rect x="74" y="128" width="210" height="162" rx="42" fill="#9bcbb0" stroke="#7cb496" stroke-width="3"/>
+  <rect x="92" y="144" width="82" height="58" rx="18" fill="#b7dec8"/>
+  <rect x="184" y="144" width="82" height="58" rx="18" fill="#b7dec8"/>
+  <rect x="92" y="212" width="174" height="62" rx="20" fill="#b7dec8"/>
+  <!-- Matching silicone cup -->
+  <path d="M276 154 H330 L322 254 C321 264, 313 272, 303 272 H303 C293 272, 285 264, 284 254 Z" fill="#f4d58d" stroke="#dfb965" stroke-width="3"/>
+  <path d="M278 186 C260 186, 260 226, 281 226" stroke="#dfb965" stroke-width="7" stroke-linecap="round"/>
+  <!-- Wooden handle baby spoon & fork -->
+  <rect x="116" y="76" width="112" height="20" rx="10" fill="#dfb78c"/>
+  <ellipse cx="238" cy="86" rx="26" ry="15" fill="#9bcbb0" stroke="#7cb496" stroke-width="2.5"/>
+</svg>

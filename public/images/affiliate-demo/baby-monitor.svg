@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 400" fill="none">
+  <rect width="400" height="400" fill="#f5f6f7"/>
+  <ellipse cx="200" cy="322" rx="115" ry="16" fill="#000" fill-opacity="0.08"/>
+  <!-- Camera unit -->
+  <rect x="86" y="138" width="94" height="148" rx="34" fill="#ffffff" stroke="#d5dde0" stroke-width="3"/>
+  <rect x="104" y="158" width="58" height="58" rx="29" fill="#182722"/>
+  <circle cx="133" cy="187" r="18" fill="#0b1512" stroke="#3c5e50" stroke-width="3"/>
+  <circle cx="133" cy="187" r="8" fill="#2c4a3e"/>
+  <circle cx="138" cy="182" r="3" fill="#8ee3b6"/>
+  <circle cx="133" cy="236" r="4" fill="#19b34a"/>
+  <rect x="116" y="252" width="34" height="10" rx="5" fill="#e6ecea"/>
+  <rect x="98" y="284" width="70" height="16" rx="8" fill="#d9e3df"/>
+  <!-- Parent Monitor -->
+  <rect x="196" y="106" width="124" height="188" rx="20" fill="#ffffff" stroke="#d5dde0" stroke-width="3"/>
+  <rect x="208" y="122" width="100" height="122" rx="10" fill="#0f291c"/>
+  <circle cx="258" cy="176" r="24" fill="#1b4d33"/>
+  <path d="M242 180 C248 168, 268 168, 274 180" stroke="#facc15" stroke-width="3" stroke-linecap="round"/>
+  <circle cx="250" cy="170" r="2.5" fill="#d9f9e6"/>
+  <circle cx="266" cy="170" r="2.5" fill="#d9f9e6"/>
+  <rect x="218" y="130" width="28" height="10" rx="5" fill="#19b34a" fill-opacity="0.85"/>
+  <circle cx="258" cy="268" r="14" fill="#eef4f0" stroke="#cbd8d2" stroke-width="2"/>
+  <circle cx="222" cy="268" r="6" fill="#e4ece8"/>
+  <circle cx="294" cy="268" r="6" fill="#e4ece8"/>
+  <rect x="296" y="72" width="10" height="38" rx="5" fill="#cbd8d2"/>
+</svg>

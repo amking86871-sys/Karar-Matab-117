@@ -74,6 +74,7 @@ export type SitePageId =
   | 'deals'
   | 'videos'
   | 'baskets'
+  | 'affiliate-store'
   | 'affiliate-products'
   | 'consult'
   | 'blog'

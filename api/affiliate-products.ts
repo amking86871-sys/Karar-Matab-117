@@ -198,11 +198,17 @@ export default async function handler(req: ProxyRequest, res: ServerResponse) {
       const body = await readJsonBody(req);
       const name = String(body.name || '').trim();
       const supplierName = String(body.supplierName || '').trim();
-      const category = String(body.category || '').trim() || 'Herbal Remedies';
+      const category = String(body.category || '').trim() || 'Health & Wellness';
+      const country = String(body.country || '').trim() || 'Pakistan';
+      const currency = String(body.currency || 'PKR').trim().toUpperCase().slice(0, 6) || 'PKR';
+      const descriptionText = String(body.description ?? body.shortDescription ?? '').trim();
       const price = Number(body.price);
       const originalPrice =
         body.originalPrice != null && body.originalPrice !== '' ? Number(body.originalPrice) : undefined;
-      const trackingUrl = sanitizeTrackingUrl(body.trackingUrl);
+      const rawTrackingUrl = typeof body.trackingUrl === 'string' ? body.trackingUrl.trim() : '';
+      const trackingUrl = rawTrackingUrl ? sanitizeTrackingUrl(rawTrackingUrl) : '';
+      const requestedDemo = body.isDemo === true || !trackingUrl;
+      const isDemo = rawTrackingUrl ? body.isDemo === true : true;
       const image = String(body.image || '/src/assets/images/best_pure_shilajit_1798115738409.jpg').trim();
 
       if (!name || !supplierName || !Number.isFinite(price) || price < 0) {
@@ -210,9 +216,14 @@ export default async function handler(req: ProxyRequest, res: ServerResponse) {
           error: 'Product name, supplier name, and a valid price are required.',
         });
       }
-      if (!trackingUrl) {
+      if (rawTrackingUrl && !trackingUrl) {
         return sendJson(res, 400, {
           error: 'Please enter a valid affiliate tracking URL starting with https:// or http://.',
+        });
+      }
+      if (!rawTrackingUrl && body.isDemo === false) {
+        return sendJson(res, 400, {
+          error: 'A genuine affiliate tracking URL starting with https:// or http:// is required for live products.',
         });
       }
       if (!isValidImageUrl(image)) {
@@ -228,18 +239,24 @@ export default async function handler(req: ProxyRequest, res: ServerResponse) {
       const item: AffiliateProduct = {
         id,
         name,
+        description: descriptionText || undefined,
+        shortDescription: descriptionText || undefined,
         price,
         originalPrice:
           originalPrice != null && Number.isFinite(originalPrice) && originalPrice > price
             ? originalPrice
             : undefined,
+        currency,
+        country,
         image,
         supplierName,
-        trackingUrl,
+        trackingUrl: trackingUrl || '',
         category,
-        shortDescription: String(body.shortDescription || '').trim() || undefined,
+        isDemo: trackingUrl ? (body.isDemo === true) : requestedDemo && isDemo,
         isFeaturedOnHome: body.isFeaturedOnHome !== false,
         isActive: body.isActive !== false,
+        clickCount: existing?.clickCount || 0,
+        lastClickedAt: existing?.lastClickedAt,
         createdAt: existing?.createdAt || now,
         updatedAt: now,
       };

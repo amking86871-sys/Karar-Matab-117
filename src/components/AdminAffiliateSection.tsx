@@ -1,13 +1,17 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  BarChart3,
   Check,
+  Download,
   Edit3,
   ExternalLink,
   Eye,
   EyeOff,
+  Globe2,
   Home,
   Image as ImageIcon,
   Link2,
+  MousePointerClick,
   Plus,
   RefreshCw,
   Search,
@@ -17,9 +21,12 @@ import {
   X,
 } from 'lucide-react';
 import {
+  AFFILIATE_CATEGORIES,
+  AFFILIATE_CURRENCIES,
+  AFFILIATE_MARKETS,
+  AffiliateClickReport,
   AffiliateProduct,
-  HEALTH_CATEGORIES,
-  formatStorePrice,
+  formatAffiliatePrice,
 } from '../data/products';
 import { sanitizeExternalTrackingUrl } from '../lib/storefrontSanitize';
 import { uploadProductImage } from '../lib/supabaseService';
@@ -35,6 +42,24 @@ interface AdminAffiliateSectionProps {
 
 const DEFAULT_IMAGE = '/src/assets/images/best_pure_shilajit_1798115738409.jpg';
 
+function escapeCsvCell(value: unknown): string {
+  const raw = String(value ?? '');
+  const safe = /^[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw;
+  return `"${safe.replace(/"/g, '""')}"`;
+}
+
+function formatClickTime(iso?: string): string {
+  if (!iso) return '—';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '—';
+  return d.toLocaleString(undefined, {
+    month: 'short',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
+
 export function AdminAffiliateSection({
   affiliateProducts,
   currency,
@@ -43,22 +68,28 @@ export function AdminAffiliateSection({
   onOpenPublicAffiliatePage,
   onNotify,
 }: AdminAffiliateSectionProps) {
+  const [subView, setSubView] = useState<'catalog' | 'reports'>('catalog');
   const [items, setItems] = useState<AffiliateProduct[]>(affiliateProducts);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [uploadingImg, setUploadingImg] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
+  const [countryFilter, setCountryFilter] = useState('All');
+  const [currencyFilter, setCurrencyFilter] = useState('All');
   const [categoryFilter, setCategoryFilter] = useState('All');
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
-
   const [editing, setEditing] = useState<Partial<AffiliateProduct> | null>(null);
+
+  const [report, setReport] = useState<AffiliateClickReport | null>(null);
+  const [reportLoading, setReportLoading] = useState(false);
+  const [reportError, setReportError] = useState<string | null>(null);
 
   useEffect(() => {
     setItems(affiliateProducts);
   }, [affiliateProducts]);
 
-  const loadAffiliateList = async () => {
+  const loadAffiliateList = useCallback(async () => {
     setLoading(true);
     try {
       const res = await fetch('/api/affiliate-products?includeInactive=1', {
@@ -78,43 +109,120 @@ export function AdminAffiliateSection({
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
+
+  const loadClickReport = useCallback(async () => {
+    if (!authToken) {
+      setReportError('Admin session token is required to load click analytics.');
+      return;
+    }
+    setReportLoading(true);
+    setReportError(null);
+    try {
+      const res = await fetch('/api/affiliate-clicks/report', {
+        headers: { Authorization: `Bearer ${authToken}` },
+        cache: 'no-store',
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        error?: string;
+        report?: AffiliateClickReport;
+      };
+      if (!res.ok || !data.ok || !data.report) {
+        setReportError(data.error || `Could not load click report (HTTP ${res.status}).`);
+        return;
+      }
+      setReport(data.report);
+    } catch {
+      setReportError('Network error loading click tracking report.');
+    } finally {
+      setReportLoading(false);
+    }
+  }, [authToken]);
 
   useEffect(() => {
     void loadAffiliateList();
-  }, []);
+  }, [loadAffiliateList]);
+
+  useEffect(() => {
+    if (subView === 'reports') {
+      void loadClickReport();
+    }
+  }, [subView, loadClickReport]);
+
+  const countryOptions = useMemo(() => {
+    const set = new Set<string>(['All', ...AFFILIATE_MARKETS]);
+    for (const item of items) {
+      if (item.country?.trim()) set.add(item.country.trim());
+    }
+    return Array.from(set);
+  }, [items]);
+
+  const currencyOptions = useMemo(() => {
+    const set = new Set<string>(['All', ...AFFILIATE_CURRENCIES.map((c) => c.code)]);
+    for (const item of items) {
+      if (item.currency?.trim()) set.add(item.currency.trim().toUpperCase());
+    }
+    return Array.from(set);
+  }, [items]);
 
   const categories = useMemo(() => {
-    const set = new Set<string>(HEALTH_CATEGORIES.map((c) => c.name));
+    const set = new Set<string>(['All', ...AFFILIATE_CATEGORIES]);
     for (const item of items) {
       if (item.category?.trim()) set.add(item.category.trim());
     }
-    return ['All', ...Array.from(set)];
+    return Array.from(set);
   }, [items]);
 
   const filteredItems = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return items.filter((item) => {
-      if (categoryFilter !== 'All' && item.category !== categoryFilter) return false;
+      if (
+        countryFilter !== 'All' &&
+        (item.country || 'Pakistan').toLowerCase() !== countryFilter.toLowerCase()
+      ) {
+        return false;
+      }
+      if (
+        currencyFilter !== 'All' &&
+        (item.currency || 'PKR').toUpperCase() !== currencyFilter.toUpperCase()
+      ) {
+        return false;
+      }
+      if (
+        categoryFilter !== 'All' &&
+        (item.category || '').toLowerCase() !== categoryFilter.toLowerCase()
+      ) {
+        return false;
+      }
       if (q) {
-        const hay = `${item.name} ${item.supplierName} ${item.category} ${item.trackingUrl}`.toLowerCase();
+        const hay = `${item.name} ${item.description || ''} ${item.shortDescription || ''} ${
+          item.supplierName
+        } ${item.country || ''} ${item.currency || ''} ${item.category} ${
+          item.trackingUrl
+        }`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
     });
-  }, [items, searchQuery, categoryFilter]);
+  }, [items, searchQuery, countryFilter, currencyFilter, categoryFilter]);
 
   const startNewItem = () => {
     setFormError(null);
+    setSubView('catalog');
     setEditing({
       name: '',
+      description: '',
+      shortDescription: '',
       supplierName: '',
+      country: 'Pakistan',
+      currency: currency || 'PKR',
       price: undefined,
       originalPrice: undefined,
-      category: HEALTH_CATEGORIES[0]?.name || 'Herbal Oils',
+      category: AFFILIATE_CATEGORIES[0] || 'Beauty & Skincare',
       image: DEFAULT_IMAGE,
       trackingUrl: '',
-      shortDescription: '',
+      isDemo: false,
       isFeaturedOnHome: true,
       isActive: true,
     });
@@ -162,29 +270,45 @@ export function AdminAffiliateSection({
 
     const name = String(editing.name || '').trim();
     const supplierName = String(editing.supplierName || '').trim();
-    const category = String(editing.category || '').trim() || 'Herbal Remedies';
+    const country = String(editing.country || '').trim() || 'Pakistan';
+    const itemCurrency =
+      String(editing.currency || 'PKR').trim().toUpperCase().slice(0, 6) || 'PKR';
+    const category = String(editing.category || '').trim() || 'Health & Wellness';
+    const description = String(editing.description ?? editing.shortDescription ?? '').trim();
     const price = Number(editing.price);
     const originalPrice =
       editing.originalPrice != null && String(editing.originalPrice).trim() !== ''
         ? Number(editing.originalPrice)
         : undefined;
     const image = String(editing.image || DEFAULT_IMAGE).trim();
-    const safeUrl = sanitizeExternalTrackingUrl(editing.trackingUrl);
+    const rawTrackingUrl = String(editing.trackingUrl || '').trim();
+    const safeUrl = rawTrackingUrl ? sanitizeExternalTrackingUrl(rawTrackingUrl) : '';
+    const isDemoMode = safeUrl ? Boolean(editing.isDemo) : Boolean(editing.isDemo);
 
     if (!name) {
       setFormError('Please enter the affiliate product name.');
       return;
     }
     if (!supplierName) {
-      setFormError('Please enter the supplier / store name.');
+      setFormError('Please enter the supplier or marketplace name.');
+      return;
+    }
+    if (!country) {
+      setFormError('Please select or enter the target country/market.');
       return;
     }
     if (!Number.isFinite(price) || price < 0) {
       setFormError('Please enter a valid price (0 or higher).');
       return;
     }
-    if (!safeUrl) {
+    if (rawTrackingUrl && !safeUrl) {
       setFormError('Please enter a valid affiliate tracking URL starting with https:// or http://.');
+      return;
+    }
+    if (!safeUrl && !isDemoMode) {
+      setFormError(
+        'Please enter a genuine affiliate tracking URL starting with https:// or http://, or mark this listing as DEMO.'
+      );
       return;
     }
 
@@ -192,18 +316,24 @@ export function AdminAffiliateSection({
     const payload: AffiliateProduct = {
       id: editing.id || `aff-${Date.now()}`,
       name,
+      description: description || undefined,
+      shortDescription: description || undefined,
       price,
       originalPrice:
         originalPrice != null && Number.isFinite(originalPrice) && originalPrice > price
           ? originalPrice
           : undefined,
+      currency: itemCurrency,
+      country,
       image,
       supplierName,
-      trackingUrl: safeUrl,
+      trackingUrl: safeUrl || '',
       category,
-      shortDescription: String(editing.shortDescription || '').trim() || undefined,
+      isDemo: safeUrl ? Boolean(editing.isDemo) : true,
       isFeaturedOnHome: editing.isFeaturedOnHome !== false,
       isActive: editing.isActive !== false,
+      clickCount: editing.clickCount || 0,
+      lastClickedAt: editing.lastClickedAt,
       createdAt: editing.createdAt || new Date().toISOString(),
       updatedAt: new Date().toISOString(),
     };
@@ -247,8 +377,8 @@ export function AdminAffiliateSection({
       setEditing(null);
       onNotify(
         isExisting
-          ? `"${payload.name}" updated on Home Page & Affiliate Products page!`
-          : `"${payload.name}" added and live on Home Page & Affiliate Products page!`
+          ? `"${payload.name}" updated on Home Page & Affiliate Store!`
+          : `"${payload.name}" added and live on Home Page & Affiliate Store!`
       );
     } finally {
       setSaving(false);
@@ -320,22 +450,71 @@ export function AdminAffiliateSection({
     setConfirmDeleteId(null);
     setItems(nextList);
     await onSyncAffiliateProducts(nextList);
-    onNotify(`"${target.name}" removed from Affiliate Products.`);
+    onNotify(`"${target.name}" removed from Affiliate Store.`);
+  };
+
+  const handleExportCsv = () => {
+    if (!report) return;
+    const header = [
+      'Product ID',
+      'Product Name',
+      'Supplier',
+      'Country',
+      'Category',
+      'Currency',
+      'Price',
+      'Recorded Clicks',
+      'Last Clicked At',
+    ];
+    const lines = [
+      header.map(escapeCsvCell).join(','),
+      ...report.byProduct.map((row) =>
+        [
+          row.productId,
+          row.productName,
+          row.supplierName,
+          row.country,
+          row.category,
+          row.currency,
+          row.price,
+          row.clicks,
+          row.lastClickedAt || '',
+        ]
+          .map(escapeCsvCell)
+          .join(',')
+      ),
+    ];
+    const blob = new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `karar-matab-affiliate-clicks-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+    onNotify('Affiliate click report downloaded.');
   };
 
   const activeCount = items.filter((i) => i.isActive !== false).length;
-  const homeCount = items.filter((i) => i.isActive !== false && i.isFeaturedOnHome !== false).length;
+  const activeMarketsCount = useMemo(
+    () => new Set(items.filter((i) => i.isActive !== false).map((i) => i.country || 'Pakistan')).size,
+    [items]
+  );
+  const totalRecordedClicks = useMemo(
+    () => items.reduce((sum, i) => sum + Number(i.clickCount || 0), 0),
+    [items]
+  );
 
   return (
     <div className="space-y-5">
       {/* Header Toolbar */}
       <div className="bg-white dark:bg-[#13241b] rounded-2xl border border-emerald-200 dark:border-emerald-900 p-4 flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 className="font-display font-extrabold text-base sm:text-lg text-gray-900 dark:text-white">
-            Affiliate Products Manager
+          <h2 className="font-display font-extrabold text-base sm:text-lg text-gray-900 dark:text-white flex items-center gap-2">
+            <Globe2 className="w-4 h-4 text-[#074d1b] dark:text-[#facc15]" />
+            <span>International Affiliate Marketplace Manager</span>
           </h2>
           <p className="text-xs text-gray-600 dark:text-emerald-200/80 mt-0.5">
-            Separate from WooCommerce cart &amp; checkout. Added products appear automatically on both the Home Page and Affiliate Products Page.
+            Manage global partner products (Pakistan, USA, UK, UAE &amp; more) and review verified click reports. Kept separate from WooCommerce cart and checkout.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -343,25 +522,25 @@ export function AdminAffiliateSection({
             <button
               type="button"
               onClick={onOpenPublicAffiliatePage}
-              className="px-3 py-2 rounded-xl border border-emerald-300 dark:border-emerald-700 text-xs font-bold text-[#054223] dark:text-[#facc15] hover:bg-emerald-50 dark:hover:bg-emerald-950 inline-flex items-center gap-1.5 cursor-pointer"
+              className="px-3 py-2 rounded-xl border border-emerald-300 dark:border-emerald-700 text-xs font-bold text-[#054223] dark:text-[#facc15] hover:bg-emerald-50 dark:hover:bg-emerald-950 inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
             >
               <ExternalLink className="w-3.5 h-3.5" />
-              <span>View Live Page</span>
+              <span>View Affiliate Store</span>
             </button>
           )}
           <button
             type="button"
-            onClick={() => void loadAffiliateList()}
-            disabled={loading}
-            className="px-3 py-2 rounded-xl border border-gray-200 dark:border-emerald-800 text-xs font-bold text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-emerald-950 inline-flex items-center gap-1.5 cursor-pointer"
+            onClick={() => void (subView === 'reports' ? loadClickReport() : loadAffiliateList())}
+            disabled={loading || reportLoading}
+            className="px-3 py-2 rounded-xl border border-gray-200 dark:border-emerald-800 text-xs font-bold text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-emerald-950 inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
           >
-            <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+            <RefreshCw className={`w-3.5 h-3.5 ${loading || reportLoading ? 'animate-spin' : ''}`} />
             <span>Refresh</span>
           </button>
           <button
             type="button"
             onClick={startNewItem}
-            className="px-4 py-2 rounded-xl bg-[#054223] hover:bg-[#074d1b] text-white text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer shadow-xs"
+            className="px-4 py-2 rounded-xl bg-[#054223] hover:bg-[#074d1b] text-white text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer shadow-xs whitespace-nowrap"
           >
             <Plus className="w-4 h-4" />
             <span>Add Affiliate Product</span>
@@ -369,30 +548,64 @@ export function AdminAffiliateSection({
         </div>
       </div>
 
+      {/* Sub-Navigation: Catalog Manager vs Click Tracking & Reports */}
+      <div className="flex items-center gap-1.5 p-1 bg-[#edf3ed] dark:bg-[#0c1811] rounded-xl w-fit border border-gray-200 dark:border-emerald-900/70">
+        <button
+          type="button"
+          onClick={() => setSubView('catalog')}
+          className={`px-3.5 py-2 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
+            subView === 'catalog'
+              ? 'bg-white dark:bg-[#13241b] text-[#054223] dark:text-[#facc15] shadow-2xs'
+              : 'text-gray-600 dark:text-gray-300 hover:text-gray-900'
+          }`}
+        >
+          <Store className="w-3.5 h-3.5" />
+          <span>Catalog Manager ({items.length})</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setSubView('reports')}
+          className={`px-3.5 py-2 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
+            subView === 'reports'
+              ? 'bg-white dark:bg-[#13241b] text-[#054223] dark:text-[#facc15] shadow-2xs'
+              : 'text-gray-600 dark:text-gray-300 hover:text-gray-900'
+          }`}
+        >
+          <BarChart3 className="w-3.5 h-3.5" />
+          <span>Click Tracking &amp; Reports ({totalRecordedClicks})</span>
+        </button>
+      </div>
+
       {/* Summary Metrics */}
-      <div className="grid grid-cols-3 gap-3">
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
         <div className="bg-white dark:bg-[#13241b] rounded-xl border border-gray-200 dark:border-emerald-900 p-3.5">
-          <p className="text-xs text-gray-500 dark:text-emerald-300/80 font-medium">Total Items</p>
+          <p className="text-xs text-gray-500 dark:text-emerald-300/80 font-medium">Total Products</p>
           <p className="text-xl font-extrabold text-gray-900 dark:text-white mt-0.5 tabular-nums">
             {items.length}
           </p>
         </div>
         <div className="bg-white dark:bg-[#13241b] rounded-xl border border-gray-200 dark:border-emerald-900 p-3.5">
-          <p className="text-xs text-gray-500 dark:text-emerald-300/80 font-medium">Active on Catalog</p>
+          <p className="text-xs text-gray-500 dark:text-emerald-300/80 font-medium">Active in Store</p>
           <p className="text-xl font-extrabold text-[#074d1b] dark:text-emerald-300 mt-0.5 tabular-nums">
             {activeCount}
           </p>
         </div>
         <div className="bg-white dark:bg-[#13241b] rounded-xl border border-gray-200 dark:border-emerald-900 p-3.5">
-          <p className="text-xs text-gray-500 dark:text-emerald-300/80 font-medium">Shown on Homepage</p>
+          <p className="text-xs text-gray-500 dark:text-emerald-300/80 font-medium">Markets Covered</p>
+          <p className="text-xl font-extrabold text-[#074d1b] dark:text-emerald-300 mt-0.5 tabular-nums">
+            {activeMarketsCount}
+          </p>
+        </div>
+        <div className="bg-white dark:bg-[#13241b] rounded-xl border border-gray-200 dark:border-emerald-900 p-3.5">
+          <p className="text-xs text-gray-500 dark:text-emerald-300/80 font-medium">Recorded Clicks</p>
           <p className="text-xl font-extrabold text-[#074d1b] dark:text-[#facc15] mt-0.5 tabular-nums">
-            {homeCount}
+            {report ? report.totalClicks : totalRecordedClicks}
           </p>
         </div>
       </div>
 
-      {/* Add / Edit Affiliate Product Form */}
-      {editing && (
+      {/* Add / Edit Form */}
+      {subView === 'catalog' && editing && (
         <form
           onSubmit={handleSave}
           className="bg-white dark:bg-[#13241b] rounded-2xl border-2 border-[#054223]/30 dark:border-emerald-700 p-5 space-y-4 shadow-sm"
@@ -432,14 +645,14 @@ export function AdminAffiliateSection({
                 required
                 value={editing.name || ''}
                 onChange={(e) => setEditing((prev) => ({ ...(prev || {}), name: e.target.value }))}
-                placeholder="e.g. Organic Sidr Berry Honey 500g"
+                placeholder="e.g. Organic Vitamin C Serum / Wireless Earbuds"
                 className="w-full px-3 py-2 text-xs sm:text-sm rounded-xl border border-gray-300 dark:border-emerald-800 bg-white dark:bg-[#0e1b14] text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#074d1b]"
               />
             </div>
 
             <div>
               <label className="block text-xs font-bold text-gray-700 dark:text-gray-200 mb-1">
-                Supplier Name *
+                Supplier / Store Name *
               </label>
               <input
                 type="text"
@@ -448,15 +661,74 @@ export function AdminAffiliateSection({
                 onChange={(e) =>
                   setEditing((prev) => ({ ...(prev || {}), supplierName: e.target.value }))
                 }
-                placeholder="e.g. Hamdard Partner Mall / ChiltanPure"
+                placeholder="e.g. Amazon US, Noon UAE, Daraz, Boots UK"
                 className="w-full px-3 py-2 text-xs sm:text-sm rounded-xl border border-gray-300 dark:border-emerald-800 bg-white dark:bg-[#0e1b14] text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#074d1b]"
               />
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-bold text-gray-700 dark:text-gray-200 mb-1">
+                Country / Market *
+              </label>
+              <input
+                type="text"
+                required
+                list="affiliate-country-suggestions"
+                value={editing.country || 'Pakistan'}
+                onChange={(e) => setEditing((prev) => ({ ...(prev || {}), country: e.target.value }))}
+                placeholder="Pakistan, USA, UK, UAE, International..."
+                className="w-full px-3 py-2 text-xs sm:text-sm rounded-xl border border-gray-300 dark:border-emerald-800 bg-white dark:bg-[#0e1b14] text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#074d1b]"
+              />
+              <datalist id="affiliate-country-suggestions">
+                {AFFILIATE_MARKETS.map((m) => (
+                  <option key={m} value={m} />
+                ))}
+              </datalist>
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-gray-700 dark:text-gray-200 mb-1">
+                Category *
+              </label>
+              <input
+                type="text"
+                required
+                list="affiliate-category-suggestions"
+                value={editing.category || ''}
+                onChange={(e) => setEditing((prev) => ({ ...(prev || {}), category: e.target.value }))}
+                placeholder="Beauty, Fashion, Electronics, Home & Kitchen..."
+                className="w-full px-3 py-2 text-xs sm:text-sm rounded-xl border border-gray-300 dark:border-emerald-800 bg-white dark:bg-[#0e1b14] text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#074d1b]"
+              />
+              <datalist id="affiliate-category-suggestions">
+                {AFFILIATE_CATEGORIES.map((c) => (
+                  <option key={c} value={c} />
+                ))}
+              </datalist>
+            </div>
+
+            <div className="grid grid-cols-3 gap-2.5 md:col-span-2">
               <div>
                 <label className="block text-xs font-bold text-gray-700 dark:text-gray-200 mb-1">
-                  Price ({currency}) *
+                  Currency *
+                </label>
+                <select
+                  value={editing.currency || 'PKR'}
+                  onChange={(e) =>
+                    setEditing((prev) => ({ ...(prev || {}), currency: e.target.value }))
+                  }
+                  className="w-full px-3 py-2 text-xs sm:text-sm rounded-xl border border-gray-300 dark:border-emerald-800 bg-white dark:bg-[#0e1b14] text-gray-900 dark:text-white font-semibold focus:outline-none focus:ring-2 focus:ring-[#074d1b]"
+                >
+                  {AFFILIATE_CURRENCIES.map((c) => (
+                    <option key={c.code} value={c.code}>
+                      {c.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-gray-700 dark:text-gray-200 mb-1">
+                  Price ({editing.currency || 'PKR'}) *
                 </label>
                 <input
                   type="number"
@@ -470,7 +742,7 @@ export function AdminAffiliateSection({
                       price: e.target.value === '' ? undefined : Number(e.target.value),
                     }))
                   }
-                  placeholder="1450"
+                  placeholder="49.99"
                   className="w-full px-3 py-2 text-xs sm:text-sm rounded-xl border border-gray-300 dark:border-emerald-800 bg-white dark:bg-[#0e1b14] text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#074d1b] tabular-nums"
                 />
               </div>
@@ -490,51 +762,39 @@ export function AdminAffiliateSection({
                       originalPrice: e.target.value === '' ? undefined : Number(e.target.value),
                     }))
                   }
-                  placeholder="1800"
+                  placeholder="65.00"
                   className="w-full px-3 py-2 text-xs sm:text-sm rounded-xl border border-gray-300 dark:border-emerald-800 bg-white dark:bg-[#0e1b14] text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#074d1b] tabular-nums"
                 />
               </div>
             </div>
 
-            <div>
-              <label className="block text-xs font-bold text-gray-700 dark:text-gray-200 mb-1">
-                Category *
-              </label>
-              <input
-                type="text"
-                required
-                list="affiliate-category-suggestions"
-                value={editing.category || ''}
-                onChange={(e) => setEditing((prev) => ({ ...(prev || {}), category: e.target.value }))}
-                placeholder="Herbal Oils, Immunity & Stamina..."
-                className="w-full px-3 py-2 text-xs sm:text-sm rounded-xl border border-gray-300 dark:border-emerald-800 bg-white dark:bg-[#0e1b14] text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#074d1b]"
-              />
-              <datalist id="affiliate-category-suggestions">
-                {HEALTH_CATEGORIES.map((c) => (
-                  <option key={c.id} value={c.name} />
-                ))}
-              </datalist>
-            </div>
-
             <div className="md:col-span-2">
               <label className="block text-xs font-bold text-gray-700 dark:text-gray-200 mb-1">
-                Exact Affiliate Tracking URL *
+                Exact Affiliate Tracking URL {editing.isDemo ? '(Optional while DEMO)' : '*'}
               </label>
               <div className="relative">
                 <Link2 className="w-4 h-4 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2" />
                 <input
                   type="url"
-                  required
+                  required={!editing.isDemo}
                   value={editing.trackingUrl || ''}
-                  onChange={(e) =>
-                    setEditing((prev) => ({ ...(prev || {}), trackingUrl: e.target.value }))
-                  }
-                  placeholder="https://supplier-store.com/product?ref=kararmatab"
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    const valid = Boolean(sanitizeExternalTrackingUrl(val));
+                    setEditing((prev) => ({
+                      ...(prev || {}),
+                      trackingUrl: val,
+                      isDemo: valid ? false : prev?.isDemo,
+                    }));
+                  }}
+                  placeholder="Paste the exact partner/affiliate URL (https://...) to enable Buy Now"
                   className="w-full pl-9 pr-3 py-2 text-xs sm:text-sm rounded-xl border border-gray-300 dark:border-emerald-800 bg-white dark:bg-[#0e1b14] text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#074d1b]"
                 />
               </div>
               <p className="text-[11px] text-gray-500 dark:text-gray-400 mt-1">
-                Buy Now opens this exact URL in a new tab with all tracking tags preserved.
+                {editing.isDemo
+                  ? 'Currently labeled DEMO with Buy Now disabled. Paste a genuine https:// tracking URL above to automatically convert this listing into a live clickable product.'
+                  : 'Buy Now opens this exact URL in a new tab with every tracking query parameter preserved and logs a click event.'}
               </p>
             </div>
 
@@ -548,6 +808,7 @@ export function AdminAffiliateSection({
                     <img
                       src={editing.image}
                       alt="Preview"
+                      referrerPolicy="no-referrer"
                       className="w-full h-full object-contain"
                     />
                   ) : (
@@ -580,15 +841,19 @@ export function AdminAffiliateSection({
 
             <div className="md:col-span-2">
               <label className="block text-xs font-bold text-gray-700 dark:text-gray-200 mb-1">
-                Short Description (Shown on Affiliate Products Page)
+                Product Description
               </label>
               <textarea
-                rows={2}
-                value={editing.shortDescription || ''}
+                rows={3}
+                value={editing.description ?? editing.shortDescription ?? ''}
                 onChange={(e) =>
-                  setEditing((prev) => ({ ...(prev || {}), shortDescription: e.target.value }))
+                  setEditing((prev) => ({
+                    ...(prev || {}),
+                    description: e.target.value,
+                    shortDescription: e.target.value,
+                  }))
                 }
-                placeholder="Brief details about supplier authenticity, weight, or formulation..."
+                placeholder="Key features, specifications, shipping region, or partner details shown on product cards..."
                 className="w-full px-3 py-2 text-xs sm:text-sm rounded-xl border border-gray-300 dark:border-emerald-800 bg-white dark:bg-[#0e1b14] text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#074d1b]"
               />
             </div>
@@ -603,7 +868,7 @@ export function AdminAffiliateSection({
                   }
                   className="rounded text-[#074d1b]"
                 />
-                <span>Show on Homepage Affiliate Section</span>
+                <span>Featured on Homepage</span>
               </label>
 
               <label className="inline-flex items-center gap-2 text-xs font-semibold text-gray-800 dark:text-gray-200 cursor-pointer">
@@ -615,7 +880,19 @@ export function AdminAffiliateSection({
                   }
                   className="rounded text-[#074d1b]"
                 />
-                <span>Active &amp; Published</span>
+                <span>Active in Affiliate Store</span>
+              </label>
+
+              <label className="inline-flex items-center gap-2 text-xs font-semibold text-amber-800 dark:text-amber-300 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={Boolean(editing.isDemo)}
+                  onChange={(e) =>
+                    setEditing((prev) => ({ ...(prev || {}), isDemo: e.target.checked }))
+                  }
+                  className="rounded text-amber-600"
+                />
+                <span>DEMO Listing (Buy Now Disabled)</span>
               </label>
             </div>
           </div>
@@ -640,214 +917,510 @@ export function AdminAffiliateSection({
         </form>
       )}
 
-      {/* Search & Category Filter */}
-      <div className="bg-white dark:bg-[#13241b] rounded-2xl border border-gray-200 dark:border-emerald-900 p-4 space-y-3">
-        <div className="flex flex-wrap items-center gap-3">
-          <div className="relative flex-1 min-w-[220px]">
-            <Search className="w-4 h-4 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2" />
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search affiliate product, supplier, or tracking URL..."
-              className="w-full pl-9 pr-3 py-2 text-xs rounded-xl border border-gray-300 dark:border-emerald-800 bg-white dark:bg-[#0e1b14] text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#074d1b]"
-            />
+      {/* SUBVIEW 1: CATALOG MANAGER */}
+      {subView === 'catalog' && (
+        <div className="bg-white dark:bg-[#13241b] rounded-2xl border border-gray-200 dark:border-emerald-900 p-4 space-y-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-2.5">
+            <div className="lg:col-span-5 relative">
+              <Search className="w-4 h-4 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Search name, supplier, country, or tracking URL..."
+                className="w-full pl-9 pr-3 py-2 text-xs rounded-xl border border-gray-300 dark:border-emerald-800 bg-white dark:bg-[#0e1b14] text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#074d1b]"
+              />
+            </div>
+
+            <div className="lg:col-span-2">
+              <select
+                value={countryFilter}
+                onChange={(e) => setCountryFilter(e.target.value)}
+                aria-label="Filter admin catalog by country"
+                className="w-full px-3 py-2 text-xs rounded-xl border border-gray-300 dark:border-emerald-800 bg-white dark:bg-[#0e1b14] text-gray-800 dark:text-white font-semibold"
+              >
+                {countryOptions.map((c) => (
+                  <option key={c} value={c}>
+                    {c === 'All' ? 'All Countries' : c}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="lg:col-span-2">
+              <select
+                value={currencyFilter}
+                onChange={(e) => setCurrencyFilter(e.target.value)}
+                aria-label="Filter admin catalog by currency"
+                className="w-full px-3 py-2 text-xs rounded-xl border border-gray-300 dark:border-emerald-800 bg-white dark:bg-[#0e1b14] text-gray-800 dark:text-white font-semibold"
+              >
+                {currencyOptions.map((cur) => (
+                  <option key={cur} value={cur}>
+                    {cur === 'All' ? 'All Currencies' : cur}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="lg:col-span-3">
+              <select
+                value={categoryFilter}
+                onChange={(e) => setCategoryFilter(e.target.value)}
+                aria-label="Filter admin catalog by category"
+                className="w-full px-3 py-2 text-xs rounded-xl border border-gray-300 dark:border-emerald-800 bg-white dark:bg-[#0e1b14] text-gray-800 dark:text-white font-semibold"
+              >
+                {categories.map((cat) => (
+                  <option key={cat} value={cat}>
+                    {cat === 'All' ? 'All Categories' : cat}
+                  </option>
+                ))}
+              </select>
+            </div>
           </div>
 
-          <select
-            value={categoryFilter}
-            onChange={(e) => setCategoryFilter(e.target.value)}
-            aria-label="Filter affiliate products by category"
-            className="px-3 py-2 text-xs rounded-xl border border-gray-300 dark:border-emerald-800 bg-white dark:bg-[#0e1b14] text-gray-800 dark:text-white font-semibold"
-          >
-            {categories.map((cat) => (
-              <option key={cat} value={cat}>
-                {cat === 'All' ? 'All Categories' : cat}
-              </option>
-            ))}
-          </select>
-        </div>
-
-        {/* Table / Cards List */}
-        {filteredItems.length === 0 ? (
-          <div className="py-10 text-center space-y-2.5">
-            <Store className="w-9 h-9 text-[#074d1b]/50 dark:text-emerald-400/50 mx-auto" />
-            <p className="text-sm font-bold text-gray-800 dark:text-white">
-              No affiliate products matched
-            </p>
-            <p className="text-xs text-gray-500 dark:text-gray-400">
-              Click "Add Affiliate Product" to publish a partner listing with an external tracking URL.
-            </p>
-          </div>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse">
-              <thead>
-                <tr className="border-b border-gray-200 dark:border-emerald-900 text-[11px] font-bold text-gray-500 dark:text-emerald-300/80 uppercase">
-                  <th className="py-2.5 pr-3">Product</th>
-                  <th className="py-2.5 px-3">Supplier</th>
-                  <th className="py-2.5 px-3">Category</th>
-                  <th className="py-2.5 px-3 text-right">Price</th>
-                  <th className="py-2.5 px-3">Placement</th>
-                  <th className="py-2.5 pl-3 text-right">Actions</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-gray-100 dark:divide-emerald-900/50 text-xs">
-                {filteredItems.map((item) => {
-                  const safeUrl = sanitizeExternalTrackingUrl(item.trackingUrl);
-                  return (
-                    <tr
-                      key={item.id}
-                      className="hover:bg-[#f7faf7] dark:hover:bg-emerald-950/30 transition-colors"
-                    >
-                      <td className="py-3 pr-3">
-                        <div className="flex items-center gap-2.5 min-w-[200px]">
-                          <div className="w-11 h-11 rounded-lg bg-[#f4f5f6] dark:bg-[#1a2e23] p-1 flex items-center justify-center shrink-0 overflow-hidden">
-                            <img
-                              src={item.image}
-                              alt={item.name}
-                              referrerPolicy="no-referrer"
-                              className="w-full h-full object-contain"
-                            />
-                          </div>
-                          <div className="min-w-0">
-                            <p className="font-bold text-gray-900 dark:text-white line-clamp-1">
-                              {item.name}
-                            </p>
-                            {safeUrl ? (
-                              <a
-                                href={safeUrl}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="text-[11px] text-[#074d1b] dark:text-[#facc15] hover:underline inline-flex items-center gap-1 truncate max-w-[220px]"
-                              >
-                                <span className="truncate">{safeUrl}</span>
-                                <ExternalLink className="w-2.5 h-2.5 shrink-0" />
-                              </a>
-                            ) : (
-                              <span className="text-[11px] text-red-600">Invalid URL</span>
-                            )}
-                          </div>
-                        </div>
-                      </td>
-
-                      <td className="py-3 px-3 font-medium text-gray-700 dark:text-gray-200 whitespace-nowrap">
-                        {item.supplierName}
-                      </td>
-
-                      <td className="py-3 px-3 text-gray-600 dark:text-gray-300 whitespace-nowrap">
-                        {item.category}
-                      </td>
-
-                      <td className="py-3 px-3 text-right font-extrabold text-[#074d1b] dark:text-[#facc15] tabular-nums whitespace-nowrap">
-                        {formatStorePrice(item.price, currency)}
-                      </td>
-
-                      <td className="py-3 px-3 whitespace-nowrap">
-                        <div className="flex items-center gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() =>
-                              void handleQuickUpdate(
-                                item,
-                                { isFeaturedOnHome: item.isFeaturedOnHome === false },
-                                item.isFeaturedOnHome === false
-                                  ? `"${item.name}" enabled on Homepage.`
-                                  : `"${item.name}" kept on Affiliate Page only.`
-                              )
-                            }
-                            title="Toggle Homepage visibility"
-                            className={`px-2 py-1 rounded-md text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer ${
-                              item.isFeaturedOnHome !== false
-                                ? 'bg-emerald-100 text-[#054223] dark:bg-emerald-900/60 dark:text-emerald-200'
-                                : 'bg-gray-100 text-gray-500 dark:bg-emerald-950 dark:text-gray-400'
-                            }`}
-                          >
-                            <Home className="w-3 h-3" />
-                            <span>{item.isFeaturedOnHome !== false ? 'Home' : 'Page Only'}</span>
-                          </button>
-
-                          <button
-                            type="button"
-                            onClick={() =>
-                              void handleQuickUpdate(
-                                item,
-                                { isActive: item.isActive === false },
-                                item.isActive === false
-                                  ? `"${item.name}" published live.`
-                                  : `"${item.name}" hidden from storefront.`
-                              )
-                            }
-                            title="Toggle Active / Hidden"
-                            className={`px-2 py-1 rounded-md text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer ${
-                              item.isActive !== false
-                                ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300'
-                                : 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
-                            }`}
-                          >
-                            {item.isActive !== false ? (
-                              <Eye className="w-3 h-3" />
-                            ) : (
-                              <EyeOff className="w-3 h-3" />
-                            )}
-                            <span>{item.isActive !== false ? 'Active' : 'Hidden'}</span>
-                          </button>
-                        </div>
-                      </td>
-
-                      <td className="py-3 pl-3 text-right whitespace-nowrap">
-                        <div className="inline-flex items-center gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setFormError(null);
-                              setEditing({ ...item });
-                            }}
-                            className="p-1.5 rounded-lg border border-gray-200 dark:border-emerald-800 text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-emerald-950 cursor-pointer"
-                            title="Edit affiliate product"
-                            aria-label={`Edit ${item.name}`}
-                          >
-                            <Edit3 className="w-3.5 h-3.5" />
-                          </button>
-
-                          {confirmDeleteId === item.id ? (
-                            <div className="inline-flex items-center gap-1">
-                              <button
-                                type="button"
-                                onClick={() => void handleDelete(item)}
-                                className="px-2 py-1 rounded-md bg-red-600 text-white text-[11px] font-bold cursor-pointer"
-                              >
-                                Delete
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => setConfirmDeleteId(null)}
-                                className="px-2 py-1 rounded-md bg-gray-200 dark:bg-emerald-900 text-gray-700 dark:text-gray-200 text-[11px] font-bold cursor-pointer"
-                              >
-                                Cancel
-                              </button>
+          {filteredItems.length === 0 ? (
+            <div className="py-12 text-center space-y-2.5">
+              <Store className="w-9 h-9 text-[#074d1b]/50 dark:text-emerald-400/50 mx-auto" />
+              <p className="text-sm font-bold text-gray-800 dark:text-white">
+                {items.length === 0
+                  ? 'No Affiliate Products Added Yet'
+                  : 'No Matching Affiliate Products'}
+              </p>
+              <p className="text-xs text-gray-500 dark:text-gray-400 max-w-md mx-auto">
+                Click &ldquo;Add Affiliate Product&rdquo; to publish an international partner listing with country, currency, category, and an exact supplier tracking link.
+              </p>
+            </div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="border-b border-gray-200 dark:border-emerald-900 text-[11px] font-bold text-gray-500 dark:text-emerald-300/80 uppercase">
+                    <th className="py-2.5 pr-3">Product &amp; Tracking URL</th>
+                    <th className="py-2.5 px-3">Supplier</th>
+                    <th className="py-2.5 px-3">Market</th>
+                    <th className="py-2.5 px-3">Category</th>
+                    <th className="py-2.5 px-3 text-right">Price</th>
+                    <th className="py-2.5 px-3 text-right">Clicks</th>
+                    <th className="py-2.5 px-3">Placement</th>
+                    <th className="py-2.5 pl-3 text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-gray-100 dark:divide-emerald-900/50 text-xs">
+                  {filteredItems.map((item) => {
+                    const safeUrl = sanitizeExternalTrackingUrl(item.trackingUrl);
+                    return (
+                      <tr
+                        key={item.id}
+                        className="hover:bg-[#f7faf7] dark:hover:bg-emerald-950/30 transition-colors"
+                      >
+                        <td className="py-3 pr-3">
+                          <div className="flex items-center gap-2.5 min-w-[210px]">
+                            <div className="w-11 h-11 rounded-lg bg-[#f4f5f6] dark:bg-[#1a2e23] p-1 flex items-center justify-center shrink-0 overflow-hidden">
+                              <img
+                                src={item.image}
+                                alt={item.name}
+                                referrerPolicy="no-referrer"
+                                className="w-full h-full object-contain"
+                              />
                             </div>
-                          ) : (
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-1.5">
+                                <p className="font-bold text-gray-900 dark:text-white line-clamp-1">
+                                  {item.name}
+                                </p>
+                                {(item.isDemo || !safeUrl) && (
+                                  <span className="px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-950 border border-amber-300 dark:border-amber-700 text-amber-900 dark:text-amber-200 text-[9.5px] font-extrabold uppercase shrink-0">
+                                    DEMO
+                                  </span>
+                                )}
+                              </div>
+                              {safeUrl && !item.isDemo ? (
+                                <a
+                                  href={safeUrl}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="text-[11px] text-[#074d1b] dark:text-[#facc15] hover:underline inline-flex items-center gap-1 truncate max-w-[210px]"
+                                >
+                                  <span className="truncate">{safeUrl}</span>
+                                  <ExternalLink className="w-2.5 h-2.5 shrink-0" />
+                                </a>
+                              ) : (
+                                <span className="text-[11px] text-amber-700 dark:text-amber-300 font-medium">
+                                  Demo item — click Edit to add real URL
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        </td>
+
+                        <td className="py-3 px-3 font-medium text-gray-700 dark:text-gray-200 whitespace-nowrap">
+                          {item.supplierName}
+                        </td>
+
+                        <td className="py-3 px-3 text-gray-700 dark:text-gray-200 whitespace-nowrap">
+                          <span>{item.country || 'Pakistan'}</span>
+                          <span className="text-gray-400"> · </span>
+                          <span className="font-bold">{item.currency || 'PKR'}</span>
+                        </td>
+
+                        <td className="py-3 px-3 text-gray-600 dark:text-gray-300 whitespace-nowrap">
+                          {item.category}
+                        </td>
+
+                        <td className="py-3 px-3 text-right font-extrabold text-[#074d1b] dark:text-[#facc15] tabular-nums whitespace-nowrap">
+                          {formatAffiliatePrice(item.price, item.currency || 'PKR')}
+                        </td>
+
+                        <td className="py-3 px-3 text-right font-bold text-gray-900 dark:text-white tabular-nums whitespace-nowrap">
+                          {Number(item.clickCount || 0).toLocaleString()}
+                        </td>
+
+                        <td className="py-3 px-3 whitespace-nowrap">
+                          <div className="flex items-center gap-1.5">
                             <button
                               type="button"
-                              onClick={() => setConfirmDeleteId(item.id)}
-                              className="p-1.5 rounded-lg border border-red-200 dark:border-red-900/60 text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 cursor-pointer"
-                              title="Delete affiliate product"
-                              aria-label={`Delete ${item.name}`}
+                              onClick={() =>
+                                void handleQuickUpdate(
+                                  item,
+                                  { isFeaturedOnHome: item.isFeaturedOnHome === false },
+                                  item.isFeaturedOnHome === false
+                                    ? `"${item.name}" featured on Homepage.`
+                                    : `"${item.name}" shown in Affiliate Store only.`
+                                )
+                              }
+                              title="Toggle Homepage visibility"
+                              className={`px-2 py-1 rounded-md text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer ${
+                                item.isFeaturedOnHome !== false
+                                  ? 'bg-emerald-100 text-[#054223] dark:bg-emerald-900/60 dark:text-emerald-200'
+                                  : 'bg-gray-100 text-gray-500 dark:bg-emerald-950 dark:text-gray-400'
+                              }`}
                             >
-                              <Trash2 className="w-3.5 h-3.5" />
+                              <Home className="w-3 h-3" />
+                              <span>{item.isFeaturedOnHome !== false ? 'Home' : 'Store Only'}</span>
                             </button>
-                          )}
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
+
+                            <button
+                              type="button"
+                              onClick={() =>
+                                void handleQuickUpdate(
+                                  item,
+                                  { isActive: item.isActive === false },
+                                  item.isActive === false
+                                    ? `"${item.name}" published live.`
+                                    : `"${item.name}" hidden from storefront.`
+                                )
+                              }
+                              title="Toggle Active / Hidden"
+                              className={`px-2 py-1 rounded-md text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer ${
+                                item.isActive !== false
+                                  ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300'
+                                  : 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
+                              }`}
+                            >
+                              {item.isActive !== false ? (
+                                <Eye className="w-3 h-3" />
+                              ) : (
+                                <EyeOff className="w-3 h-3" />
+                              )}
+                              <span>{item.isActive !== false ? 'Active' : 'Hidden'}</span>
+                            </button>
+                          </div>
+                        </td>
+
+                        <td className="py-3 pl-3 text-right whitespace-nowrap">
+                          <div className="inline-flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setFormError(null);
+                                setEditing({ ...item });
+                              }}
+                              className="p-1.5 rounded-lg border border-gray-200 dark:border-emerald-800 text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-emerald-950 cursor-pointer"
+                              title="Edit affiliate product"
+                              aria-label={`Edit ${item.name}`}
+                            >
+                              <Edit3 className="w-3.5 h-3.5" />
+                            </button>
+
+                            {confirmDeleteId === item.id ? (
+                              <div className="inline-flex items-center gap-1">
+                                <button
+                                  type="button"
+                                  onClick={() => void handleDelete(item)}
+                                  className="px-2 py-1 rounded-md bg-red-600 text-white text-[11px] font-bold cursor-pointer"
+                                >
+                                  Delete
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmDeleteId(null)}
+                                  className="px-2 py-1 rounded-md bg-gray-200 dark:bg-emerald-900 text-gray-700 dark:text-gray-200 text-[11px] font-bold cursor-pointer"
+                                >
+                                  Cancel
+                                </button>
+                              </div>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteId(item.id)}
+                                className="p-1.5 rounded-lg border border-red-200 dark:border-red-900/60 text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 cursor-pointer"
+                                title="Delete affiliate product"
+                                aria-label={`Delete ${item.name}`}
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* SUBVIEW 2: CLICK TRACKING & REPORTING */}
+      {subView === 'reports' && (
+        <div className="space-y-4">
+          <div className="bg-white dark:bg-[#13241b] rounded-2xl border border-gray-200 dark:border-emerald-900 p-4 flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h3 className="font-display font-bold text-sm sm:text-base text-gray-900 dark:text-white flex items-center gap-2">
+                <MousePointerClick className="w-4 h-4 text-[#074d1b] dark:text-[#facc15]" />
+                <span>Affiliate Click Tracking &amp; Outbound Analytics</span>
+              </h3>
+              <p className="text-xs text-gray-500 dark:text-gray-300 mt-0.5">
+                Verified outbound Buy Now click logs across Homepage and Affiliate Store. Partner commission figures are tracked inside each supplier portal.
+              </p>
+            </div>
+            <button
+              type="button"
+              disabled={!report}
+              onClick={handleExportCsv}
+              className="px-3.5 py-2 rounded-xl bg-[#054223] hover:bg-[#074d1b] disabled:opacity-50 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>Export CSV Report</span>
+            </button>
           </div>
-        )}
-      </div>
+
+          {reportError && (
+            <div className="p-4 rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 text-xs text-red-700 dark:text-red-300 font-semibold">
+              {reportError}
+            </div>
+          )}
+
+          {reportLoading && !report ? (
+            <div className="bg-white dark:bg-[#13241b] rounded-2xl border border-gray-200 dark:border-emerald-900 p-8 text-center text-xs text-gray-500">
+              Loading click tracking report...
+            </div>
+          ) : report ? (
+            <>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                <div className="bg-white dark:bg-[#13241b] rounded-xl border border-gray-200 dark:border-emerald-900 p-3.5">
+                  <p className="text-xs text-gray-500 dark:text-emerald-300/80">Total Clicks</p>
+                  <p className="text-xl font-extrabold text-[#054223] dark:text-[#facc15] mt-0.5 tabular-nums">
+                    {report.totalClicks.toLocaleString()}
+                  </p>
+                </div>
+                <div className="bg-white dark:bg-[#13241b] rounded-xl border border-gray-200 dark:border-emerald-900 p-3.5">
+                  <p className="text-xs text-gray-500 dark:text-emerald-300/80">Clicks Today</p>
+                  <p className="text-xl font-extrabold text-gray-900 dark:text-white mt-0.5 tabular-nums">
+                    {report.clicksToday.toLocaleString()}
+                  </p>
+                </div>
+                <div className="bg-white dark:bg-[#13241b] rounded-xl border border-gray-200 dark:border-emerald-900 p-3.5">
+                  <p className="text-xs text-gray-500 dark:text-emerald-300/80">Last 7 Days</p>
+                  <p className="text-xl font-extrabold text-gray-900 dark:text-white mt-0.5 tabular-nums">
+                    {report.clicksLast7Days.toLocaleString()}
+                  </p>
+                </div>
+                <div className="bg-white dark:bg-[#13241b] rounded-xl border border-gray-200 dark:border-emerald-900 p-3.5">
+                  <p className="text-xs text-gray-500 dark:text-emerald-300/80">Clicked Products</p>
+                  <p className="text-xl font-extrabold text-gray-900 dark:text-white mt-0.5 tabular-nums">
+                    {report.trackedProductsCount.toLocaleString()}
+                  </p>
+                </div>
+              </div>
+
+              {/* Country & Category Breakdown */}
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div className="bg-white dark:bg-[#13241b] rounded-2xl border border-gray-200 dark:border-emerald-900 p-4">
+                  <h4 className="font-display font-bold text-xs uppercase tracking-wide text-gray-500 dark:text-emerald-300/80 mb-3">
+                    Clicks by Country / Market
+                  </h4>
+                  {report.byCountry.length === 0 ? (
+                    <p className="text-xs text-gray-500 py-4">No clicks recorded yet.</p>
+                  ) : (
+                    <div className="space-y-2">
+                      {report.byCountry.map((row) => {
+                        const pct =
+                          report.totalClicks > 0
+                            ? Math.round((row.clicks / report.totalClicks) * 100)
+                            : 0;
+                        return (
+                          <div key={row.country} className="space-y-1 text-xs">
+                            <div className="flex items-center justify-between font-semibold text-gray-800 dark:text-gray-200 tabular-nums">
+                              <span>{row.country}</span>
+                              <span>
+                                {row.clicks.toLocaleString()} ({pct}%)
+                              </span>
+                            </div>
+                            <div className="h-1.5 rounded-full bg-gray-100 dark:bg-emerald-950 overflow-hidden">
+                              <div
+                                className="h-full rounded-full bg-[#074d1b] dark:bg-[#facc15]"
+                                style={{ width: `${Math.max(4, pct)}%` }}
+                              />
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+
+                <div className="bg-white dark:bg-[#13241b] rounded-2xl border border-gray-200 dark:border-emerald-900 p-4">
+                  <h4 className="font-display font-bold text-xs uppercase tracking-wide text-gray-500 dark:text-emerald-300/80 mb-3">
+                    Clicks by Category
+                  </h4>
+                  {report.byCategory.length === 0 ? (
+                    <p className="text-xs text-gray-500 py-4">No clicks recorded yet.</p>
+                  ) : (
+                    <div className="space-y-2">
+                      {report.byCategory.map((row) => {
+                        const pct =
+                          report.totalClicks > 0
+                            ? Math.round((row.clicks / report.totalClicks) * 100)
+                            : 0;
+                        return (
+                          <div key={row.category} className="space-y-1 text-xs">
+                            <div className="flex items-center justify-between font-semibold text-gray-800 dark:text-gray-200 tabular-nums">
+                              <span>{row.category}</span>
+                              <span>
+                                {row.clicks.toLocaleString()} ({pct}%)
+                              </span>
+                            </div>
+                            <div className="h-1.5 rounded-full bg-gray-100 dark:bg-emerald-950 overflow-hidden">
+                              <div
+                                className="h-full rounded-full bg-[#19b34a] dark:bg-emerald-400"
+                                style={{ width: `${Math.max(4, pct)}%` }}
+                              />
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {/* Per-Product Performance Table */}
+              <div className="bg-white dark:bg-[#13241b] rounded-2xl border border-gray-200 dark:border-emerald-900 p-4">
+                <h4 className="font-display font-bold text-xs uppercase tracking-wide text-gray-500 dark:text-emerald-300/80 mb-3">
+                  Product Click Report
+                </h4>
+                {report.byProduct.length === 0 ? (
+                  <p className="text-xs text-gray-500 py-4">
+                    Add affiliate products to start tracking Buy Now clicks.
+                  </p>
+                ) : (
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left border-collapse text-xs">
+                      <thead>
+                        <tr className="border-b border-gray-200 dark:border-emerald-900 text-[11px] font-bold text-gray-500 dark:text-emerald-300/80 uppercase">
+                          <th className="py-2 pr-3">Product</th>
+                          <th className="py-2 px-3">Supplier</th>
+                          <th className="py-2 px-3">Market</th>
+                          <th className="py-2 px-3">Category</th>
+                          <th className="py-2 px-3 text-right">Price</th>
+                          <th className="py-2 px-3 text-right">Clicks</th>
+                          <th className="py-2 pl-3 text-right">Last Click</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-gray-100 dark:divide-emerald-900/50">
+                        {report.byProduct.map((row) => (
+                          <tr key={row.productId}>
+                            <td className="py-2.5 pr-3 font-bold text-gray-900 dark:text-white">
+                              {row.productName}
+                            </td>
+                            <td className="py-2.5 px-3 text-gray-600 dark:text-gray-300">
+                              {row.supplierName}
+                            </td>
+                            <td className="py-2.5 px-3 text-gray-600 dark:text-gray-300">
+                              {row.country}
+                            </td>
+                            <td className="py-2.5 px-3 text-gray-600 dark:text-gray-300">
+                              {row.category}
+                            </td>
+                            <td className="py-2.5 px-3 text-right font-semibold tabular-nums">
+                              {formatAffiliatePrice(row.price, row.currency)}
+                            </td>
+                            <td className="py-2.5 px-3 text-right font-extrabold text-[#074d1b] dark:text-[#facc15] tabular-nums">
+                              {row.clicks.toLocaleString()}
+                            </td>
+                            <td className="py-2.5 pl-3 text-right text-gray-500 dark:text-gray-400 tabular-nums whitespace-nowrap">
+                              {formatClickTime(row.lastClickedAt)}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+
+              {/* Recent Click Activity Log */}
+              <div className="bg-white dark:bg-[#13241b] rounded-2xl border border-gray-200 dark:border-emerald-900 p-4">
+                <h4 className="font-display font-bold text-xs uppercase tracking-wide text-gray-500 dark:text-emerald-300/80 mb-3">
+                  Recent Outbound Click Log
+                </h4>
+                {report.recentClicks.length === 0 ? (
+                  <p className="text-xs text-gray-500 py-4">
+                    No outbound Buy Now clicks recorded yet.
+                  </p>
+                ) : (
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left border-collapse text-xs">
+                      <thead>
+                        <tr className="border-b border-gray-200 dark:border-emerald-900 text-[11px] font-bold text-gray-500 dark:text-emerald-300/80 uppercase">
+                          <th className="py-2 pr-3">Time</th>
+                          <th className="py-2 px-3">Product</th>
+                          <th className="py-2 px-3">Supplier</th>
+                          <th className="py-2 px-3">Market</th>
+                          <th className="py-2 pl-3 text-right">Source Page</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-gray-100 dark:divide-emerald-900/50">
+                        {report.recentClicks.map((log) => (
+                          <tr key={log.id}>
+                            <td className="py-2 pr-3 text-gray-500 dark:text-gray-400 tabular-nums whitespace-nowrap">
+                              {formatClickTime(log.clickedAt)}
+                            </td>
+                            <td className="py-2 px-3 font-semibold text-gray-900 dark:text-white">
+                              {log.productName}
+                            </td>
+                            <td className="py-2 px-3 text-gray-600 dark:text-gray-300">
+                              {log.supplierName}
+                            </td>
+                            <td className="py-2 px-3 text-gray-600 dark:text-gray-300">
+                              {log.country} · {log.currency}
+                            </td>
+                            <td className="py-2 pl-3 text-right text-gray-600 dark:text-emerald-200 capitalize">
+                              {log.sourcePage === 'homepage' ? 'Homepage' : 'Affiliate Store'}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+            </>
+          ) : null}
+        </div>
+      )}
     </div>
   );
 }

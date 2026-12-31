@@ -2168,7 +2168,7 @@ export function AdminDashboardPage({
             { id: 'blogs' as const, label: `Blogs (${blogs?.length || 4})`, icon: <BookOpen className="w-3.5 h-3.5" /> },
             { id: 'dealsMedia' as const, label: `Videos & Images (${(configDraft.dealMediaItems || DEFAULT_DEAL_MEDIA_ITEMS).length})`, icon: <Film className="w-3.5 h-3.5" /> },
             { id: 'sections' as const, label: `Sections (${SECTION_LABELS.length + (configDraft.customSections?.length || 0)})`, icon: <LayoutGrid className="w-3.5 h-3.5" /> },
-            { id: 'affiliate' as const, label: `Affiliate (${affiliateProducts.length})`, icon: <Link2 className="w-3.5 h-3.5" /> },
+            { id: 'affiliate' as const, label: `Affiliate Store (${affiliateProducts.length})`, icon: <Link2 className="w-3.5 h-3.5" /> },
             { id: 'woocommerce' as const, label: 'WooCommerce', icon: <Globe className="w-3.5 h-3.5" /> },
             { id: 'updates' as const, label: 'App Updates & Notifications', icon: <BellRing className="w-3.5 h-3.5" /> },
             { id: 'homepage' as const, label: 'Store Settings', icon: <Settings className="w-3.5 h-3.5" /> },

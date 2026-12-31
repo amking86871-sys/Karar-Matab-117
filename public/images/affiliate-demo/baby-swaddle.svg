@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 400" fill="none">
+  <rect width="400" height="400" fill="#f5f6f7"/>
+  <ellipse cx="200" cy="316" rx="126" ry="18" fill="#000" fill-opacity="0.08"/>
+  <!-- Bottom folded muslin cloth -->
+  <rect x="78" y="218" width="244" height="72" rx="22" fill="#d8eadc" stroke="#b9d8bf" stroke-width="2.5"/>
+  <!-- Middle folded muslin cloth -->
+  <rect x="86" y="156" width="228" height="70" rx="22" fill="#f7f1e3" stroke="#e4d9bf" stroke-width="2.5"/>
+  <!-- Top folded muslin cloth with botanical leaf motif -->
+  <rect x="96" y="96" width="208" height="68" rx="22" fill="#eef6f0" stroke="#c8dfd0" stroke-width="2.5"/>
+  <!-- Soft botanical leaves pattern -->
+  <path d="M148 132 C154 118, 168 118, 174 132 C168 140, 154 140, 148 132Z" fill="#70b384"/>
+  <path d="M214 128 C220 116, 232 116, 238 128 C232 136, 220 136, 214 128Z" fill="#88c299"/>
+  <path d="M168 190 C174 178, 186 178, 192 190 C186 198, 174 198, 168 190Z" fill="#c7b286" fill-opacity="0.55"/>
+  <!-- Linen ribbon wrap -->
+  <rect x="176" y="94" width="48" height="198" rx="8" fill="#054223" fill-opacity="0.9"/>
+  <rect x="180" y="182" width="40" height="24" rx="6" fill="#ffffff"/>
+  <line x1="188" y1="194" x2="212" y2="194" stroke="#054223" stroke-width="3" stroke-linecap="round"/>
+</svg>

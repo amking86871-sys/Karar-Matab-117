@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 400" fill="none">
+  <rect width="400" height="400" fill="#f5f6f7"/>
+  <ellipse cx="200" cy="306" rx="126" ry="15" fill="#000" fill-opacity="0.08"/>
+  <!-- Wooden rainbow arches -->
+  <path d="M84 286 A116 116 0 0 1 316 286" stroke="#0b6e35" stroke-width="28" stroke-linecap="round"/>
+  <path d="M112 286 A88 88 0 0 1 288 286" stroke="#48a868" stroke-width="26" stroke-linecap="round"/>
+  <path d="M140 286 A60 60 0 0 1 260 286" stroke="#f2c14e" stroke-width="24" stroke-linecap="round"/>
+  <path d="M168 286 A32 32 0 0 1 232 286" stroke="#e08b5c" stroke-width="22" stroke-linecap="round"/>
+  <circle cx="200" cy="276" r="14" fill="#d9b382"/>
+</svg>

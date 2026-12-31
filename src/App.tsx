@@ -73,7 +73,7 @@ import {
 } from './components/StorefrontSections';
 import {
   AffiliateProductsHomeSection,
-  AffiliateProductsPage,
+  AffiliateStorePage,
 } from './components/AffiliateProducts';
 import {
   ProductDetailPage,
@@ -223,18 +223,32 @@ const VALID_SITE_PAGES: SitePageId[] = [
   'terms',
   'login',
   'signup',
+  'affiliate-store',
   'affiliate-products',
 ];
 
+const LEGACY_AFFILIATE_PLACEHOLDER_IDS = new Set([
+  'aff-partner-1',
+  'aff-partner-2',
+  'aff-partner-3',
+  'aff-partner-4',
+  'aff-partner-5',
+]);
+
 export default function App() {
   const [catalog, setCatalog] = useState<Product[]>([]);
+  const [affiliateInitialCountry, setAffiliateInitialCountry] = useState<string>('All');
+  const [affiliateInitialCategory, setAffiliateInitialCategory] = useState<string>('All');
   const [affiliateProducts, setAffiliateProducts] = useState<AffiliateProduct[]>(() => {
     try {
       const saved = localStorage.getItem('karar_matab_store_config_v1');
       if (saved) {
         const parsed = JSON.parse(saved) as Partial<StoreConfig>;
         if (Array.isArray(parsed.affiliateProducts)) {
-          return parsed.affiliateProducts;
+          const cleaned = parsed.affiliateProducts.filter(
+            (item) => !LEGACY_AFFILIATE_PLACEHOLDER_IDS.has(String(item?.id || ''))
+          );
+          if (cleaned.length > 0) return cleaned;
         }
       }
     } catch {}
@@ -245,6 +259,11 @@ export default function App() {
       const saved = localStorage.getItem('karar_matab_store_config_v1');
       if (saved) {
         const parsed = JSON.parse(saved) as Partial<StoreConfig>;
+        const cleanedAff = Array.isArray(parsed.affiliateProducts)
+          ? parsed.affiliateProducts.filter(
+              (item) => !LEGACY_AFFILIATE_PLACEHOLDER_IDS.has(String(item?.id || ''))
+            )
+          : [];
         return {
           ...DEFAULT_STORE_CONFIG,
           ...parsed,
@@ -256,9 +275,7 @@ export default function App() {
           dealMediaItems: Array.isArray(parsed.dealMediaItems)
             ? parsed.dealMediaItems
             : DEFAULT_DEAL_MEDIA_ITEMS,
-          affiliateProducts: Array.isArray(parsed.affiliateProducts)
-            ? parsed.affiliateProducts
-            : DEFAULT_AFFILIATE_PRODUCTS,
+          affiliateProducts: cleanedAff.length > 0 ? cleanedAff : DEFAULT_AFFILIATE_PRODUCTS,
         };
       }
     } catch {}
@@ -312,12 +329,16 @@ export default function App() {
     if (hash === '#login' || path === '/login' || path.endsWith('/login')) return 'login';
     if (hash === '#signup' || path === '/signup' || path.endsWith('/signup')) return 'signup';
     if (
+      hash === '#affiliate-store' ||
+      hash === '#page/affiliate-store' ||
+      path === '/affiliate-store' ||
+      path.endsWith('/affiliate-store') ||
       hash === '#affiliate-products' ||
       hash === '#page/affiliate-products' ||
       path === '/affiliate-products' ||
       path.endsWith('/affiliate-products')
     ) {
-      return 'affiliate-products';
+      return 'affiliate-store';
     }
     if (hash.startsWith('#page/')) {
       const id = hash.replace('#page/', '') as SitePageId;
@@ -1240,12 +1261,40 @@ export default function App() {
       }
       void refreshAffiliateProducts();
     };
+    const onAffiliateClick = (ev: MessageEvent) => {
+      try {
+        const parsed = JSON.parse(ev.data) as {
+          productId?: string;
+          clickCount?: number;
+          lastClickedAt?: string;
+        };
+        if (parsed?.productId) {
+          setAffiliateProducts((prev) =>
+            prev.map((item) =>
+              item.id === parsed.productId
+                ? {
+                    ...item,
+                    clickCount:
+                      typeof parsed.clickCount === 'number'
+                        ? parsed.clickCount
+                        : (item.clickCount || 0) + 1,
+                    lastClickedAt: parsed.lastClickedAt || new Date().toISOString(),
+                  }
+                : item
+            )
+          );
+        }
+      } catch {
+        // ignore malformed SSE payload
+      }
+    };
     es.addEventListener('order:created', onCreated as EventListener);
     es.addEventListener('order:updated', onUpdated as EventListener);
     es.addEventListener('product:updated', onProductChanged as EventListener);
     es.addEventListener('product:deleted', onProductChanged as EventListener);
     es.addEventListener('review:created', onReviewChanged as EventListener);
     es.addEventListener('affiliate:updated', onAffiliateChanged as EventListener);
+    es.addEventListener('affiliate:click', onAffiliateClick as EventListener);
     return () => {
       es.removeEventListener('order:created', onCreated as EventListener);
       es.removeEventListener('order:updated', onUpdated as EventListener);
@@ -1253,6 +1302,7 @@ export default function App() {
       es.removeEventListener('product:deleted', onProductChanged as EventListener);
       es.removeEventListener('review:created', onReviewChanged as EventListener);
       es.removeEventListener('affiliate:updated', onAffiliateChanged as EventListener);
+      es.removeEventListener('affiliate:click', onAffiliateClick as EventListener);
       es.close();
     };
   }, [pushRealtimeOrderNotification, refreshCatalog, refreshReviews, refreshAffiliateProducts]);
@@ -2165,6 +2215,10 @@ export default function App() {
         setActiveSearchPageQuery(null);
         setActiveSitePage('signup');
       } else if (
+        hash === '#affiliate-store' ||
+        hash === '#page/affiliate-store' ||
+        path === '/affiliate-store' ||
+        path.endsWith('/affiliate-store') ||
         hash === '#affiliate-products' ||
         hash === '#page/affiliate-products' ||
         path === '/affiliate-products' ||
@@ -2176,7 +2230,7 @@ export default function App() {
         setActiveCustomerPage(false);
         setActiveProductPage(null);
         setActiveSearchPageQuery(null);
-        setActiveSitePage('affiliate-products');
+        setActiveSitePage('affiliate-store');
       } else if (hash.startsWith('#page/')) {
         const id = hash.replace('#page/', '') as SitePageId;
         setActivePaymentPage(false);
@@ -2229,8 +2283,8 @@ export default function App() {
       ? 'Admin Portal | Karar Matab'
       : activeUpdatesPage
       ? 'App Updates & Releases | Karar Matab'
-      : activeSitePage === 'affiliate-products'
-      ? 'Affiliate Products | Karar Matab'
+      : activeSitePage === 'affiliate-store' || activeSitePage === 'affiliate-products'
+      ? 'Affiliate Store | Karar Matab'
       : activeSitePage === 'signup'
       ? 'Sign Up | Karar Matab'
       : activeSitePage === 'login'
@@ -2365,20 +2419,28 @@ export default function App() {
   const openSitePage = (pageId: SitePageId) => {
     setSearchQuery('');
     clearRouteFlags();
-    setActiveSitePage(pageId);
+    const resolvedId = pageId === 'affiliate-products' ? 'affiliate-store' : pageId;
+    setActiveSitePage(resolvedId);
     const navMap: Partial<Record<SitePageId, string>> = {
       remedies: 'Herbal Remedies',
       baskets: 'Custom Baskets',
       deals: 'Combo Deals',
       consult: 'Hakeem Consult',
       blog: 'Blog',
-      'affiliate-products': 'Affiliate Products',
+      'affiliate-store': 'Affiliate Store',
+      'affiliate-products': 'Affiliate Store',
     };
-    if (navMap[pageId]) {
-      setActiveNav(navMap[pageId]!);
+    if (navMap[resolvedId]) {
+      setActiveNav(navMap[resolvedId]!);
     }
-    window.history.pushState(null, '', `#page/${pageId}`);
+    window.history.pushState(null, '', `#page/${resolvedId}`);
     window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const openAffiliateStoreWithFilter = (opts?: { country?: string; category?: string }) => {
+    setAffiliateInitialCountry(opts?.country || 'All');
+    setAffiliateInitialCategory(opts?.category || 'All');
+    openSitePage('affiliate-store');
   };
 
   const openAdminPage = () => {
@@ -2526,15 +2588,18 @@ export default function App() {
       path === '/admin' ||
       path === '/adman' ||
       path === '/updates' ||
+      path === '/affiliate-store' ||
       path === '/affiliate-products' ||
       path.endsWith('/admin') ||
       path.endsWith('/adman') ||
       path.endsWith('/updates') ||
+      path.endsWith('/affiliate-store') ||
       path.endsWith('/affiliate-products') ||
       window.location.hash === '#payment' ||
       window.location.hash === '#admin' ||
       window.location.hash === '#adman' ||
       window.location.hash === '#updates' ||
+      window.location.hash === '#affiliate-store' ||
       window.location.hash === '#affiliate-products' ||
       window.location.hash.startsWith('#category/') ||
       window.location.hash.startsWith('#page/') ||
@@ -2584,8 +2649,8 @@ export default function App() {
         { id: 'nav-blog', name: 'Blog', iconType: 'nav-blog' },
         () => openSitePage('blog')
       );
-    } else if (label === 'Affiliate Products') {
-      openSitePage('affiliate-products');
+    } else if (label === 'Affiliate Store' || label === 'Affiliate Products') {
+      openAffiliateStoreWithFilter({ country: 'All', category: 'All' });
     }
   };
 
@@ -3592,7 +3657,7 @@ export default function App() {
             { id: 'Jari Bootiyan', label: t.jariBootiyan, tag: '[NEW]', tagClass: 'text-[#a3cf62]' },
             { id: 'Custom Baskets', label: t.customBaskets, tag: '[BUILD YOURS]', isGoldBlock: true },
             { id: 'Combo Deals', label: t.comboDeals, tag: '[SAVE 30%]', tagClass: 'text-[#a3cf62]' },
-            { id: 'Affiliate Products', label: language === 'ur' ? 'افلیئیٹ شاپ' : 'Affiliate Products', tag: '[PARTNERS]', tagClass: 'text-[#facc15]' },
+            { id: 'Affiliate Store', label: language === 'ur' ? 'افلیئیٹ اسٹور' : 'Affiliate Store', tag: '[GLOBAL]', tagClass: 'text-[#facc15]' },
             { id: 'Videos', label: t.dealVideos, tag: '[NEW]', tagClass: 'text-[#facc15]' },
             { id: 'Hakeem Consult', label: t.hakeemConsult, tag: '[FREE]', tagClass: 'text-[#a3cf62]' },
             { id: 'Blog', label: t.blog },
@@ -3791,7 +3856,9 @@ export default function App() {
               affiliateProducts: next,
             }));
           }}
-          onOpenPublicAffiliatePage={() => openSitePage('affiliate-products')}
+          onOpenPublicAffiliatePage={() =>
+            openAffiliateStoreWithFilter({ country: 'All', category: 'All' })
+          }
         />
       ) : activeUpdatesPage ? (
         <UpdatesPage
@@ -3918,11 +3985,13 @@ export default function App() {
           onOpenCustomerHub={() => openCustomerPage()}
           onTrackOrders={() => openSitePage('track')}
         />
-      ) : activeSitePage === 'affiliate-products' ? (
-        <AffiliateProductsPage
+      ) : activeSitePage === 'affiliate-store' || activeSitePage === 'affiliate-products' ? (
+        <AffiliateStorePage
           affiliateProducts={affiliateProducts}
           currency={storeConfig.currency}
           lang={language}
+          initialCountry={affiliateInitialCountry}
+          initialCategory={affiliateInitialCategory}
           onBackHome={() => goHome()}
         />
       ) : activeSitePage ? (
@@ -4662,7 +4731,8 @@ export default function App() {
           affiliateProducts={affiliateProducts}
           currency={storeConfig.currency}
           lang={language}
-          onViewAll={() => openSitePage('affiliate-products')}
+          onViewAll={() => openAffiliateStoreWithFilter({ country: 'All', category: 'All' })}
+          onOpenWithFilter={(opts) => openAffiliateStoreWithFilter(opts)}
         />
       )}
 
@@ -5022,8 +5092,11 @@ export default function App() {
                 </button>
               </li>
               <li>
-                <button onClick={() => openSitePage('affiliate-products')} className="hover:text-[#facc15] cursor-pointer">
-                  Affiliate Products
+                <button
+                  onClick={() => openAffiliateStoreWithFilter({ country: 'All', category: 'All' })}
+                  className="hover:text-[#facc15] cursor-pointer"
+                >
+                  Affiliate Store
                 </button>
               </li>
               <li>
