@@ -103,6 +103,7 @@ export type HomepageSectionKey =
   | 'trendingProducts'
   | 'flashGrid'
   | 'recommendedProducts'
+  | 'affiliateProducts'
   | 'aiRecommended'
   | 'topBrands'
   | 'customerReviews'
@@ -124,11 +125,28 @@ export interface HomepageSectionsConfig {
   trendingProducts: boolean;
   flashGrid: boolean;
   recommendedProducts: boolean;
+  affiliateProducts?: boolean;
   aiRecommended: boolean;
   topBrands: boolean;
   customerReviews: boolean;
   upcomingFormulations: boolean;
   socialShowcase: boolean;
+}
+
+export interface AffiliateProduct {
+  id: string;
+  name: string;
+  price: number;
+  originalPrice?: number;
+  image: string;
+  supplierName: string;
+  trackingUrl: string;
+  category: string;
+  shortDescription?: string;
+  isFeaturedOnHome?: boolean;
+  isActive?: boolean;
+  createdAt?: string;
+  updatedAt?: string;
 }
 
 export interface DealMediaItem {
@@ -178,6 +196,7 @@ export interface StoreConfig {
   sections: HomepageSectionsConfig;
   customSections?: CustomHomepageSection[];
   dealMediaItems?: DealMediaItem[];
+  affiliateProducts?: AffiliateProduct[];
   updatedAt?: string;
 }
 
@@ -196,6 +215,7 @@ export const DEFAULT_HOMEPAGE_SECTIONS: HomepageSectionsConfig = {
   trendingProducts: true,
   flashGrid: true,
   recommendedProducts: true,
+  affiliateProducts: true,
   aiRecommended: true,
   topBrands: true,
   customerReviews: true,
@@ -247,7 +267,81 @@ export const DEFAULT_STORE_CONFIG: StoreConfig = {
   sections: DEFAULT_HOMEPAGE_SECTIONS,
   customSections: [],
   dealMediaItems: DEFAULT_DEAL_MEDIA_ITEMS,
+  affiliateProducts: [],
 };
+
+export const DEFAULT_AFFILIATE_PRODUCTS: AffiliateProduct[] = [
+  {
+    id: 'aff-partner-1',
+    name: 'Cold-Pressed Black Seed (Kalonji) Oil 250ml',
+    price: 1350,
+    originalPrice: 1650,
+    image: '/src/assets/images/flash_argan_oil_1798115820414.jpg',
+    supplierName: 'ChiltanPure Official',
+    trackingUrl: 'https://chiltanpure.com/products/kalonji-oil?ref=kararmatab',
+    category: 'Herbal Oils',
+    shortDescription: 'Cold-pressed Ethiopian black seed oil from verified partner store.',
+    isFeaturedOnHome: true,
+    isActive: true,
+    createdAt: '2026-01-10T09:00:00.000Z',
+  },
+  {
+    id: 'aff-partner-2',
+    name: 'Organic Gilgit Sidr Berry Honey 500g',
+    price: 2450,
+    originalPrice: 2800,
+    image: '/src/assets/images/buy_moringa_powder_1798115780826.jpg',
+    supplierName: 'Himalayan Harvest Co.',
+    trackingUrl: 'https://www.daraz.pk/catalog/?q=sidr+honey&aff_sub=kararmatab',
+    category: 'Immunity & Stamina',
+    shortDescription: 'Raw unfiltered mountain Sidr honey shipped directly by supplier.',
+    isFeaturedOnHome: true,
+    isActive: true,
+    createdAt: '2026-01-11T09:00:00.000Z',
+  },
+  {
+    id: 'aff-partner-3',
+    name: 'Saeed Ghani Pure Amla & Reetha Hair Elixir',
+    price: 890,
+    originalPrice: 1050,
+    image: '/src/assets/images/flash_juniper_hair_1798115781547.jpg',
+    supplierName: 'Saeed Ghani Store',
+    trackingUrl: 'https://saeedghani.pk/collections/hair-care?ref=kararmatab',
+    category: 'Herbal Oils',
+    shortDescription: 'Traditional botanical scalp nourishment blend via partner store.',
+    isFeaturedOnHome: true,
+    isActive: true,
+    createdAt: '2026-01-12T09:00:00.000Z',
+  },
+  {
+    id: 'aff-partner-4',
+    name: 'Hamdard Roghan Badam Shirin Sweet Almond Oil',
+    price: 1120,
+    originalPrice: 1290,
+    image: '/src/assets/images/super_khamira_saffron_1798115698866.jpg',
+    supplierName: 'Hamdard Partner Mall',
+    trackingUrl: 'https://hamdard.com.pk/?aff=kararmatab',
+    category: 'Pure Raw Herbs',
+    shortDescription: 'Classic sweet almond oil for daily vitality, memory, and digestive care.',
+    isFeaturedOnHome: true,
+    isActive: true,
+    createdAt: '2026-01-13T09:00:00.000Z',
+  },
+  {
+    id: 'aff-partner-5',
+    name: 'Organic Ashwagandha Root Extract Capsules',
+    price: 1750,
+    originalPrice: 2100,
+    image: '/src/assets/images/buy_ashwagandha_1798115779170.jpg',
+    supplierName: 'Pansari Botanics',
+    trackingUrl: 'https://pansari.pk/collections/herbal-supplements?utm_source=kararmatab',
+    category: "Men's Vitality",
+    shortDescription: 'Standardized adaptogen root capsules from partner wellness house.',
+    isFeaturedOnHome: true,
+    isActive: true,
+    createdAt: '2026-01-14T09:00:00.000Z',
+  },
+];
 
 export interface WcCurrencyConfig {
   code: string;

@@ -42,8 +42,10 @@ import {
   BookOpen,
 } from 'lucide-react';
 import {
+  AffiliateProduct,
   CustomHomepageSection,
   DealMediaItem,
+  DEFAULT_AFFILIATE_PRODUCTS,
   DEFAULT_DEAL_MEDIA_ITEMS,
   DEFAULT_HOMEPAGE_SECTIONS,
   DEFAULT_STORE_CONFIG,
@@ -63,6 +65,7 @@ import { SendAnimatedButton } from './SendAnimatedButton';
 import { GoldCoinEmblem } from './DailyRewardCoinsModal';
 import { AdminUpdatesSection } from './AdminUpdatesSection';
 import { AdminWooCommerceSection } from './AdminWooCommerceSection';
+import { AdminAffiliateSection } from './AdminAffiliateSection';
 import { supabase } from '../lib/supabase';
 import {
   CategoryRecord,
@@ -228,6 +231,7 @@ const SECTION_LABELS: { key: keyof HomepageSectionsConfig; label: string }[] = [
   { key: 'trendingProducts', label: '11. Trending Unani Remedies' },
   { key: 'flashGrid', label: '12. 6-Column Flash Offers Grid' },
   { key: 'recommendedProducts', label: '13. Recommended Products' },
+  { key: 'affiliateProducts', label: '13B. Affiliate Products Showcase' },
   { key: 'aiRecommended', label: '14. AI Wellness Concierge' },
   { key: 'topBrands', label: '15. Trusted Unani Brands' },
   { key: 'customerReviews', label: '16. Verified Customer Reviews' },
@@ -259,6 +263,9 @@ export function AdminDashboardPage({
   browserNotifPerm = 'unsupported',
   onRequestBrowserNotifications,
   onOpenPublicUpdates,
+  affiliateProducts = DEFAULT_AFFILIATE_PRODUCTS,
+  onUpdateAffiliateProducts,
+  onOpenPublicAffiliatePage,
 }: {
   catalog: Product[];
   storeConfig: StoreConfig;
@@ -283,6 +290,9 @@ export function AdminDashboardPage({
   browserNotifPerm?: NotificationPermission | 'unsupported';
   onRequestBrowserNotifications?: () => void;
   onOpenPublicUpdates?: () => void;
+  affiliateProducts?: AffiliateProduct[];
+  onUpdateAffiliateProducts?: (next: AffiliateProduct[]) => void;
+  onOpenPublicAffiliatePage?: () => void;
 }) {
   const [needsSetup, setNeedsSetup] = useState<boolean | null>(null);
   const [authFullName, setAuthFullName] = useState('');
@@ -351,6 +361,7 @@ export function AdminDashboardPage({
     | 'blogs'
     | 'dealsMedia'
     | 'sections'
+    | 'affiliate'
     | 'woocommerce'
     | 'updates'
     | 'homepage'
@@ -2157,6 +2168,7 @@ export function AdminDashboardPage({
             { id: 'blogs' as const, label: `Blogs (${blogs?.length || 4})`, icon: <BookOpen className="w-3.5 h-3.5" /> },
             { id: 'dealsMedia' as const, label: `Videos & Images (${(configDraft.dealMediaItems || DEFAULT_DEAL_MEDIA_ITEMS).length})`, icon: <Film className="w-3.5 h-3.5" /> },
             { id: 'sections' as const, label: `Sections (${SECTION_LABELS.length + (configDraft.customSections?.length || 0)})`, icon: <LayoutGrid className="w-3.5 h-3.5" /> },
+            { id: 'affiliate' as const, label: `Affiliate (${affiliateProducts.length})`, icon: <Link2 className="w-3.5 h-3.5" /> },
             { id: 'woocommerce' as const, label: 'WooCommerce', icon: <Globe className="w-3.5 h-3.5" /> },
             { id: 'updates' as const, label: 'App Updates & Notifications', icon: <BellRing className="w-3.5 h-3.5" /> },
             { id: 'homepage' as const, label: 'Store Settings', icon: <Settings className="w-3.5 h-3.5" /> },
@@ -4745,6 +4757,28 @@ export function AdminDashboardPage({
               </div>
             </div>
           </div>
+        )}
+
+        {/* TAB: AFFILIATE PRODUCTS */}
+        {activeTab === 'affiliate' && (
+          <AdminAffiliateSection
+            affiliateProducts={affiliateProducts}
+            currency={configDraft.currency}
+            authToken={authToken}
+            onOpenPublicAffiliatePage={onOpenPublicAffiliatePage}
+            onSyncAffiliateProducts={async (nextList) => {
+              onUpdateAffiliateProducts?.(nextList);
+              const activeOnly = nextList.filter((item) => item.isActive !== false);
+              await persistSectionConfig(
+                {
+                  ...configDraft,
+                  affiliateProducts: activeOnly,
+                },
+                'Affiliate products synced across Home Page & Affiliate Products page!'
+              );
+            }}
+            onNotify={onNotify}
+          />
         )}
 
         {/* TAB: WOOCOMMERCE */}

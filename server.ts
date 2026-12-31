@@ -13,11 +13,12 @@ import * as webpush from 'web-push';
 import {
   ALL_PRODUCTS,
   CUSTOMER_REVIEWS_SEED,
+  DEFAULT_AFFILIATE_PRODUCTS,
   DEFAULT_DEAL_MEDIA_ITEMS,
   DEFAULT_HOMEPAGE_SECTIONS,
   DEFAULT_STORE_CONFIG,
 } from './src/data/products.ts';
-import type { Product, StoreConfig } from './src/data/products.ts';
+import type { AffiliateProduct, Product, StoreConfig } from './src/data/products.ts';
 import { registerWooCommerceRoutes, WC_STATUS_LIST } from './server-woocommerce.ts';
 import wcStoreProxyHandler from './api/wc-store.ts';
 import wcOrdersProxyHandler from './api/wc-orders.ts';
@@ -217,6 +218,22 @@ db.exec(`
     user_agent TEXT DEFAULT '',
     is_active INTEGER NOT NULL DEFAULT 1,
     last_notified_at TEXT DEFAULT '',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS affiliate_products (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    price REAL NOT NULL,
+    original_price REAL,
+    image TEXT NOT NULL,
+    supplier_name TEXT NOT NULL,
+    tracking_url TEXT NOT NULL,
+    category TEXT NOT NULL,
+    short_description TEXT DEFAULT '',
+    is_featured_on_home INTEGER NOT NULL DEFAULT 1,
+    is_active INTEGER NOT NULL DEFAULT 1,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
   );
@@ -723,14 +740,88 @@ function seedDatabaseIfEmpty() {
       JSON.stringify(DEFAULT_STORE_CONFIG)
     );
   }
+
+  const affSeededRow = db
+    .prepare('SELECT value_json FROM store_settings WHERE key = ?')
+    .get('affiliate_products_seeded') as { value_json: string } | undefined;
+  const affCountRow = db.prepare('SELECT COUNT(*) as cnt FROM affiliate_products').get() as { cnt: number };
+  if (!affSeededRow && affCountRow.cnt === 0) {
+    const stmt = db.prepare(
+      `INSERT INTO affiliate_products
+       (id, name, price, original_price, image, supplier_name, tracking_url, category, short_description, is_featured_on_home, is_active, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    );
+    const now = new Date().toISOString();
+    for (const item of DEFAULT_AFFILIATE_PRODUCTS) {
+      stmt.run(
+        item.id,
+        item.name,
+        item.price,
+        item.originalPrice ?? null,
+        item.image,
+        item.supplierName,
+        item.trackingUrl,
+        item.category,
+        item.shortDescription || '',
+        item.isFeaturedOnHome !== false ? 1 : 0,
+        item.isActive !== false ? 1 : 0,
+        item.createdAt || now,
+        item.updatedAt || now
+      );
+    }
+    db.prepare(
+      'INSERT INTO store_settings (key, value_json) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json'
+    ).run('affiliate_products_seeded', JSON.stringify(true));
+  }
 }
 
 seedDatabaseIfEmpty();
 
+function rowToAffiliateProduct(row: Record<string, unknown>): AffiliateProduct {
+  return {
+    id: String(row.id || ''),
+    name: String(row.name || ''),
+    price: Number(row.price || 0),
+    originalPrice: row.original_price != null ? Number(row.original_price) : undefined,
+    image: String(row.image || ''),
+    supplierName: String(row.supplier_name || ''),
+    trackingUrl: String(row.tracking_url || ''),
+    category: String(row.category || 'Herbal Remedies'),
+    shortDescription: row.short_description ? String(row.short_description) : undefined,
+    isFeaturedOnHome: Boolean(row.is_featured_on_home),
+    isActive: row.is_active !== 0,
+    createdAt: row.created_at ? String(row.created_at) : undefined,
+    updatedAt: row.updated_at ? String(row.updated_at) : undefined,
+  };
+}
+
+function listAffiliateProducts(includeInactive = false): AffiliateProduct[] {
+  const sql = includeInactive
+    ? 'SELECT * FROM affiliate_products ORDER BY created_at DESC'
+    : 'SELECT * FROM affiliate_products WHERE is_active = 1 ORDER BY created_at DESC';
+  const rows = db.prepare(sql).all() as Record<string, unknown>[];
+  return rows.map(rowToAffiliateProduct);
+}
+
+function sanitizeTrackingExternalUrl(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return null;
+    if (parsed.username || parsed.password) return null;
+    return parsed.href;
+  } catch {
+    return null;
+  }
+}
+
 function isValidUrlOrLocalPath(val: unknown): boolean {
   if (typeof val !== 'string' || !val.trim()) return false;
   const trimmed = val.trim();
-  if (trimmed.startsWith('/')) return true;
+  if (trimmed.startsWith('/') && !trimmed.startsWith('//')) return true;
+  if (/^data:image\/(png|jpeg|jpg|webp|gif);base64,/i.test(trimmed)) return true;
   try {
     const parsed = new URL(trimmed);
     return parsed.protocol === 'http:' || parsed.protocol === 'https:';
@@ -776,6 +867,9 @@ function getStoreConfig(): StoreConfig {
     dealMediaItems: Array.isArray(parsed.dealMediaItems)
       ? parsed.dealMediaItems
       : DEFAULT_DEAL_MEDIA_ITEMS,
+    affiliateProducts: Array.isArray(parsed.affiliateProducts)
+      ? parsed.affiliateProducts
+      : listAffiliateProducts(false),
     updatedAt: parsed.updatedAt,
   };
 }
@@ -1282,7 +1376,13 @@ async function startServer() {
 
   const orderStreamClients = new Set<Response>();
   const broadcastOrderEvent = (
-    eventName: 'order:created' | 'order:updated' | 'product:updated' | 'product:deleted' | 'review:created',
+    eventName:
+      | 'order:created'
+      | 'order:updated'
+      | 'product:updated'
+      | 'product:deleted'
+      | 'review:created'
+      | 'affiliate:updated',
     payload: Record<string, unknown>
   ) => {
     const serialized = `event: ${eventName}\ndata: ${JSON.stringify(payload)}\n\n`;
@@ -1517,6 +1617,202 @@ async function startServer() {
 
   app.get('/api/settings', (_req: Request, res: Response) => {
     return res.json({ settings: getStoreConfig() });
+  });
+
+  /* --------------------------- AFFILIATE PRODUCTS ROUTES ------------------ */
+  const syncAffiliateListIntoStoreConfig = () => {
+    const currentCfg = getStoreConfig();
+    const activeAffiliateList = listAffiliateProducts(false);
+    const nextCfg: StoreConfig = {
+      ...currentCfg,
+      affiliateProducts: activeAffiliateList,
+      updatedAt: new Date().toISOString(),
+    };
+    db.prepare(
+      'INSERT INTO store_settings (key, value_json) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json'
+    ).run('store_config', JSON.stringify(nextCfg));
+    return activeAffiliateList;
+  };
+
+  app.get('/api/affiliate-products', (req: Request, res: Response) => {
+    const includeInactive = req.query.includeInactive === '1' || req.query.includeInactive === 'true';
+    return res.json({
+      ok: true,
+      affiliateProducts: listAffiliateProducts(includeInactive),
+    });
+  });
+
+  app.post('/api/affiliate-products', requireAdminStrict, (req: Request, res: Response) => {
+    const body = (req.body || {}) as Partial<AffiliateProduct>;
+    const name = typeof body.name === 'string' ? body.name.trim() : '';
+    const supplierName = typeof body.supplierName === 'string' ? body.supplierName.trim() : '';
+    const category = typeof body.category === 'string' && body.category.trim() ? body.category.trim() : 'Herbal Remedies';
+    const price = Number(body.price);
+    const originalPrice =
+      body.originalPrice != null && String(body.originalPrice).trim() !== ''
+        ? Number(body.originalPrice)
+        : undefined;
+    const trackingUrl = sanitizeTrackingExternalUrl(body.trackingUrl);
+    const image =
+      typeof body.image === 'string' && body.image.trim()
+        ? body.image.trim()
+        : '/src/assets/images/best_pure_shilajit_1798115738409.jpg';
+
+    if (!name || !supplierName || !Number.isFinite(price) || price < 0) {
+      return res.status(400).json({
+        error: 'Product name, supplier name, and a valid price are required.',
+      });
+    }
+    if (!trackingUrl) {
+      return res.status(400).json({
+        error: 'Please enter a valid affiliate tracking URL starting with https:// or http://.',
+      });
+    }
+    if (!isValidUrlOrLocalPath(image)) {
+      return res.status(400).json({ error: 'Please provide a valid product image URL or upload.' });
+    }
+
+    const now = new Date().toISOString();
+    const id =
+      typeof body.id === 'string' && body.id.trim()
+        ? body.id.trim()
+        : `aff-${crypto.randomUUID().slice(0, 8)}`;
+
+    db.prepare(
+      `INSERT INTO affiliate_products
+       (id, name, price, original_price, image, supplier_name, tracking_url, category, short_description, is_featured_on_home, is_active, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ).run(
+      id,
+      name,
+      price,
+      originalPrice != null && Number.isFinite(originalPrice) && originalPrice > price ? originalPrice : null,
+      image,
+      supplierName,
+      trackingUrl,
+      category,
+      typeof body.shortDescription === 'string' ? body.shortDescription.trim() : '',
+      body.isFeaturedOnHome !== false ? 1 : 0,
+      body.isActive !== false ? 1 : 0,
+      now,
+      now
+    );
+    db.prepare(
+      'INSERT INTO store_settings (key, value_json) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json'
+    ).run('affiliate_products_seeded', JSON.stringify(true));
+
+    const createdRow = db.prepare('SELECT * FROM affiliate_products WHERE id = ?').get(id) as Record<
+      string,
+      unknown
+    >;
+    const created = rowToAffiliateProduct(createdRow);
+    const activeList = syncAffiliateListIntoStoreConfig();
+    broadcastOrderEvent('affiliate:updated', { affiliateProducts: activeList });
+    return res.status(201).json({
+      ok: true,
+      affiliateProduct: created,
+      affiliateProducts: listAffiliateProducts(true),
+    });
+  });
+
+  app.put('/api/affiliate-products/:id', requireAdminStrict, (req: Request, res: Response) => {
+    const id = String(req.params.id || '').trim();
+    const existingRow = db.prepare('SELECT * FROM affiliate_products WHERE id = ?').get(id) as
+      | Record<string, unknown>
+      | undefined;
+    if (!existingRow) {
+      return res.status(404).json({ error: 'Affiliate product not found.' });
+    }
+    const prev = rowToAffiliateProduct(existingRow);
+    const body = (req.body || {}) as Partial<AffiliateProduct>;
+
+    const name = typeof body.name === 'string' ? body.name.trim() : prev.name;
+    const supplierName =
+      typeof body.supplierName === 'string' ? body.supplierName.trim() : prev.supplierName;
+    const category =
+      typeof body.category === 'string' && body.category.trim() ? body.category.trim() : prev.category;
+    const price = body.price != null ? Number(body.price) : prev.price;
+    const originalPrice =
+      body.originalPrice === undefined
+        ? prev.originalPrice
+        : body.originalPrice != null && String(body.originalPrice).trim() !== ''
+        ? Number(body.originalPrice)
+        : undefined;
+    const trackingUrl =
+      body.trackingUrl !== undefined
+        ? sanitizeTrackingExternalUrl(body.trackingUrl)
+        : prev.trackingUrl;
+    const image =
+      typeof body.image === 'string' && body.image.trim() ? body.image.trim() : prev.image;
+
+    if (!name || !supplierName || !Number.isFinite(price) || price < 0) {
+      return res.status(400).json({
+        error: 'Product name, supplier name, and a valid price are required.',
+      });
+    }
+    if (!trackingUrl) {
+      return res.status(400).json({
+        error: 'Please enter a valid affiliate tracking URL starting with https:// or http://.',
+      });
+    }
+    if (!isValidUrlOrLocalPath(image)) {
+      return res.status(400).json({ error: 'Please provide a valid product image URL or upload.' });
+    }
+
+    const now = new Date().toISOString();
+    db.prepare(
+      `UPDATE affiliate_products
+       SET name = ?, price = ?, original_price = ?, image = ?, supplier_name = ?, tracking_url = ?, category = ?, short_description = ?, is_featured_on_home = ?, is_active = ?, updated_at = ?
+       WHERE id = ?`
+    ).run(
+      name,
+      price,
+      originalPrice != null && Number.isFinite(originalPrice) && originalPrice > price ? originalPrice : null,
+      image,
+      supplierName,
+      trackingUrl,
+      category,
+      typeof body.shortDescription === 'string'
+        ? body.shortDescription.trim()
+        : prev.shortDescription || '',
+      body.isFeaturedOnHome !== undefined ? (body.isFeaturedOnHome ? 1 : 0) : prev.isFeaturedOnHome ? 1 : 0,
+      body.isActive !== undefined ? (body.isActive ? 1 : 0) : prev.isActive !== false ? 1 : 0,
+      now,
+      id
+    );
+
+    const updatedRow = db.prepare('SELECT * FROM affiliate_products WHERE id = ?').get(id) as Record<
+      string,
+      unknown
+    >;
+    const updated = rowToAffiliateProduct(updatedRow);
+    const activeList = syncAffiliateListIntoStoreConfig();
+    broadcastOrderEvent('affiliate:updated', { affiliateProducts: activeList });
+    return res.json({
+      ok: true,
+      affiliateProduct: updated,
+      affiliateProducts: listAffiliateProducts(true),
+    });
+  });
+
+  app.delete('/api/affiliate-products/:id', requireAdminStrict, (req: Request, res: Response) => {
+    const id = String(req.params.id || '').trim();
+    const existingRow = db.prepare('SELECT id FROM affiliate_products WHERE id = ?').get(id) as
+      | { id: string }
+      | undefined;
+    if (!existingRow) {
+      return res.status(404).json({ error: 'Affiliate product not found.' });
+    }
+    db.prepare('DELETE FROM affiliate_products WHERE id = ?').run(id);
+    db.prepare(
+      'INSERT INTO store_settings (key, value_json) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json'
+    ).run('affiliate_products_seeded', JSON.stringify(true));
+    const activeList = syncAffiliateListIntoStoreConfig();
+    broadcastOrderEvent('affiliate:updated', { affiliateProducts: activeList });
+    return res.json({
+      ok: true,
+      affiliateProducts: listAffiliateProducts(true),
+    });
   });
 
   const normReviewProdId = (id: string) => id.trim().toLowerCase().replace(/^wc-/, '');
@@ -2359,6 +2655,9 @@ async function startServer() {
       dealMediaItems: Array.isArray(incoming.dealMediaItems)
         ? incoming.dealMediaItems
         : current.dealMediaItems || DEFAULT_DEAL_MEDIA_ITEMS,
+      affiliateProducts: Array.isArray(incoming.affiliateProducts)
+        ? incoming.affiliateProducts
+        : current.affiliateProducts || listAffiliateProducts(false),
       updatedAt: incoming.updatedAt || new Date().toISOString(),
     };
     db.prepare(
