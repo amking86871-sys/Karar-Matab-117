@@ -983,12 +983,24 @@ function listAffiliateProducts(
 
 function sanitizeTrackingExternalUrl(raw: unknown): string | null {
   if (typeof raw !== 'string') return null;
-  const trimmed = raw.trim();
+  let trimmed = raw.trim();
   if (!trimmed) return null;
+  if (/^(javascript|data|vbscript|file|blob|mailto|tel):/i.test(trimmed)) return null;
+  if (!/^https?:\/\//i.test(trimmed)) {
+    if (trimmed.startsWith('//')) {
+      trimmed = `https:${trimmed}`;
+    } else if (/^[a-z0-9-]+(\.[a-z0-9-]+)+([/?#:].*)?$/i.test(trimmed)) {
+      trimmed = `https://${trimmed}`;
+    } else {
+      return null;
+    }
+  }
   try {
     const parsed = new URL(trimmed);
     if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return null;
     if (parsed.username || parsed.password) return null;
+    const host = parsed.hostname.trim().toLowerCase();
+    if (!host || host === 'localhost' || !host.includes('.')) return null;
     return parsed.href;
   } catch {
     return null;
@@ -999,12 +1011,148 @@ function isValidUrlOrLocalPath(val: unknown): boolean {
   if (typeof val !== 'string' || !val.trim()) return false;
   const trimmed = val.trim();
   if (trimmed.startsWith('/') && !trimmed.startsWith('//')) return true;
-  if (/^data:image\/(png|jpeg|jpg|webp|gif);base64,/i.test(trimmed)) return true;
+  if (/^data:image\/(png|jpeg|jpg|webp|gif|avif);base64,/i.test(trimmed)) return true;
+  return Boolean(sanitizeTrackingExternalUrl(trimmed));
+}
+
+function normalizeImageValue(val: unknown): string {
+  if (typeof val !== 'string') return '';
+  const trimmed = val.trim();
+  if (!trimmed) return '';
+  if (trimmed.startsWith('/') && !trimmed.startsWith('//')) return trimmed;
+  if (/^data:image\/(png|jpeg|jpg|webp|gif|avif);base64,/i.test(trimmed)) return trimmed;
+  return sanitizeTrackingExternalUrl(trimmed) || '';
+}
+
+function getDeletedAffiliateIds(): string[] {
+  const row = db
+    .prepare('SELECT value_json FROM store_settings WHERE key = ?')
+    .get('deleted_affiliate_ids') as { value_json: string } | undefined;
+  const parsed = safeJsonParse<unknown>(row?.value_json, []);
+  return Array.isArray(parsed) ? parsed.filter((id): id is string => typeof id === 'string' && Boolean(id.trim())) : [];
+}
+
+function saveDeletedAffiliateIds(ids: string[]) {
+  const unique = Array.from(new Set(ids.filter(Boolean))).slice(-500);
+  db.prepare(
+    'INSERT INTO store_settings (key, value_json) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json'
+  ).run('deleted_affiliate_ids', JSON.stringify(unique));
+}
+
+let lastSupaAffSyncMs = 0;
+async function syncCustomAffiliateProductsFromSupabase(force = false): Promise<void> {
+  const nowMs = Date.now();
+  if (!force && nowMs - lastSupaAffSyncMs < 15_000) return;
+  lastSupaAffSyncMs = nowMs;
+
+  const supaUrl = (
+    process.env.SUPABASE_URL ||
+    process.env.NEXT_PUBLIC_SUPABASE_URL ||
+    process.env.VITE_SUPABASE_URL ||
+    ''
+  )
+    .trim()
+    .replace(/\/+$/, '');
+  const supaKey = (
+    process.env.SUPABASE_SERVICE_ROLE_KEY ||
+    process.env.SUPABASE_PUBLISHABLE_KEY ||
+    process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY ||
+    process.env.VITE_SUPABASE_PUBLISHABLE_KEY ||
+    process.env.SUPABASE_ANON_KEY ||
+    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ||
+    process.env.VITE_SUPABASE_ANON_KEY ||
+    ''
+  ).trim();
+  if (!supaUrl || !supaKey) return;
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 3000);
   try {
-    const parsed = new URL(trimmed);
-    return parsed.protocol === 'http:' || parsed.protocol === 'https:';
+    const resp = await fetch(
+      `${supaUrl}/rest/v1/site_settings?key=eq.store_config&select=value,updated_at`,
+      {
+        headers: {
+          apikey: supaKey,
+          Authorization: `Bearer ${supaKey}`,
+          Accept: 'application/json',
+        },
+        signal: controller.signal,
+      }
+    );
+    if (!resp.ok) return;
+    const rows = (await resp.json()) as Array<{
+      value?: { affiliateProducts?: AffiliateProduct[]; deletedAffiliateIds?: string[] };
+    }>;
+    const cfg = rows[0]?.value;
+    if (!cfg || !Array.isArray(cfg.affiliateProducts)) return;
+
+    const deletedSet = new Set(getDeletedAffiliateIds());
+    if (Array.isArray(cfg.deletedAffiliateIds)) {
+      for (const delId of cfg.deletedAffiliateIds) {
+        if (typeof delId === 'string' && delId.trim()) deletedSet.add(delId.trim());
+      }
+    }
+
+    const existsStmt = db.prepare('SELECT id FROM affiliate_products WHERE id = ?');
+    const insertStmt = db.prepare(
+      `INSERT INTO affiliate_products
+       (id, name, description, price, original_price, currency, country, image, supplier_name, tracking_url, category, short_description, is_demo, is_featured_on_home, is_active, clicks_count, last_clicked_at, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    );
+
+    for (const raw of cfg.affiliateProducts) {
+      if (!raw || typeof raw.id !== 'string') continue;
+      const id = raw.id.trim();
+      if (!id || id.startsWith('demo-aff-') || deletedSet.has(id)) continue;
+      if (existsStmt.get(id)) continue;
+
+      const name = typeof raw.name === 'string' ? raw.name.trim() : '';
+      const supplierName = typeof raw.supplierName === 'string' ? raw.supplierName.trim() : '';
+      const price = Number(raw.price);
+      if (!name || !supplierName || !Number.isFinite(price) || price < 0) continue;
+
+      const safeTrack = raw.trackingUrl ? sanitizeTrackingExternalUrl(raw.trackingUrl) || '' : '';
+      const safeImg =
+        normalizeImageValue(raw.image) || '/src/assets/images/best_pure_shilajit_1798115738409.jpg';
+      const desc = typeof raw.description === 'string'
+        ? raw.description.trim()
+        : typeof raw.shortDescription === 'string'
+        ? raw.shortDescription.trim()
+        : '';
+      const origPrice =
+        raw.originalPrice != null && Number.isFinite(Number(raw.originalPrice)) && Number(raw.originalPrice) > price
+          ? Number(raw.originalPrice)
+          : null;
+      const createdAt = raw.createdAt || new Date().toISOString();
+      const updatedAt = raw.updatedAt || createdAt;
+      const isDemo = safeTrack ? Boolean(raw.isDemo) : true;
+
+      insertStmt.run(
+        id,
+        name,
+        desc,
+        price,
+        origPrice,
+        String(raw.currency || 'PKR').trim().toUpperCase().slice(0, 6) || 'PKR',
+        String(raw.country || 'Pakistan').trim() || 'Pakistan',
+        safeImg,
+        supplierName,
+        safeTrack,
+        String(raw.category || 'Health & Wellness').trim() || 'Health & Wellness',
+        desc,
+        isDemo ? 1 : 0,
+        raw.isFeaturedOnHome !== false ? 1 : 0,
+        raw.isActive !== false ? 1 : 0,
+        Number(raw.clickCount || 0),
+        raw.lastClickedAt ? String(raw.lastClickedAt) : '',
+        createdAt,
+        updatedAt
+      );
+    }
   } catch {
-    return false;
+    // Non-fatal Supabase sync error
+  } finally {
+    clearTimeout(timer);
   }
 }
 
@@ -1817,7 +1965,8 @@ async function startServer() {
     return activeAffiliateList;
   };
 
-  app.get('/api/affiliate-products', (req: Request, res: Response) => {
+  app.get('/api/affiliate-products', async (req: Request, res: Response) => {
+    await syncCustomAffiliateProductsFromSupabase();
     const includeInactive = req.query.includeInactive === '1' || req.query.includeInactive === 'true';
     const country = typeof req.query.country === 'string' ? req.query.country.trim() : undefined;
     const currency = typeof req.query.currency === 'string' ? req.query.currency.trim() : undefined;
@@ -1825,6 +1974,7 @@ async function startServer() {
     return res.json({
       ok: true,
       affiliateProducts: listAffiliateProducts(includeInactive, { country, currency, category }),
+      deletedAffiliateIds: getDeletedAffiliateIds(),
     });
   });
 
@@ -1856,10 +2006,11 @@ async function startServer() {
     const rawTrackingUrl = typeof body.trackingUrl === 'string' ? body.trackingUrl.trim() : '';
     const trackingUrl = rawTrackingUrl ? sanitizeTrackingExternalUrl(rawTrackingUrl) : '';
     const isDemo = trackingUrl ? body.isDemo === true : true;
-    const image =
+    const rawImage =
       typeof body.image === 'string' && body.image.trim()
         ? body.image.trim()
         : '/src/assets/images/best_pure_shilajit_1798115738409.jpg';
+    const image = normalizeImageValue(rawImage);
 
     if (!name || !supplierName || !Number.isFinite(price) || price < 0) {
       return res.status(400).json({
@@ -1868,15 +2019,15 @@ async function startServer() {
     }
     if (rawTrackingUrl && !trackingUrl) {
       return res.status(400).json({
-        error: 'Please enter a valid affiliate tracking URL starting with https:// or http://.',
+        error: 'Please enter a valid affiliate tracking URL (e.g. https://www.daraz.pk/...).',
       });
     }
     if (!rawTrackingUrl && body.isDemo === false) {
       return res.status(400).json({
-        error: 'A genuine affiliate tracking URL starting with https:// or http:// is required for live products.',
+        error: 'A genuine affiliate tracking URL is required for live products.',
       });
     }
-    if (!isValidUrlOrLocalPath(image)) {
+    if (!image) {
       return res.status(400).json({ error: 'Please provide a valid product image URL or upload.' });
     }
 
@@ -1910,6 +2061,10 @@ async function startServer() {
       now
     );
 
+    const prevDeleted = getDeletedAffiliateIds();
+    if (prevDeleted.includes(id)) {
+      saveDeletedAffiliateIds(prevDeleted.filter((delId) => delId !== id));
+    }
     const createdRow = db.prepare('SELECT * FROM affiliate_products WHERE id = ?').get(id) as Record<
       string,
       unknown
@@ -1921,6 +2076,7 @@ async function startServer() {
       ok: true,
       affiliateProduct: created,
       affiliateProducts: listAffiliateProducts(true),
+      deletedAffiliateIds: getDeletedAffiliateIds(),
     });
   });
 
@@ -1969,8 +2125,9 @@ async function startServer() {
       : body.isDemo !== undefined
       ? Boolean(body.isDemo)
       : true;
-    const image =
+    const rawImage =
       typeof body.image === 'string' && body.image.trim() ? body.image.trim() : prev.image;
+    const image = normalizeImageValue(rawImage);
 
     if (!name || !supplierName || !Number.isFinite(price) || price < 0) {
       return res.status(400).json({
@@ -1979,15 +2136,15 @@ async function startServer() {
     }
     if (rawTrackingUrl && !trackingUrl) {
       return res.status(400).json({
-        error: 'Please enter a valid affiliate tracking URL starting with https:// or http://.',
+        error: 'Please enter a valid affiliate tracking URL (e.g. https://www.daraz.pk/...).',
       });
     }
     if (!rawTrackingUrl && body.isDemo === false) {
       return res.status(400).json({
-        error: 'A genuine affiliate tracking URL starting with https:// or http:// is required for live products.',
+        error: 'A genuine affiliate tracking URL is required for live products.',
       });
     }
-    if (!isValidUrlOrLocalPath(image)) {
+    if (!image) {
       return res.status(400).json({ error: 'Please provide a valid product image URL or upload.' });
     }
 
@@ -2038,11 +2195,14 @@ async function startServer() {
       return res.status(404).json({ error: 'Affiliate product not found.' });
     }
     db.prepare('DELETE FROM affiliate_products WHERE id = ?').run(id);
+    const nextDeleted = Array.from(new Set([...getDeletedAffiliateIds(), id]));
+    saveDeletedAffiliateIds(nextDeleted);
     const activeList = syncAffiliateListIntoStoreConfig();
     broadcastOrderEvent('affiliate:updated', { affiliateProducts: activeList });
     return res.json({
       ok: true,
       affiliateProducts: listAffiliateProducts(true),
+      deletedAffiliateIds: nextDeleted,
     });
   });
 

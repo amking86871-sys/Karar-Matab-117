@@ -95,6 +95,7 @@ import {
   updateOrderStatus,
   uploadProductImage,
 } from '../lib/supabaseService';
+import { normalizeImageUrlInput } from '../lib/storefrontSanitize';
 
 const FEMALE_VOICE_HINT_RE =
   /\b(female|woman|girl|aria|jenny|ava|emma|michelle|ana|zira|hazel|susan|libby|sonia|natasha|clara|neerja|swara|heera|kalpana|samantha|victoria|karen|tessa|moira|fiona|serena|kate|allison|veena|nicky|kathy|shelley|sandy|flo|grandma)\b|google uk english female|(^|[-_])(sfg|iob|tpf|gba|gbc|ena|enc|aua|auc)([-_]|$)/i;
@@ -726,6 +727,10 @@ export function AdminDashboardPage({
       return;
     }
 
+    const normalizedImage =
+      normalizeImageUrlInput(editingProduct.image?.trim() || '') ||
+      '/src/assets/images/best_pure_shilajit_1798115738409.jpg';
+
     const fullProd: Product = {
       id: editingProduct.id || `km-${Date.now()}`,
       name: editingProduct.name.trim(),
@@ -744,11 +749,11 @@ export function AdminDashboardPage({
       rating: editingProduct.rating ?? 4.8,
       reviewCount: editingProduct.reviewCount ?? 0,
       badge: editingProduct.badge?.trim() || undefined,
-      image: editingProduct.image?.trim() || '/src/assets/images/best_pure_shilajit_1798115738409.jpg',
+      image: normalizedImage,
       gallery:
         editingProduct.gallery && editingProduct.gallery.length > 0
-          ? editingProduct.gallery
-          : [editingProduct.image?.trim() || '/src/assets/images/best_pure_shilajit_1798115738409.jpg'],
+          ? editingProduct.gallery.map((g) => normalizeImageUrlInput(g) || g)
+          : [normalizedImage],
       shortDescription: editingProduct.shortDescription,
       description: editingProduct.description?.trim() || editingProduct.name.trim(),
       specifications: editingProduct.specifications || [],
@@ -908,6 +913,18 @@ export function AdminDashboardPage({
           } else {
             onNotify(isExisting ? 'Product updated!' : 'New product saved!');
           }
+          return;
+        }
+        if (
+          localRes.status === 400 ||
+          localRes.status === 401 ||
+          localRes.status === 403 ||
+          localRes.status === 413
+        ) {
+          const errBody = (await localRes.json().catch(() => ({}))) as { error?: string };
+          const errMsg = errBody.error || `Failed to save product (HTTP ${localRes.status}).`;
+          setAdminErrorBanner(errMsg);
+          onNotify(errMsg);
           return;
         }
       } catch {
@@ -1449,6 +1466,21 @@ export function AdminDashboardPage({
 
     setUploadingDealMedia(target);
     try {
+      // For image files, prefer Supabase Storage first so URLs resolve across shared links & devices
+      if (!isVideoFile) {
+        const supaImg = await uploadProductImage(file);
+        if (supaImg.ok && supaImg.data?.url && /^https?:\/\//i.test(supaImg.data.url)) {
+          setEditingDealMedia((prev) => ({
+            ...(prev || { mediaType: 'image', isVisible: true }),
+            ...(target === 'poster'
+              ? { posterUrl: supaImg.data!.url }
+              : { mediaUrl: supaImg.data!.url, mediaType: 'image' }),
+          }));
+          onNotify(target === 'poster' ? 'Video thumbnail uploaded!' : 'Image uploaded & synced!');
+          return;
+        }
+      }
+
       const res = await fetch('/api/admin/upload-media', {
         method: 'POST',
         headers: {

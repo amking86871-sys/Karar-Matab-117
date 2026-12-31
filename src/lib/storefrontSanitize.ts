@@ -132,10 +132,33 @@ export function validateReviewInput(authorName: string, comment: string): string
   return null;
 }
 
+function hasValidHostname(hostname: string): boolean {
+  const host = hostname.trim().toLowerCase();
+  if (!host) return false;
+  if (host === 'localhost') return false;
+  if (host.includes(' ') || host.includes('\\')) return false;
+  // Require at least one dot for domain/IPv4 style hosts
+  return /^[a-z0-9.-]+\.[a-z]{2,}$/i.test(host) || /^(\d{1,3}\.){3}\d{1,3}$/.test(host);
+}
+
 export function sanitizeExternalTrackingUrl(raw: unknown): string | null {
   if (typeof raw !== 'string') return null;
-  const trimmed = raw.trim();
+  let trimmed = raw.trim();
   if (!trimmed) return null;
+  // Block dangerous schemes explicitly
+  if (/^(javascript|data|vbscript|file|blob|mailto|tel):/i.test(trimmed)) {
+    return null;
+  }
+  // Auto-prepend https:// when admin pastes a bare domain/path like www.daraz.pk/... or daraz.pk/...
+  if (!/^https?:\/\//i.test(trimmed)) {
+    if (trimmed.startsWith('//')) {
+      trimmed = `https:${trimmed}`;
+    } else if (/^[a-z0-9-]+(\.[a-z0-9-]+)+([/?#:].*)?$/i.test(trimmed)) {
+      trimmed = `https://${trimmed}`;
+    } else {
+      return null;
+    }
+  }
   try {
     const parsed = new URL(trimmed);
     if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
@@ -144,9 +167,61 @@ export function sanitizeExternalTrackingUrl(raw: unknown): string | null {
     if (parsed.username || parsed.password) {
       return null;
     }
+    if (!hasValidHostname(parsed.hostname)) {
+      return null;
+    }
     return parsed.href;
   } catch {
     return null;
   }
 }
 
+export function normalizeImageUrlInput(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  if (trimmed.startsWith('/') && !trimmed.startsWith('//')) return trimmed;
+  if (/^data:image\/(png|jpeg|jpg|webp|gif|avif);base64,/i.test(trimmed)) return trimmed;
+  const normalized = sanitizeExternalTrackingUrl(trimmed);
+  return normalized || trimmed;
+}
+
+export function mergeAffiliateProductLists<
+  T extends { id: string; isActive?: boolean; updatedAt?: string; createdAt?: string }
+>(primary: T[], secondary: T[], deletedIds?: Iterable<string>): T[] {
+  const deletedSet = new Set<string>(deletedIds || []);
+  const byId = new Map<string, T>();
+
+  const scoreTime = (item: T): number => {
+    const raw = item.updatedAt || item.createdAt || '';
+    const ms = raw ? Date.parse(raw) : NaN;
+    return Number.isFinite(ms) ? ms : 0;
+  };
+
+  const upsert = (item: T, preferExisting: boolean) => {
+    if (!item || typeof item.id !== 'string' || !item.id.trim()) return;
+    if (deletedSet.has(item.id)) return;
+    const existing = byId.get(item.id);
+    if (!existing) {
+      byId.set(item.id, item);
+      return;
+    }
+    const existingMs = scoreTime(existing);
+    const nextMs = scoreTime(item);
+    if (nextMs > existingMs) {
+      byId.set(item.id, item);
+    } else if (nextMs === existingMs && !preferExisting) {
+      byId.set(item.id, item);
+    }
+  };
+
+  for (const item of primary) upsert(item, true);
+  for (const item of secondary) upsert(item, true);
+
+  return Array.from(byId.values()).sort((a, b) => {
+    const aCustom = !a.id.startsWith('demo-aff-') ? 1 : 0;
+    const bCustom = !b.id.startsWith('demo-aff-') ? 1 : 0;
+    if (aCustom !== bCustom) return bCustom - aCustom;
+    return scoreTime(b) - scoreTime(a);
+  });
+}

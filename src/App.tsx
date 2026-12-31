@@ -205,6 +205,7 @@ import {
 } from './lib/supabaseService';
 import {
   DEFAULT_CLEAN_MARQUEE_UR,
+  mergeAffiliateProductLists,
   sanitizeMarqueeText,
   sanitizePublicReviews,
 } from './lib/storefrontSanitize';
@@ -1032,9 +1033,20 @@ export default function App() {
           dealMediaItems: Array.isArray(c.dealMediaItems)
             ? c.dealMediaItems
             : prev.dealMediaItems || DEFAULT_DEAL_MEDIA_ITEMS,
-          affiliateProducts: Array.isArray(c.affiliateProducts)
-            ? c.affiliateProducts
-            : prev.affiliateProducts || DEFAULT_AFFILIATE_PRODUCTS,
+          affiliateProducts:
+            Array.isArray(c.affiliateProducts) && c.affiliateProducts.length > 0
+              ? mergeAffiliateProductLists(
+                  c.affiliateProducts,
+                  prev.affiliateProducts && prev.affiliateProducts.length > 0
+                    ? prev.affiliateProducts
+                    : DEFAULT_AFFILIATE_PRODUCTS,
+                  Array.isArray((c as StoreConfig & { deletedAffiliateIds?: string[] }).deletedAffiliateIds)
+                    ? (c as StoreConfig & { deletedAffiliateIds?: string[] }).deletedAffiliateIds
+                    : undefined
+                )
+              : prev.affiliateProducts && prev.affiliateProducts.length > 0
+              ? prev.affiliateProducts
+              : DEFAULT_AFFILIATE_PRODUCTS,
         }));
       }
     } catch {
@@ -1043,32 +1055,55 @@ export default function App() {
   }, []);
 
   const refreshAffiliateProducts = useCallback(async () => {
-    try {
-      const res = await fetch('/api/affiliate-products?includeInactive=1', { cache: 'no-store' });
-      if (res.ok) {
-        const data = (await res.json()) as {
-          ok?: boolean;
-          affiliateProducts?: AffiliateProduct[];
-        };
-        if (Array.isArray(data.affiliateProducts)) {
-          setAffiliateProducts(data.affiliateProducts);
-          setStoreConfig((prev) => ({
-            ...prev,
-            affiliateProducts: data.affiliateProducts,
-          }));
-          return;
-        }
+    let apiList: AffiliateProduct[] | null = null;
+    let supaList: AffiliateProduct[] | null = null;
+    let deletedIds: string[] = [];
+
+    const [apiRes, supaCfg] = await Promise.all([
+      fetch('/api/affiliate-products?includeInactive=1', { cache: 'no-store' })
+        .then(async (res) => {
+          if (!res.ok) return null;
+          const data = (await res.json()) as {
+            ok?: boolean;
+            affiliateProducts?: AffiliateProduct[];
+            deletedAffiliateIds?: string[];
+          };
+          return data;
+        })
+        .catch(() => null),
+      fetchSupabaseSettings().catch(() => null),
+    ]);
+
+    if (apiRes && Array.isArray(apiRes.affiliateProducts)) {
+      apiList = apiRes.affiliateProducts;
+      if (Array.isArray(apiRes.deletedAffiliateIds)) {
+        deletedIds.push(...apiRes.deletedAffiliateIds);
       }
-    } catch {
-      // Fall back to synced store config below
     }
-    try {
-      const supaCfg = await fetchSupabaseSettings();
-      if (supaCfg && Array.isArray(supaCfg.affiliateProducts)) {
-        setAffiliateProducts(supaCfg.affiliateProducts);
+    if (supaCfg && Array.isArray(supaCfg.affiliateProducts)) {
+      supaList = supaCfg.affiliateProducts;
+      const supaDeleted = (supaCfg as StoreConfig & { deletedAffiliateIds?: string[] }).deletedAffiliateIds;
+      if (Array.isArray(supaDeleted)) {
+        deletedIds.push(...supaDeleted);
       }
-    } catch {
-      // Keep current affiliate products
+    }
+
+    const combinedPrimary = mergeAffiliateProductLists(
+      supaList || [],
+      apiList || [],
+      deletedIds
+    );
+    const finalMerged =
+      combinedPrimary.length > 0
+        ? mergeAffiliateProductLists(combinedPrimary, DEFAULT_AFFILIATE_PRODUCTS, deletedIds)
+        : DEFAULT_AFFILIATE_PRODUCTS;
+
+    if (apiList !== null || supaList !== null) {
+      setAffiliateProducts(finalMerged);
+      setStoreConfig((prev) => ({
+        ...prev,
+        affiliateProducts: finalMerged,
+      }));
     }
   }, []);
 
@@ -1260,8 +1295,10 @@ export default function App() {
     const onAffiliateChanged = (ev: MessageEvent) => {
       try {
         const parsed = JSON.parse(ev.data) as { affiliateProducts?: AffiliateProduct[] };
-        if (Array.isArray(parsed?.affiliateProducts)) {
-          setAffiliateProducts(parsed.affiliateProducts);
+        if (Array.isArray(parsed?.affiliateProducts) && parsed.affiliateProducts.length > 0) {
+          setAffiliateProducts((prev) =>
+            mergeAffiliateProductLists(parsed.affiliateProducts!, prev)
+          );
           return;
         }
       } catch {

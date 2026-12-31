@@ -87,6 +87,9 @@ export function AffiliateProductCard({
   sourcePage?: 'homepage' | 'affiliate-store' | 'admin-preview';
 }) {
   const [imgFailed, setImgFailed] = useState(false);
+  useEffect(() => {
+    setImgFailed(false);
+  }, [item.image]);
   const safeTrackingUrl = sanitizeExternalTrackingUrl(item.trackingUrl);
   const isDemoItem = Boolean(item.isDemo) || !safeTrackingUrl;
   const isUr = lang === 'ur';
@@ -247,13 +250,28 @@ export function AffiliateProductsHomeSection({
     });
 
     const featured = byFilters.filter((item) => item.isFeaturedOnHome !== false);
-    const pool = featured.length > 0 ? featured : byFilters;
+    const pool = [...(featured.length > 0 ? featured : byFilters)].sort((a, b) => {
+      const aCustom = !a.id.startsWith('demo-aff-') ? 1 : 0;
+      const bCustom = !b.id.startsWith('demo-aff-') ? 1 : 0;
+      if (aCustom !== bCustom) return bCustom - aCustom;
+      const aTime = Date.parse(a.updatedAt || a.createdAt || '') || 0;
+      const bTime = Date.parse(b.updatedAt || b.createdAt || '') || 0;
+      return bTime - aTime;
+    });
 
-    // When browsing All Markets & All Categories, pick 1 diverse item per category first
+    // Always surface custom admin-uploaded products first, then fill remaining slots with 1 diverse item per category
     if (selectedMarket === 'All' && selectedCategory === 'All') {
       const picked: AffiliateProduct[] = [];
       const seenCategories = new Set<string>();
       for (const item of pool) {
+        if (!item.id.startsWith('demo-aff-')) {
+          picked.push(item);
+          seenCategories.add((item.category || '').toLowerCase());
+          if (picked.length >= 8) return picked;
+        }
+      }
+      for (const item of pool) {
+        if (picked.some((p) => p.id === item.id)) continue;
         const cat = (item.category || '').toLowerCase();
         if (!seenCategories.has(cat)) {
           seenCategories.add(cat);
@@ -574,7 +592,14 @@ export function AffiliateStorePage({
     if (sortBy === 'popular') {
       return [...list].sort((a, b) => Number(b.clickCount || 0) - Number(a.clickCount || 0));
     }
-    return list;
+    return [...list].sort((a, b) => {
+      const aCustom = !a.id.startsWith('demo-aff-') ? 1 : 0;
+      const bCustom = !b.id.startsWith('demo-aff-') ? 1 : 0;
+      if (aCustom !== bCustom) return bCustom - aCustom;
+      const aTime = Date.parse(a.updatedAt || a.createdAt || '') || 0;
+      const bTime = Date.parse(b.updatedAt || b.createdAt || '') || 0;
+      return bTime - aTime;
+    });
   }, [
     activeItems,
     searchQuery,

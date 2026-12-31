@@ -28,7 +28,11 @@ import {
   AffiliateProduct,
   formatAffiliatePrice,
 } from '../data/products';
-import { sanitizeExternalTrackingUrl } from '../lib/storefrontSanitize';
+import {
+  mergeAffiliateProductLists,
+  normalizeImageUrlInput,
+  sanitizeExternalTrackingUrl,
+} from '../lib/storefrontSanitize';
 import { uploadProductImage } from '../lib/supabaseService';
 
 interface AdminAffiliateSectionProps {
@@ -99,9 +103,16 @@ export function AdminAffiliateSection({
         const data = (await res.json()) as {
           ok?: boolean;
           affiliateProducts?: AffiliateProduct[];
+          deletedAffiliateIds?: string[];
         };
-        if (Array.isArray(data.affiliateProducts)) {
-          setItems(data.affiliateProducts);
+        if (Array.isArray(data.affiliateProducts) && data.affiliateProducts.length > 0) {
+          setItems((prev) =>
+            mergeAffiliateProductLists(
+              data.affiliateProducts!,
+              prev.length > 0 ? prev : affiliateProducts,
+              data.deletedAffiliateIds
+            )
+          );
         }
       }
     } catch {
@@ -109,7 +120,7 @@ export function AdminAffiliateSection({
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [affiliateProducts]);
 
   const loadClickReport = useCallback(async () => {
     if (!authToken) {
@@ -231,7 +242,17 @@ export function AdminAffiliateSection({
   const handleUploadImage = async (file: File) => {
     if (!file) return;
     setUploadingImg(true);
+    setFormError(null);
     try {
+      // 1. Prefer Supabase Storage first so uploaded images resolve on shared links & every device
+      const supaUpload = await uploadProductImage(file);
+      if (supaUpload.ok && supaUpload.data?.url && /^https?:\/\//i.test(supaUpload.data.url)) {
+        setEditing((prev) => ({ ...(prev || {}), image: supaUpload.data!.url }));
+        onNotify('Product image uploaded & synced across all links!');
+        return;
+      }
+
+      // 2. Try Express media upload endpoint if Supabase Storage bucket is unavailable
       const res = await fetch('/api/admin/upload-media', {
         method: 'POST',
         headers: {
@@ -249,9 +270,10 @@ export function AdminAffiliateSection({
           return;
         }
       }
-      const fallback = await uploadProductImage(file);
-      if (fallback.ok && fallback.data?.url) {
-        setEditing((prev) => ({ ...(prev || {}), image: fallback.data!.url }));
+
+      // 3. Final fallback: inline data URI from uploadProductImage
+      if (supaUpload.ok && supaUpload.data?.url) {
+        setEditing((prev) => ({ ...(prev || {}), image: supaUpload.data!.url }));
         onNotify('Product image ready!');
       } else {
         onNotify('Image upload failed. Please paste a valid image URL.');
@@ -280,10 +302,10 @@ export function AdminAffiliateSection({
       editing.originalPrice != null && String(editing.originalPrice).trim() !== ''
         ? Number(editing.originalPrice)
         : undefined;
-    const image = String(editing.image || DEFAULT_IMAGE).trim();
+    const image = normalizeImageUrlInput(String(editing.image || DEFAULT_IMAGE).trim()) || DEFAULT_IMAGE;
     const rawTrackingUrl = String(editing.trackingUrl || '').trim();
     const safeUrl = rawTrackingUrl ? sanitizeExternalTrackingUrl(rawTrackingUrl) : '';
-    const isDemoMode = safeUrl ? Boolean(editing.isDemo) : Boolean(editing.isDemo);
+    const isDemoMode = Boolean(editing.isDemo);
 
     if (!name) {
       setFormError('Please enter the affiliate product name.');
@@ -302,12 +324,12 @@ export function AdminAffiliateSection({
       return;
     }
     if (rawTrackingUrl && !safeUrl) {
-      setFormError('Please enter a valid affiliate tracking URL starting with https:// or http://.');
+      setFormError('Please enter a valid affiliate tracking URL (e.g. https://www.daraz.pk/...).');
       return;
     }
     if (!safeUrl && !isDemoMode) {
       setFormError(
-        'Please enter a genuine affiliate tracking URL starting with https:// or http://, or mark this listing as DEMO.'
+        'Please enter a genuine affiliate tracking URL (e.g. https://www.daraz.pk/...), or mark this listing as DEMO.'
       );
       return;
     }
@@ -345,31 +367,49 @@ export function AdminAffiliateSection({
         const endpoint = isExisting
           ? `/api/affiliate-products/${encodeURIComponent(payload.id)}`
           : '/api/affiliate-products';
-        const res = await fetch(endpoint, {
-          method: isExisting ? 'PUT' : 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${authToken}`,
-          },
-          body: JSON.stringify(payload),
-        });
-        const data = (await res.json().catch(() => ({}))) as {
-          ok?: boolean;
-          error?: string;
-          affiliateProducts?: AffiliateProduct[];
-        };
-        if (res.ok && data.ok && Array.isArray(data.affiliateProducts)) {
-          nextList = data.affiliateProducts;
-        } else if (res.status === 400 || res.status === 401) {
-          setFormError(data.error || `Failed to save (HTTP ${res.status}).`);
-          return;
+        try {
+          const res = await fetch(endpoint, {
+            method: isExisting ? 'PUT' : 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${authToken}`,
+            },
+            body: JSON.stringify(payload),
+          });
+          const data = (await res.json().catch(() => ({}))) as {
+            ok?: boolean;
+            error?: string;
+            affiliateProducts?: AffiliateProduct[];
+            deletedAffiliateIds?: string[];
+          };
+          if (res.ok && data.ok && Array.isArray(data.affiliateProducts)) {
+            nextList = mergeAffiliateProductLists(
+              data.affiliateProducts,
+              items.length > 0 ? items : affiliateProducts,
+              data.deletedAffiliateIds
+            );
+          } else if (
+            res.status === 400 ||
+            res.status === 401 ||
+            res.status === 403 ||
+            res.status === 413
+          ) {
+            setFormError(data.error || `Failed to save affiliate product (HTTP ${res.status}).`);
+            return;
+          } else if (res.status !== 404 && res.status !== 503 && data.error) {
+            setFormError(data.error);
+            return;
+          }
+        } catch {
+          // Fall through to Supabase settings sync when server API is unreachable
         }
       }
 
       if (!nextList) {
+        const baseList = items.length > 0 ? items : affiliateProducts;
         nextList = isExisting
-          ? items.map((item) => (item.id === payload.id ? payload : item))
-          : [payload, ...items];
+          ? mergeAffiliateProductLists([payload], baseList.filter((item) => item.id !== payload.id))
+          : mergeAffiliateProductLists([payload], baseList);
       }
 
       setItems(nextList);
@@ -408,17 +448,27 @@ export function AdminAffiliateSection({
         });
         const data = (await res.json().catch(() => ({}))) as {
           ok?: boolean;
+          error?: string;
           affiliateProducts?: AffiliateProduct[];
+          deletedAffiliateIds?: string[];
         };
         if (res.ok && data.ok && Array.isArray(data.affiliateProducts)) {
-          nextList = data.affiliateProducts;
+          nextList = mergeAffiliateProductLists(
+            data.affiliateProducts,
+            items.length > 0 ? items : affiliateProducts,
+            data.deletedAffiliateIds
+          );
+        } else if (res.status === 400 || res.status === 401 || res.status === 403 || res.status === 413) {
+          onNotify(data.error || `Update failed (HTTP ${res.status}).`);
+          return;
         }
       } catch {
         // Fallback below
       }
     }
     if (!nextList) {
-      nextList = items.map((item) => (item.id === target.id ? updated : item));
+      const baseList = items.length > 0 ? items : affiliateProducts;
+      nextList = baseList.map((item) => (item.id === target.id ? updated : item));
     }
     setItems(nextList);
     await onSyncAffiliateProducts(nextList);
@@ -435,17 +485,23 @@ export function AdminAffiliateSection({
         });
         const data = (await res.json().catch(() => ({}))) as {
           ok?: boolean;
+          error?: string;
           affiliateProducts?: AffiliateProduct[];
+          deletedAffiliateIds?: string[];
         };
         if (res.ok && data.ok && Array.isArray(data.affiliateProducts)) {
-          nextList = data.affiliateProducts;
+          nextList = data.affiliateProducts.filter((item) => item.id !== target.id);
+        } else if (res.status === 401 || res.status === 403) {
+          onNotify(data.error || 'Admin sign-in required to delete affiliate products.');
+          return;
         }
       } catch {
         // Fallback below
       }
     }
     if (!nextList) {
-      nextList = items.filter((item) => item.id !== target.id);
+      const baseList = items.length > 0 ? items : affiliateProducts;
+      nextList = baseList.filter((item) => item.id !== target.id);
     }
     setConfirmDeleteId(null);
     setItems(nextList);
@@ -775,7 +831,8 @@ export function AdminAffiliateSection({
               <div className="relative">
                 <Link2 className="w-4 h-4 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2" />
                 <input
-                  type="url"
+                  type="text"
+                  inputMode="url"
                   required={!editing.isDemo}
                   value={editing.trackingUrl || ''}
                   onChange={(e) => {
@@ -787,14 +844,20 @@ export function AdminAffiliateSection({
                       isDemo: valid ? false : prev?.isDemo,
                     }));
                   }}
-                  placeholder="Paste the exact partner/affiliate URL (https://...) to enable Buy Now"
+                  placeholder="Paste partner/affiliate URL (https://www.daraz.pk/... or daraz.pk/...)"
                   className="w-full pl-9 pr-3 py-2 text-xs sm:text-sm rounded-xl border border-gray-300 dark:border-emerald-800 bg-white dark:bg-[#0e1b14] text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#074d1b]"
                 />
               </div>
-              <p className="text-[11px] text-gray-500 dark:text-gray-400 mt-1">
+              <p className={`text-[11px] mt-1 ${
+                !editing.isDemo && sanitizeExternalTrackingUrl(editing.trackingUrl)
+                  ? 'text-[#074d1b] dark:text-emerald-300 font-semibold'
+                  : 'text-gray-500 dark:text-gray-400'
+              }`}>
                 {editing.isDemo
-                  ? 'Currently labeled DEMO with Buy Now disabled. Paste a genuine https:// tracking URL above to automatically convert this listing into a live clickable product.'
-                  : 'Buy Now opens this exact URL in a new tab with every tracking query parameter preserved and logs a click event.'}
+                  ? 'Currently labeled DEMO with Buy Now disabled. Paste a genuine tracking URL above to automatically convert this listing into a live clickable product.'
+                  : sanitizeExternalTrackingUrl(editing.trackingUrl)
+                  ? 'Live link ready — Buy Now opens this exact URL in a new tab with all tracking parameters preserved.'
+                  : 'Paste a valid partner URL (bare domains like daraz.pk/... are converted to https:// automatically).'}
               </p>
             </div>
 
