@@ -1734,7 +1734,7 @@ export function AdminDashboardPage({
 
   const handleDeleteReview = async (id: string) => {
     setAdminErrorBanner(null);
-    const res = await deleteReview(id);
+    const res = await deleteReview(id, authToken);
     if (!res.ok) {
       const msg = `Failed to delete review: ${res.error}`;
       setAdminErrorBanner(msg);
@@ -1742,8 +1742,23 @@ export function AdminDashboardPage({
       return;
     }
     setReviewsList((prev) => prev.filter((r) => r.id !== id));
+    const existingDeleted = Array.isArray(configDraft.deletedReviewIds)
+      ? configDraft.deletedReviewIds
+      : [];
+    const nextDeleted = Array.from(new Set([...existingDeleted, id]));
+    const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id);
+    if (!isUuid) {
+      await persistSectionConfig(
+        {
+          ...configDraft,
+          deletedReviewIds: nextDeleted,
+        },
+        'Customer review deleted permanently.'
+      );
+    } else {
+      onNotify('Customer review deleted.');
+    }
     await onRefreshReviews();
-    onNotify('Customer review deleted from Supabase.');
   };
 
   const handleAddAdminReview = async (e: React.FormEvent) => {

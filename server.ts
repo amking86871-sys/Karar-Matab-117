@@ -1039,6 +1039,23 @@ function saveDeletedAffiliateIds(ids: string[]) {
   ).run('deleted_affiliate_ids', JSON.stringify(unique));
 }
 
+function getDeletedReviewIds(): string[] {
+  const row = db
+    .prepare('SELECT value_json FROM store_settings WHERE key = ?')
+    .get('deleted_review_ids') as { value_json: string } | undefined;
+  const parsed = safeJsonParse<unknown>(row?.value_json, []);
+  return Array.isArray(parsed)
+    ? parsed.filter((id): id is string => typeof id === 'string' && Boolean(id.trim()))
+    : [];
+}
+
+function saveDeletedReviewIds(ids: string[]) {
+  const unique = Array.from(new Set(ids.filter(Boolean))).slice(-1000);
+  db.prepare(
+    'INSERT INTO store_settings (key, value_json) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json'
+  ).run('deleted_review_ids', JSON.stringify(unique));
+}
+
 let lastSupaAffSyncMs = 0;
 async function syncCustomAffiliateProductsFromSupabase(force = false): Promise<void> {
   const nowMs = Date.now();
@@ -1712,6 +1729,7 @@ async function startServer() {
       | 'product:updated'
       | 'product:deleted'
       | 'review:created'
+      | 'review:deleted'
       | 'affiliate:updated'
       | 'affiliate:click',
     payload: Record<string, unknown>
@@ -2475,11 +2493,13 @@ async function startServer() {
     }));
 
     const wcReviews = await fetchWooPublicReviews();
+    const deletedReviewSet = new Set(getDeletedReviewIds());
     const emailRe = /[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/;
     const seen = new Set<string>();
     const combined = [];
 
     for (const r of [...localReviews, ...wcReviews]) {
+      if (deletedReviewSet.has(r.id)) continue;
       if (r.authorName.trim().length < 2 || r.comment.trim().length < 4) continue;
       if (emailRe.test(r.authorName) || emailRe.test(r.comment)) continue;
       if (productId && normReviewProdId(r.productId) !== normReviewProdId(productId)) continue;
@@ -2490,7 +2510,7 @@ async function startServer() {
     }
 
     combined.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
-    return res.json({ ok: true, reviews: combined });
+    return res.json({ ok: true, reviews: combined, deletedReviewIds: Array.from(deletedReviewSet) });
   });
 
   app.post('/api/reviews', async (req: Request, res: Response) => {
@@ -2573,6 +2593,57 @@ async function startServer() {
 
     broadcastOrderEvent('review:created', { productId, review });
     return res.status(201).json({ ok: true, review });
+  });
+
+  app.delete('/api/reviews/:id', requireAdminStrict, async (req: Request, res: Response) => {
+    const id = String(req.params.id || '').trim();
+    if (!id) {
+      return res.status(400).json({ error: 'Review ID is required.' });
+    }
+
+    const existing = db.prepare('SELECT id, product_id FROM reviews WHERE id = ?').get(id) as
+      | { id: string; product_id: string }
+      | undefined;
+    if (existing) {
+      db.prepare('DELETE FROM reviews WHERE id = ?').run(id);
+    }
+
+    let wcDeleted = false;
+    const wcMatch = /^wc-rev-(\d+)$/i.exec(id);
+    if (wcMatch) {
+      const wcReviewId = wcMatch[1];
+      const rawUrl = (process.env.WOOCOMMERCE_URL || '').trim().replace(/\/+$/, '');
+      const wcBase =
+        rawUrl && rawUrl.startsWith('https://') && !rawUrl.includes('.vercel.app')
+          ? rawUrl
+          : 'https://illustrious-darkviolet-spoonbill-85.hostingersite.com';
+      const ck = (process.env.WOOCOMMERCE_CONSUMER_KEY || '').trim();
+      const cs = (process.env.WOOCOMMERCE_CONSUMER_SECRET || '').trim();
+      if (ck && cs) {
+        try {
+          const r = await fetch(`${wcBase}/wp-json/wc/v3/products/reviews/${wcReviewId}?force=true`, {
+            method: 'DELETE',
+            headers: {
+              Authorization: `Basic ${Buffer.from(`${ck}:${cs}`).toString('base64')}`,
+              Accept: 'application/json',
+            },
+          });
+          wcDeleted = r.ok;
+        } catch {
+          wcDeleted = false;
+        }
+      }
+    }
+
+    const nextDeleted = Array.from(new Set([...getDeletedReviewIds(), id]));
+    saveDeletedReviewIds(nextDeleted);
+    broadcastOrderEvent('review:deleted', { id, deletedReviewIds: nextDeleted });
+    return res.json({
+      ok: true,
+      id,
+      wcDeleted,
+      deletedReviewIds: nextDeleted,
+    });
   });
 
   app.post('/api/orders', (req: Request, res: Response) => {

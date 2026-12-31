@@ -277,6 +277,7 @@ export interface StoreConfig {
   dealMediaItems?: DealMediaItem[];
   affiliateProducts?: AffiliateProduct[];
   deletedAffiliateIds?: string[];
+  deletedReviewIds?: string[];
   updatedAt?: string;
 }
 

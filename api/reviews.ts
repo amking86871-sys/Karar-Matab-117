@@ -282,17 +282,43 @@ async function insertSupabaseServerReview(input: {
   }
 }
 
+async function fetchDeletedReviewIds(): Promise<Set<string>> {
+  const creds = getSupabaseCreds();
+  if (!creds) return new Set();
+  try {
+    const res = await fetch(`${creds.url}/rest/v1/site_settings?key=eq.store_config&select=value&limit=1`, {
+      headers: {
+        apikey: creds.key,
+        Authorization: `Bearer ${creds.key}`,
+        Accept: 'application/json',
+      },
+    });
+    if (!res.ok) return new Set();
+    const rows = (await res.json()) as Array<{ value?: { deletedReviewIds?: unknown } }>;
+    const list = rows?.[0]?.value?.deletedReviewIds;
+    if (!Array.isArray(list)) return new Set();
+    return new Set(list.filter((id): id is string => typeof id === 'string' && Boolean(id.trim())));
+  } catch {
+    return new Set();
+  }
+}
+
 export default async function handler(req: ProxyRequest, res: ServerResponse) {
   const method = (req.method || 'GET').toUpperCase();
 
   if (method === 'GET') {
     const parsed = new URL(req.url || '/', 'http://localhost');
     const productId = (parsed.searchParams.get('productId') || String(req.query?.productId || '')).trim();
-    const [supaList, wcList] = await Promise.all([fetchSupabaseServerReviews(), fetchWooReviews()]);
+    const [supaList, wcList, deletedSet] = await Promise.all([
+      fetchSupabaseServerReviews(),
+      fetchWooReviews(),
+      fetchDeletedReviewIds(),
+    ]);
 
     const seen = new Set<string>();
     const merged: SharedProductReview[] = [];
     for (const r of [...supaList, ...wcList]) {
+      if (deletedSet.has(r.id)) continue;
       if (!r.authorName || !r.comment) continue;
       if (EMAIL_RE.test(r.authorName) || EMAIL_RE.test(r.comment)) continue;
       const sig = `${r.productId.toLowerCase()}::${r.authorName.toLowerCase()}::${r.comment.toLowerCase()}`;
@@ -304,7 +330,7 @@ export default async function handler(req: ProxyRequest, res: ServerResponse) {
     }
 
     merged.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
-    return sendJson(res, 200, { ok: true, reviews: merged });
+    return sendJson(res, 200, { ok: true, reviews: merged, deletedReviewIds: Array.from(deletedSet) });
   }
 
   if (method === 'POST') {

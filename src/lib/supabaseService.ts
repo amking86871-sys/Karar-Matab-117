@@ -806,21 +806,56 @@ export async function fetchReviews(productId?: string): Promise<ProductReview[]>
     }
   })();
 
+  const supaDeletedPromise = (async () => {
+    if (!supabase) return [] as string[];
+    try {
+      const { data } = await supabase
+        .from('site_settings')
+        .select('value')
+        .eq('key', 'store_config')
+        .maybeSingle();
+      const val = (data?.value || null) as { deletedReviewIds?: unknown } | null;
+      if (Array.isArray(val?.deletedReviewIds)) {
+        return val.deletedReviewIds.filter(
+          (id): id is string => typeof id === 'string' && Boolean(id.trim())
+        );
+      }
+      return [] as string[];
+    } catch {
+      return [] as string[];
+    }
+  })();
+
   const apiPromise = (async () => {
     try {
       const qs = productId ? `?productId=${encodeURIComponent(productId)}` : '';
       const res = await fetch(`/api/reviews${qs}`, { cache: 'no-store' });
-      if (!res.ok) return [] as ProductReview[];
-      const data = (await res.json()) as { reviews?: ProductReview[] };
-      return Array.isArray(data?.reviews) ? data.reviews : [];
+      if (!res.ok) return { reviews: [] as ProductReview[], deletedReviewIds: [] as string[] };
+      const data = (await res.json()) as {
+        reviews?: ProductReview[];
+        deletedReviewIds?: string[];
+      };
+      return {
+        reviews: Array.isArray(data?.reviews) ? data.reviews : [],
+        deletedReviewIds: Array.isArray(data?.deletedReviewIds) ? data.deletedReviewIds : [],
+      };
     } catch {
-      return [] as ProductReview[];
+      return { reviews: [] as ProductReview[], deletedReviewIds: [] as string[] };
     }
   })();
 
-  const [supaList, apiList] = await Promise.all([supaPromise, apiPromise]);
-  for (const r of apiList) pushUnique(r);
-  for (const r of supaList) pushUnique(r);
+  const [supaList, apiRes, supaDeletedIds] = await Promise.all([
+    supaPromise,
+    apiPromise,
+    supaDeletedPromise,
+  ]);
+  const deletedSet = new Set<string>([...supaDeletedIds, ...apiRes.deletedReviewIds]);
+  for (const r of apiRes.reviews) {
+    if (!deletedSet.has(r.id)) pushUnique(r);
+  }
+  for (const r of supaList) {
+    if (!deletedSet.has(r.id)) pushUnique(r);
+  }
 
   results.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
   return results;
@@ -907,15 +942,67 @@ export async function submitReview(review: {
   };
 }
 
-export async function deleteReview(reviewId: string): Promise<ActionResult> {
-  if (!supabase) return { ok: false, error: 'Supabase client is not configured.' };
-  try {
-    const { error } = await supabase.from('reviews').delete().eq('id', reviewId);
-    if (error) return { ok: false, error: error.message };
-    return { ok: true };
-  } catch (err) {
-    return { ok: false, error: err instanceof Error ? err.message : 'Failed to delete review.' };
+const REVIEW_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export async function deleteReview(
+  reviewId: string,
+  authToken?: string | null
+): Promise<ActionResult> {
+  const id = String(reviewId || '').trim();
+  if (!id) return { ok: false, error: 'Review ID is required.' };
+
+  const isUuid = REVIEW_UUID_RE.test(id);
+  let deletedFromSupabase = false;
+  let deletedFromServer = false;
+  let lastError = '';
+
+  // 1. Delete from Supabase `reviews` table ONLY when ID is a valid UUID
+  if (isUuid && supabase) {
+    try {
+      const { error } = await supabase.from('reviews').delete().eq('id', id);
+      if (error) {
+        lastError = error.message;
+      } else {
+        deletedFromSupabase = true;
+      }
+    } catch (err) {
+      lastError = err instanceof Error ? err.message : 'Failed to delete review.';
+    }
   }
+
+  // 2. Delete from server API (handles WooCommerce wc-rev-* and local SQLite rev-* reviews + tombstone list)
+  if (authToken) {
+    try {
+      const res = await fetch(`/api/reviews/${encodeURIComponent(id)}`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${authToken}` },
+      });
+      if (res.ok) {
+        deletedFromServer = true;
+      } else if (res.status === 401 || res.status === 403) {
+        const d = (await res.json().catch(() => ({}))) as { error?: string };
+        lastError = d.error || 'Admin sign-in required to delete reviews.';
+      }
+    } catch {
+      // Fall through if server endpoint is unreachable (e.g. static deployment)
+    }
+  }
+
+  // For non-UUID reviews (e.g. WooCommerce wc-rev-17), allow caller to persist hidden ID in site_settings
+  if (!isUuid) {
+    if (deletedFromServer || !lastError) {
+      return { ok: true };
+    }
+    return { ok: false, error: lastError };
+  }
+
+  if (deletedFromSupabase || deletedFromServer) {
+    return { ok: true };
+  }
+  return {
+    ok: false,
+    error: lastError || 'Supabase client is not configured.',
+  };
 }
 
 /* -------------------------------------------------------------------------- */
