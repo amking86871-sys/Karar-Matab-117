@@ -1,6 +1,7 @@
 -- ==============================================================================
 -- KARAR MATAB — COMPLETE ALL-IN-ONE SUPABASE POSTGRESQL DATABASE SCHEMA
 -- Covers the ENTIRE website: Storefront, Auth, Orders, Payments, Blogs,
+-- Affiliate Marketplace, Click Tracking, Loyalty Coins, Newsletter, Consultations,
 -- PWA Updates, Web Push Notifications, WooCommerce Sync & Secure Webhooks.
 -- ==============================================================================
 --
@@ -8,7 +9,7 @@
 -- 1. Open Supabase Dashboard -> SQL Editor -> "+ New query".
 -- 2. Paste this ENTIRE file and click "Run".
 -- 3. Safe & idempotent: can be re-run without destroying existing data.
--- 4. Includes ALL 19 tables, hardened RLS policies, triggers, RPC functions,
+-- 4. Includes ALL 25 tables, hardened RLS policies, triggers, RPC functions,
 --    Storage bucket (`product-images`), Realtime publications, and seed data.
 -- ==============================================================================
 
@@ -387,6 +388,93 @@ CREATE TABLE IF NOT EXISTS public.woocommerce_webhook_events (
 );
 
 -- ==============================================================================
+-- 20. AFFILIATE_PRODUCTS (International Affiliate Marketplace)
+-- ==============================================================================
+CREATE TABLE IF NOT EXISTS public.affiliate_products (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  description TEXT DEFAULT '',
+  price NUMERIC(12,2) NOT NULL CHECK (price >= 0),
+  original_price NUMERIC(12,2),
+  currency TEXT NOT NULL DEFAULT 'PKR',
+  country TEXT NOT NULL DEFAULT 'Pakistan',
+  image TEXT NOT NULL,
+  supplier_name TEXT NOT NULL,
+  tracking_url TEXT NOT NULL DEFAULT '',
+  category TEXT NOT NULL DEFAULT 'Health & Wellness',
+  short_description TEXT DEFAULT '',
+  is_demo BOOLEAN NOT NULL DEFAULT false,
+  is_featured_on_home BOOLEAN NOT NULL DEFAULT true,
+  is_active BOOLEAN NOT NULL DEFAULT true,
+  clicks_count INTEGER NOT NULL DEFAULT 0,
+  last_clicked_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- ==============================================================================
+-- 21. AFFILIATE_CLICKS (Affiliate Click Tracking & Reporting)
+-- ==============================================================================
+CREATE TABLE IF NOT EXISTS public.affiliate_clicks (
+  id TEXT PRIMARY KEY,
+  product_id TEXT NOT NULL,
+  product_name TEXT NOT NULL,
+  supplier_name TEXT NOT NULL,
+  country TEXT NOT NULL DEFAULT 'Pakistan',
+  currency TEXT NOT NULL DEFAULT 'PKR',
+  category TEXT NOT NULL DEFAULT 'Health & Wellness',
+  tracking_url TEXT NOT NULL,
+  source_page TEXT NOT NULL DEFAULT 'affiliate-store',
+  user_agent TEXT DEFAULT '',
+  clicked_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- ==============================================================================
+-- 22. SUBSCRIBERS (Newsletter Subscriptions)
+-- ==============================================================================
+CREATE TABLE IF NOT EXISTS public.subscribers (
+  email TEXT PRIMARY KEY,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- ==============================================================================
+-- 23. CONSULTATIONS (Hakim / Wellness Consultation Requests)
+-- ==============================================================================
+CREATE TABLE IF NOT EXISTS public.consultations (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  phone TEXT NOT NULL,
+  concern TEXT NOT NULL DEFAULT 'General',
+  notes TEXT DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'Queued' CHECK (status IN ('Pending', 'Queued', 'Reviewed', 'Completed', 'Cancelled')),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- ==============================================================================
+-- 24. COIN_WALLETS (Daily Reward & Loyalty Coin Vault)
+-- ==============================================================================
+CREATE TABLE IF NOT EXISTS public.coin_wallets (
+  wallet_key TEXT PRIMARY KEY,
+  owner_name TEXT DEFAULT 'Store Owner',
+  coins INTEGER NOT NULL DEFAULT 0,
+  streak_day INTEGER NOT NULL DEFAULT 0,
+  last_claimed_date TEXT DEFAULT '',
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- ==============================================================================
+-- 25. COIN_TRANSACTIONS (Loyalty Coin Audit Ledger)
+-- ==============================================================================
+CREATE TABLE IF NOT EXISTS public.coin_transactions (
+  id TEXT PRIMARY KEY,
+  wallet_key TEXT NOT NULL REFERENCES public.coin_wallets(wallet_key) ON DELETE CASCADE,
+  amount INTEGER NOT NULL,
+  reason TEXT NOT NULL,
+  streak_day INTEGER DEFAULT 1,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- ==============================================================================
 -- PERFORMANCE INDEXES
 -- ==============================================================================
 CREATE INDEX IF NOT EXISTS idx_products_category ON public.products (category);
@@ -404,6 +492,11 @@ CREATE INDEX IF NOT EXISTS idx_wc_webhook_events_created_at
   ON public.woocommerce_webhook_events (created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_wc_webhook_events_wc_order_id
   ON public.woocommerce_webhook_events (wc_order_id);
+CREATE INDEX IF NOT EXISTS idx_affiliate_products_category ON public.affiliate_products (category);
+CREATE INDEX IF NOT EXISTS idx_affiliate_products_country ON public.affiliate_products (country);
+CREATE INDEX IF NOT EXISTS idx_affiliate_clicks_product_id ON public.affiliate_clicks (product_id);
+CREATE INDEX IF NOT EXISTS idx_affiliate_clicks_clicked_at ON public.affiliate_clicks (clicked_at DESC);
+CREATE INDEX IF NOT EXISTS idx_coin_transactions_wallet_key ON public.coin_transactions (wallet_key);
 
 -- ==============================================================================
 -- ADMIN ROLE HELPER & AUTH USER PROFILE SYNC TRIGGER
@@ -513,7 +606,9 @@ BEGIN
         'payments', 'cart_items', 'wishlists', 'reviews', 'coupons',
         'contact_messages', 'site_settings', 'blogs', 'app_updates',
         'push_subscriptions', 'order_notes', 'woocommerce_sync_log',
-        'woocommerce_entity_map', 'woocommerce_webhook_events'
+        'woocommerce_entity_map', 'woocommerce_webhook_events',
+        'affiliate_products', 'affiliate_clicks', 'subscribers',
+        'consultations', 'coin_wallets', 'coin_transactions'
       )
   LOOP
     EXECUTE format('DROP POLICY IF EXISTS %I ON public.%I', pol.policyname, pol.tablename);
@@ -663,6 +758,46 @@ ALTER TABLE public.woocommerce_webhook_events ENABLE ROW LEVEL SECURITY;
 CREATE POLICY "wc_webhook_events_admin_all" ON public.woocommerce_webhook_events
   FOR ALL USING (public.is_admin()) WITH CHECK (public.is_admin());
 
+-- 20. affiliate_products
+ALTER TABLE public.affiliate_products ENABLE ROW LEVEL SECURITY;
+CREATE POLICY "affiliate_products_read_public" ON public.affiliate_products
+  FOR SELECT USING (is_active = true OR public.is_admin());
+CREATE POLICY "affiliate_products_admin_all" ON public.affiliate_products
+  FOR ALL USING (public.is_admin()) WITH CHECK (public.is_admin());
+
+-- 21. affiliate_clicks
+ALTER TABLE public.affiliate_clicks ENABLE ROW LEVEL SECURITY;
+CREATE POLICY "affiliate_clicks_insert_public" ON public.affiliate_clicks
+  FOR INSERT WITH CHECK (true);
+CREATE POLICY "affiliate_clicks_admin_read" ON public.affiliate_clicks
+  FOR SELECT USING (public.is_admin());
+CREATE POLICY "affiliate_clicks_admin_delete" ON public.affiliate_clicks
+  FOR DELETE USING (public.is_admin());
+
+-- 22. subscribers
+ALTER TABLE public.subscribers ENABLE ROW LEVEL SECURITY;
+CREATE POLICY "subscribers_insert_public" ON public.subscribers
+  FOR INSERT WITH CHECK (true);
+CREATE POLICY "subscribers_admin_all" ON public.subscribers
+  FOR ALL USING (public.is_admin()) WITH CHECK (public.is_admin());
+
+-- 23. consultations
+ALTER TABLE public.consultations ENABLE ROW LEVEL SECURITY;
+CREATE POLICY "consultations_insert_public" ON public.consultations
+  FOR INSERT WITH CHECK (true);
+CREATE POLICY "consultations_admin_all" ON public.consultations
+  FOR ALL USING (public.is_admin()) WITH CHECK (public.is_admin());
+
+-- 24. coin_wallets
+ALTER TABLE public.coin_wallets ENABLE ROW LEVEL SECURITY;
+CREATE POLICY "coin_wallets_admin_all" ON public.coin_wallets
+  FOR ALL USING (public.is_admin()) WITH CHECK (public.is_admin());
+
+-- 25. coin_transactions
+ALTER TABLE public.coin_transactions ENABLE ROW LEVEL SECURITY;
+CREATE POLICY "coin_transactions_admin_all" ON public.coin_transactions
+  FOR ALL USING (public.is_admin()) WITH CHECK (public.is_admin());
+
 -- ==============================================================================
 -- RPC FUNCTIONS
 -- ==============================================================================
@@ -794,7 +929,7 @@ DECLARE
   t TEXT;
 BEGIN
   FOREACH t IN ARRAY ARRAY[
-    'products', 'categories', 'orders', 'site_settings', 'reviews', 'blogs', 'app_updates'
+    'products', 'categories', 'orders', 'site_settings', 'reviews', 'blogs', 'app_updates', 'affiliate_products'
   ]
   LOOP
     IF NOT EXISTS (
