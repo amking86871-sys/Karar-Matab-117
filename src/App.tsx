@@ -1082,20 +1082,20 @@ export default function App() {
     }
     if (supaCfg && Array.isArray(supaCfg.affiliateProducts)) {
       supaList = supaCfg.affiliateProducts;
-      const supaDeleted = (supaCfg as StoreConfig & { deletedAffiliateIds?: string[] }).deletedAffiliateIds;
-      if (Array.isArray(supaDeleted)) {
-        deletedIds.push(...supaDeleted);
+      if (Array.isArray(supaCfg.deletedAffiliateIds)) {
+        deletedIds.push(...supaCfg.deletedAffiliateIds);
       }
     }
+    const uniqueDeletedIds = Array.from(new Set(deletedIds));
 
     const combinedPrimary = mergeAffiliateProductLists(
       supaList || [],
       apiList || [],
-      deletedIds
+      uniqueDeletedIds
     );
     const finalMerged =
-      combinedPrimary.length > 0
-        ? mergeAffiliateProductLists(combinedPrimary, DEFAULT_AFFILIATE_PRODUCTS, deletedIds)
+      combinedPrimary.length > 0 || uniqueDeletedIds.length > 0
+        ? mergeAffiliateProductLists(combinedPrimary, DEFAULT_AFFILIATE_PRODUCTS, uniqueDeletedIds)
         : DEFAULT_AFFILIATE_PRODUCTS;
 
     if (apiList !== null || supaList !== null) {
@@ -1103,6 +1103,7 @@ export default function App() {
       setStoreConfig((prev) => ({
         ...prev,
         affiliateProducts: finalMerged,
+        ...(uniqueDeletedIds.length > 0 ? { deletedAffiliateIds: uniqueDeletedIds } : {}),
       }));
     }
   }, []);

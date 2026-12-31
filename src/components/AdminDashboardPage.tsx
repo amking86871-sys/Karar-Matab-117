@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { motion, AnimatePresence, useReducedMotion } from 'motion/react';
 import {
   AlertTriangle,
@@ -307,11 +307,35 @@ export function AdminDashboardPage({
   const [isAddingBlog, setIsAddingBlog] = useState(false);
   const [newBlogTitle, setNewBlogTitle] = useState('');
   const [newBlogCategory, setNewBlogCategory] = useState("Men's Vitality");
+  const [customBlogCategoryMode, setCustomBlogCategoryMode] = useState(false);
   const [newBlogReadTime, setNewBlogReadTime] = useState('4 min read');
   const [newBlogSummary, setNewBlogSummary] = useState('');
   const [newBlogContent, setNewBlogContent] = useState('');
   const [newBlogRelatedId, setNewBlogRelatedId] = useState(catalog[0]?.id || 'best-1');
   const [savingBlog, setSavingBlog] = useState(false);
+
+  const blogCategoryOptions = useMemo(() => {
+    const defaults = [
+      "Men's Vitality",
+      'Piles & Gut Care',
+      'Herbal Oils',
+      'Immunity & Stamina',
+      'Digestive Care',
+      'Joint & Pain Relief',
+      'Skin & Hair Care',
+      'Women’s Wellness',
+      'Weight & Metabolism',
+      'General Wellness',
+    ];
+    const set = new Set<string>(defaults);
+    for (const post of blogs || INITIAL_BLOG_ARTICLES) {
+      if (post.category?.trim()) set.add(post.category.trim());
+    }
+    for (const p of catalog) {
+      if (p.category?.trim()) set.add(p.category.trim());
+    }
+    return Array.from(set);
+  }, [blogs, catalog]);
 
   const handleSaveNewBlog = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -339,6 +363,7 @@ export function AdminDashboardPage({
       setNewBlogTitle('');
       setNewBlogSummary('');
       setNewBlogContent('');
+      setCustomBlogCategoryMode(false);
       setIsAddingBlog(false);
     } finally {
       setSavingBlog(false);
@@ -3533,14 +3558,46 @@ export function AdminDashboardPage({
                       />
                     </div>
                     <div>
-                      <label className="block font-bold mb-1">Category</label>
-                      <input
-                        type="text"
-                        value={newBlogCategory}
-                        onChange={(e) => setNewBlogCategory(e.target.value)}
-                        placeholder="e.g. Men's Vitality"
-                        className="w-full px-3 py-2 border rounded-xl dark:bg-[#0c1811] dark:border-emerald-800"
-                      />
+                      <label className="block font-bold mb-1">Category *</label>
+                      <select
+                        required={!customBlogCategoryMode}
+                        value={
+                          customBlogCategoryMode
+                            ? '__custom__'
+                            : blogCategoryOptions.includes(newBlogCategory)
+                            ? newBlogCategory
+                            : '__custom__'
+                        }
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          if (val === '__custom__') {
+                            setCustomBlogCategoryMode(true);
+                            setNewBlogCategory('');
+                          } else {
+                            setCustomBlogCategoryMode(false);
+                            setNewBlogCategory(val);
+                          }
+                        }}
+                        aria-label="Wellness journal article category"
+                        className="w-full px-3 py-2 border rounded-xl bg-white dark:bg-[#0c1811] dark:border-emerald-800"
+                      >
+                        {blogCategoryOptions.map((cat) => (
+                          <option key={cat} value={cat}>
+                            {cat}
+                          </option>
+                        ))}
+                        <option value="__custom__">+ Custom Category...</option>
+                      </select>
+                      {customBlogCategoryMode && (
+                        <input
+                          type="text"
+                          required
+                          value={newBlogCategory}
+                          onChange={(e) => setNewBlogCategory(e.target.value)}
+                          placeholder="Enter custom category name..."
+                          className="mt-2 w-full px-3 py-2 border rounded-xl dark:bg-[#0c1811] dark:border-emerald-800"
+                        />
+                      )}
                     </div>
                   </div>
 
@@ -4798,15 +4855,25 @@ export function AdminDashboardPage({
             currency={configDraft.currency}
             authToken={authToken}
             onOpenPublicAffiliatePage={onOpenPublicAffiliatePage}
-            onSyncAffiliateProducts={async (nextList) => {
+            onSyncAffiliateProducts={async (nextList, deletedIds) => {
               onUpdateAffiliateProducts?.(nextList);
               const activeOnly = nextList.filter((item) => item.isActive !== false);
+              const existingDeleted = Array.isArray(configDraft.deletedAffiliateIds)
+                ? configDraft.deletedAffiliateIds
+                : [];
+              const mergedDeleted =
+                Array.isArray(deletedIds) && deletedIds.length > 0
+                  ? Array.from(new Set([...existingDeleted, ...deletedIds]))
+                  : existingDeleted;
               await persistSectionConfig(
                 {
                   ...configDraft,
                   affiliateProducts: activeOnly,
+                  ...(mergedDeleted.length > 0 ? { deletedAffiliateIds: mergedDeleted } : {}),
                 },
-                'Affiliate products synced across Home Page & Affiliate Products page!'
+                deletedIds && deletedIds.length > 0
+                  ? 'Affiliate product deleted and synced across all pages!'
+                  : 'Affiliate products synced across Home Page & Affiliate Products page!'
               );
             }}
             onNotify={onNotify}

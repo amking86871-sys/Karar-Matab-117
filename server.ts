@@ -2188,17 +2188,22 @@ async function startServer() {
 
   app.delete('/api/affiliate-products/:id', requireAdminStrict, (req: Request, res: Response) => {
     const id = String(req.params.id || '').trim();
+    if (!id) {
+      return res.status(400).json({ error: 'Affiliate product ID is required.' });
+    }
     const existingRow = db.prepare('SELECT id FROM affiliate_products WHERE id = ?').get(id) as
       | { id: string }
       | undefined;
-    if (!existingRow) {
-      return res.status(404).json({ error: 'Affiliate product not found.' });
+    if (existingRow) {
+      db.prepare('DELETE FROM affiliate_products WHERE id = ?').run(id);
     }
-    db.prepare('DELETE FROM affiliate_products WHERE id = ?').run(id);
     const nextDeleted = Array.from(new Set([...getDeletedAffiliateIds(), id]));
     saveDeletedAffiliateIds(nextDeleted);
     const activeList = syncAffiliateListIntoStoreConfig();
-    broadcastOrderEvent('affiliate:updated', { affiliateProducts: activeList });
+    broadcastOrderEvent('affiliate:updated', {
+      affiliateProducts: activeList,
+      deletedAffiliateIds: nextDeleted,
+    });
     return res.json({
       ok: true,
       affiliateProducts: listAffiliateProducts(true),

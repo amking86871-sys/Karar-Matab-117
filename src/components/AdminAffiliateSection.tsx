@@ -39,7 +39,10 @@ interface AdminAffiliateSectionProps {
   affiliateProducts: AffiliateProduct[];
   currency: 'PKR' | 'USD' | 'AED';
   authToken: string | null;
-  onSyncAffiliateProducts: (nextList: AffiliateProduct[]) => Promise<void> | void;
+  onSyncAffiliateProducts: (
+    nextList: AffiliateProduct[],
+    deletedIds?: string[]
+  ) => Promise<void> | void;
   onOpenPublicAffiliatePage?: () => void;
   onNotify: (msg: string) => void;
 }
@@ -84,6 +87,8 @@ export function AdminAffiliateSection({
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
   const [editing, setEditing] = useState<Partial<AffiliateProduct> | null>(null);
+  const [customCountryMode, setCustomCountryMode] = useState(false);
+  const [customCategoryMode, setCustomCategoryMode] = useState(false);
 
   const [report, setReport] = useState<AffiliateClickReport | null>(null);
   const [reportLoading, setReportLoading] = useState(false);
@@ -92,6 +97,13 @@ export function AdminAffiliateSection({
   useEffect(() => {
     setItems(affiliateProducts);
   }, [affiliateProducts]);
+
+  useEffect(() => {
+    if (!editing) {
+      setCustomCountryMode(false);
+      setCustomCategoryMode(false);
+    }
+  }, [editing]);
 
   const loadAffiliateList = useCallback(async () => {
     setLoading(true);
@@ -185,6 +197,18 @@ export function AdminAffiliateSection({
     return Array.from(set);
   }, [items]);
 
+  const countrySelectOptions = useMemo(() => {
+    const set = new Set<string>(countryOptions.filter((c) => c !== 'All'));
+    if (editing?.country?.trim()) set.add(editing.country.trim());
+    return Array.from(set);
+  }, [countryOptions, editing?.country]);
+
+  const categorySelectOptions = useMemo(() => {
+    const set = new Set<string>(categories.filter((c) => c !== 'All'));
+    if (editing?.category?.trim()) set.add(editing.category.trim());
+    return Array.from(set);
+  }, [categories, editing?.category]);
+
   const filteredItems = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return items.filter((item) => {
@@ -220,6 +244,8 @@ export function AdminAffiliateSection({
 
   const startNewItem = () => {
     setFormError(null);
+    setCustomCountryMode(false);
+    setCustomCategoryMode(false);
     setSubView('catalog');
     setEditing({
       name: '',
@@ -477,6 +503,7 @@ export function AdminAffiliateSection({
 
   const handleDelete = async (target: AffiliateProduct) => {
     let nextList: AffiliateProduct[] | null = null;
+    let deletedIds: string[] = [target.id];
     if (authToken) {
       try {
         const res = await fetch(`/api/affiliate-products/${encodeURIComponent(target.id)}`, {
@@ -490,7 +517,10 @@ export function AdminAffiliateSection({
           deletedAffiliateIds?: string[];
         };
         if (res.ok && data.ok && Array.isArray(data.affiliateProducts)) {
-          nextList = data.affiliateProducts.filter((item) => item.id !== target.id);
+          if (Array.isArray(data.deletedAffiliateIds)) {
+            deletedIds = Array.from(new Set([...data.deletedAffiliateIds, target.id]));
+          }
+          nextList = data.affiliateProducts.filter((item) => !deletedIds.includes(item.id));
         } else if (res.status === 401 || res.status === 403) {
           onNotify(data.error || 'Admin sign-in required to delete affiliate products.');
           return;
@@ -501,12 +531,12 @@ export function AdminAffiliateSection({
     }
     if (!nextList) {
       const baseList = items.length > 0 ? items : affiliateProducts;
-      nextList = baseList.filter((item) => item.id !== target.id);
+      nextList = baseList.filter((item) => !deletedIds.includes(item.id));
     }
     setConfirmDeleteId(null);
     setItems(nextList);
-    await onSyncAffiliateProducts(nextList);
-    onNotify(`"${target.name}" removed from Affiliate Store.`);
+    await onSyncAffiliateProducts(nextList, deletedIds);
+    onNotify(`"${target.name}" deleted from Affiliate Store.`);
   };
 
   const handleExportCsv = () => {
@@ -726,40 +756,86 @@ export function AdminAffiliateSection({
               <label className="block text-xs font-bold text-gray-700 dark:text-gray-200 mb-1">
                 Country / Market *
               </label>
-              <input
-                type="text"
-                required
-                list="affiliate-country-suggestions"
-                value={editing.country || 'Pakistan'}
-                onChange={(e) => setEditing((prev) => ({ ...(prev || {}), country: e.target.value }))}
-                placeholder="Pakistan, USA, UK, UAE, International..."
+              <select
+                required={!customCountryMode}
+                value={customCountryMode ? '__custom__' : (editing.country || 'Pakistan')}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  if (val === '__custom__') {
+                    setCustomCountryMode(true);
+                    setEditing((prev) => ({ ...(prev || {}), country: '' }));
+                  } else {
+                    setCustomCountryMode(false);
+                    setEditing((prev) => ({ ...(prev || {}), country: val }));
+                  }
+                }}
+                aria-label="Country or market"
                 className="w-full px-3 py-2 text-xs sm:text-sm rounded-xl border border-gray-300 dark:border-emerald-800 bg-white dark:bg-[#0e1b14] text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#074d1b]"
-              />
-              <datalist id="affiliate-country-suggestions">
-                {AFFILIATE_MARKETS.map((m) => (
-                  <option key={m} value={m} />
+              >
+                {countrySelectOptions.map((m) => (
+                  <option key={m} value={m}>
+                    {m}
+                  </option>
                 ))}
-              </datalist>
+                <option value="__custom__">+ Custom Country / Market...</option>
+              </select>
+              {customCountryMode && (
+                <input
+                  type="text"
+                  required
+                  value={editing.country || ''}
+                  onChange={(e) =>
+                    setEditing((prev) => ({ ...(prev || {}), country: e.target.value }))
+                  }
+                  placeholder="Enter country or market name..."
+                  className="mt-2 w-full px-3 py-2 text-xs sm:text-sm rounded-xl border border-gray-300 dark:border-emerald-800 bg-white dark:bg-[#0e1b14] text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#074d1b]"
+                />
+              )}
             </div>
 
             <div>
               <label className="block text-xs font-bold text-gray-700 dark:text-gray-200 mb-1">
                 Category *
               </label>
-              <input
-                type="text"
-                required
-                list="affiliate-category-suggestions"
-                value={editing.category || ''}
-                onChange={(e) => setEditing((prev) => ({ ...(prev || {}), category: e.target.value }))}
-                placeholder="Beauty, Fashion, Electronics, Home & Kitchen..."
+              <select
+                required={!customCategoryMode}
+                value={
+                  customCategoryMode
+                    ? '__custom__'
+                    : (editing.category || AFFILIATE_CATEGORIES[0] || 'Beauty & Skincare')
+                }
+                onChange={(e) => {
+                  const val = e.target.value;
+                  if (val === '__custom__') {
+                    setCustomCategoryMode(true);
+                    setEditing((prev) => ({ ...(prev || {}), category: '' }));
+                  } else {
+                    setCustomCategoryMode(false);
+                    setEditing((prev) => ({ ...(prev || {}), category: val }));
+                  }
+                }}
+                aria-label="Affiliate product category"
                 className="w-full px-3 py-2 text-xs sm:text-sm rounded-xl border border-gray-300 dark:border-emerald-800 bg-white dark:bg-[#0e1b14] text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#074d1b]"
-              />
-              <datalist id="affiliate-category-suggestions">
-                {AFFILIATE_CATEGORIES.map((c) => (
-                  <option key={c} value={c} />
+              >
+                {categorySelectOptions.map((c) => (
+                  <option key={c} value={c}>
+                    {c}
+                  </option>
                 ))}
-              </datalist>
+                <option value="__custom__">+ Custom Category...</option>
+              </select>
+              {customCategoryMode && (
+                <input
+                  type="text"
+                  required
+                  value={editing.category || ''}
+                  onChange={(e) =>
+                    setEditing((prev) => ({ ...(prev || {}), category: e.target.value }))
+                  }
+                  placeholder="Enter custom category name..."
+                  className="mt-2 w-full px-3 py-2 text-xs sm:text-sm rounded-xl border border-gray-300 dark:border-emerald-800 bg-white dark:bg-[#0e1b14] text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#074d1b]"
+                />
+              )}
             </div>
 
             <div className="grid grid-cols-3 gap-2.5 md:col-span-2">
@@ -1059,13 +1135,13 @@ export function AdminAffiliateSection({
                 <thead>
                   <tr className="border-b border-gray-200 dark:border-emerald-900 text-[11px] font-bold text-gray-500 dark:text-emerald-300/80 uppercase">
                     <th className="py-2.5 pr-3">Product &amp; Tracking URL</th>
-                    <th className="py-2.5 px-3">Supplier</th>
-                    <th className="py-2.5 px-3">Market</th>
-                    <th className="py-2.5 px-3">Category</th>
-                    <th className="py-2.5 px-3 text-right">Price</th>
-                    <th className="py-2.5 px-3 text-right">Clicks</th>
-                    <th className="py-2.5 px-3">Placement</th>
-                    <th className="py-2.5 pl-3 text-right">Actions</th>
+                    <th className="py-2.5 px-2.5">Supplier / Market</th>
+                    <th className="py-2.5 px-2.5 text-right">Price</th>
+                    <th className="py-2.5 px-2 text-right">Clicks</th>
+                    <th className="py-2.5 px-2.5">Placement</th>
+                    <th className="py-2.5 pl-2.5 pr-1 text-right sticky right-0 bg-white dark:bg-[#13241b] shadow-[-6px_0_10px_-8px_rgba(0,0,0,0.18)]">
+                      Actions
+                    </th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-gray-100 dark:divide-emerald-900/50 text-xs">
@@ -1074,11 +1150,11 @@ export function AdminAffiliateSection({
                     return (
                       <tr
                         key={item.id}
-                        className="hover:bg-[#f7faf7] dark:hover:bg-emerald-950/30 transition-colors"
+                        className="group hover:bg-[#f7faf7] dark:hover:bg-emerald-950/30 transition-colors"
                       >
                         <td className="py-3 pr-3">
-                          <div className="flex items-center gap-2.5 min-w-[210px]">
-                            <div className="w-11 h-11 rounded-lg bg-[#f4f5f6] dark:bg-[#1a2e23] p-1 flex items-center justify-center shrink-0 overflow-hidden">
+                          <div className="flex items-center gap-2.5 min-w-[180px] max-w-[260px]">
+                            <div className="w-10 h-10 rounded-lg bg-[#f4f5f6] dark:bg-[#1a2e23] p-1 flex items-center justify-center shrink-0 overflow-hidden">
                               <img
                                 src={item.image}
                                 alt={item.name}
@@ -1102,44 +1178,45 @@ export function AdminAffiliateSection({
                                   href={safeUrl}
                                   target="_blank"
                                   rel="noopener noreferrer"
-                                  className="text-[11px] text-[#074d1b] dark:text-[#facc15] hover:underline inline-flex items-center gap-1 truncate max-w-[210px]"
+                                  className="text-[11px] text-[#074d1b] dark:text-[#facc15] hover:underline inline-flex items-center gap-1 truncate max-w-[195px]"
                                 >
                                   <span className="truncate">{safeUrl}</span>
                                   <ExternalLink className="w-2.5 h-2.5 shrink-0" />
                                 </a>
                               ) : (
                                 <span className="text-[11px] text-amber-700 dark:text-amber-300 font-medium">
-                                  Demo item — click Edit to add real URL
+                                  Demo item — edit to add URL
                                 </span>
                               )}
                             </div>
                           </div>
                         </td>
 
-                        <td className="py-3 px-3 font-medium text-gray-700 dark:text-gray-200 whitespace-nowrap">
-                          {item.supplierName}
+                        <td className="py-3 px-2.5 min-w-[135px]">
+                          <p className="font-semibold text-gray-800 dark:text-gray-100 truncate max-w-[155px]">
+                            {item.supplierName}
+                          </p>
+                          <p className="text-[11px] text-gray-500 dark:text-gray-400 leading-snug">
+                            <span>{item.country || 'Pakistan'}</span>
+                            <span> · </span>
+                            <span className="font-bold text-gray-700 dark:text-gray-300">
+                              {item.currency || 'PKR'}
+                            </span>
+                            <span> · </span>
+                            <span>{item.category}</span>
+                          </p>
                         </td>
 
-                        <td className="py-3 px-3 text-gray-700 dark:text-gray-200 whitespace-nowrap">
-                          <span>{item.country || 'Pakistan'}</span>
-                          <span className="text-gray-400"> · </span>
-                          <span className="font-bold">{item.currency || 'PKR'}</span>
-                        </td>
-
-                        <td className="py-3 px-3 text-gray-600 dark:text-gray-300 whitespace-nowrap">
-                          {item.category}
-                        </td>
-
-                        <td className="py-3 px-3 text-right font-extrabold text-[#074d1b] dark:text-[#facc15] tabular-nums whitespace-nowrap">
+                        <td className="py-3 px-2.5 text-right font-extrabold text-[#074d1b] dark:text-[#facc15] tabular-nums whitespace-nowrap">
                           {formatAffiliatePrice(item.price, item.currency || 'PKR')}
                         </td>
 
-                        <td className="py-3 px-3 text-right font-bold text-gray-900 dark:text-white tabular-nums whitespace-nowrap">
+                        <td className="py-3 px-2 text-right font-bold text-gray-900 dark:text-white tabular-nums whitespace-nowrap">
                           {Number(item.clickCount || 0).toLocaleString()}
                         </td>
 
-                        <td className="py-3 px-3 whitespace-nowrap">
-                          <div className="flex items-center gap-1.5">
+                        <td className="py-3 px-2.5 whitespace-nowrap">
+                          <div className="flex flex-wrap items-center gap-1">
                             <button
                               type="button"
                               onClick={() =>
@@ -1152,14 +1229,14 @@ export function AdminAffiliateSection({
                                 )
                               }
                               title="Toggle Homepage visibility"
-                              className={`px-2 py-1 rounded-md text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer ${
+                              className={`px-2 py-1 rounded-md text-[10.5px] font-bold inline-flex items-center gap-1 cursor-pointer ${
                                 item.isFeaturedOnHome !== false
                                   ? 'bg-emerald-100 text-[#054223] dark:bg-emerald-900/60 dark:text-emerald-200'
                                   : 'bg-gray-100 text-gray-500 dark:bg-emerald-950 dark:text-gray-400'
                               }`}
                             >
                               <Home className="w-3 h-3" />
-                              <span>{item.isFeaturedOnHome !== false ? 'Home' : 'Store Only'}</span>
+                              <span>{item.isFeaturedOnHome !== false ? 'Home' : 'Store'}</span>
                             </button>
 
                             <button
@@ -1174,7 +1251,7 @@ export function AdminAffiliateSection({
                                 )
                               }
                               title="Toggle Active / Hidden"
-                              className={`px-2 py-1 rounded-md text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer ${
+                              className={`px-2 py-1 rounded-md text-[10.5px] font-bold inline-flex items-center gap-1 cursor-pointer ${
                                 item.isActive !== false
                                   ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300'
                                   : 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
@@ -1190,12 +1267,14 @@ export function AdminAffiliateSection({
                           </div>
                         </td>
 
-                        <td className="py-3 pl-3 text-right whitespace-nowrap">
+                        <td className="py-3 pl-2.5 pr-1 text-right whitespace-nowrap sticky right-0 bg-white dark:bg-[#13241b] group-hover:bg-[#f7faf7] dark:group-hover:bg-[#162b20] shadow-[-6px_0_10px_-8px_rgba(0,0,0,0.18)]">
                           <div className="inline-flex items-center gap-1.5">
                             <button
                               type="button"
                               onClick={() => {
                                 setFormError(null);
+                                setCustomCountryMode(false);
+                                setCustomCategoryMode(false);
                                 setEditing({ ...item });
                               }}
                               className="p-1.5 rounded-lg border border-gray-200 dark:border-emerald-800 text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-emerald-950 cursor-pointer"
@@ -1210,9 +1289,9 @@ export function AdminAffiliateSection({
                                 <button
                                   type="button"
                                   onClick={() => void handleDelete(item)}
-                                  className="px-2 py-1 rounded-md bg-red-600 text-white text-[11px] font-bold cursor-pointer"
+                                  className="px-2 py-1 rounded-md bg-red-600 hover:bg-red-700 text-white text-[11px] font-bold cursor-pointer"
                                 >
-                                  Delete
+                                  Confirm
                                 </button>
                                 <button
                                   type="button"
@@ -1226,11 +1305,12 @@ export function AdminAffiliateSection({
                               <button
                                 type="button"
                                 onClick={() => setConfirmDeleteId(item.id)}
-                                className="p-1.5 rounded-lg border border-red-200 dark:border-red-900/60 text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 cursor-pointer"
+                                className="px-2 py-1.5 rounded-lg border border-red-200 dark:border-red-900/60 bg-red-50/60 dark:bg-red-950/30 text-red-600 dark:text-red-400 hover:bg-red-100 dark:hover:bg-red-950/60 inline-flex items-center gap-1 text-[11px] font-bold cursor-pointer"
                                 title="Delete affiliate product"
                                 aria-label={`Delete ${item.name}`}
                               >
                                 <Trash2 className="w-3.5 h-3.5" />
+                                <span>Delete</span>
                               </button>
                             )}
                           </div>

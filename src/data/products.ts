@@ -276,6 +276,7 @@ export interface StoreConfig {
   customSections?: CustomHomepageSection[];
   dealMediaItems?: DealMediaItem[];
   affiliateProducts?: AffiliateProduct[];
+  deletedAffiliateIds?: string[];
   updatedAt?: string;
 }
 
