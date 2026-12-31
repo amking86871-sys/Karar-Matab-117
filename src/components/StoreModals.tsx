@@ -567,6 +567,8 @@ export function CartDrawer({
   onApplyWcCoupon,
   onRemoveWcCoupon,
   onSelectWcShippingRate,
+  initialPromoCode = null,
+  onReturnToCartPage,
 }: {
   isOpen: boolean;
   onClose: () => void;
@@ -617,6 +619,8 @@ export function CartDrawer({
   onApplyWcCoupon?: (code: string) => Promise<{ ok: boolean; error?: string }>;
   onRemoveWcCoupon?: (code: string) => Promise<{ ok: boolean; error?: string }>;
   onSelectWcShippingRate?: (packageId: number, rateId: string) => Promise<void>;
+  initialPromoCode?: string | null;
+  onReturnToCartPage?: () => void;
 }) {
   const [activeTab, setActiveTab] = useState<'bag' | 'saved' | 'orders'>('bag');
   const [step, setStep] = useState<'cart' | 'checkout' | 'success'>('cart');
@@ -686,8 +690,12 @@ export function CartDrawer({
       setActiveTab('bag');
       setStep('checkout');
       setCheckoutStep(1);
+      if (initialPromoCode) {
+        setAppliedPromo(initialPromoCode);
+        setPromoInput(initialPromoCode);
+      }
     }
-  }, [openToCheckoutSignal]);
+  }, [openToCheckoutSignal, initialPromoCode]);
 
   const bagCount = items.reduce((sum, item) => sum + item.quantity, 0);
   const localSubtotal = items.reduce((sum, item) => sum + item.price * item.quantity, 0);
@@ -1062,6 +1070,11 @@ export function CartDrawer({
                 <button
                   type="button"
                   onClick={() => {
+                    if (onReturnToCartPage) {
+                      resetAndClose();
+                      onReturnToCartPage();
+                      return;
+                    }
                     setStep('cart');
                     setCheckoutStep(1);
                     setError('');

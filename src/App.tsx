@@ -92,6 +92,7 @@ import {
   UtilityModal,
   UtilityModalType,
 } from './components/StoreModals';
+import { CartPage } from './components/CartPage';
 import { motion, AnimatePresence, MotionConfig } from 'motion/react';
 import {
   AmbientBotanicalBackdrop,
@@ -536,6 +537,13 @@ export default function App() {
 
   // Modals & Drawers
   const [isCartOpen, setIsCartOpen] = useState(false);
+  const [activeCartPage, setActiveCartPage] = useState<boolean>(() => {
+    const hash = window.location.hash;
+    const path = window.location.pathname;
+    return hash === '#cart' || hash === '#page/cart' || path === '/cart' || path.endsWith('/cart');
+  });
+  const [lastAddedCartItemName, setLastAddedCartItemName] = useState<string | null>(null);
+  const [syncedPromoCode, setSyncedPromoCode] = useState<string | null>(null);
   const [openToCheckoutSignal, setOpenToCheckoutSignal] = useState(0);
   const [quickViewProduct, setQuickViewProduct] = useState<Product | null>(null);
   const [customizeBasket, setCustomizeBasket] = useState<BasketDeal | null>(null);
@@ -1624,7 +1632,8 @@ export default function App() {
       label: string;
       attributes: Array<{ attribute: string; value: string }>;
       maxStock?: number;
-    }
+    },
+    openCartAfter = true
   ) => {
     if (
       product.wcInStock === false ||
@@ -1666,11 +1675,19 @@ export default function App() {
       ];
     });
     launchProductFlight(product, 'cart', sourceRect);
-    showToast(`Added to Bag`, {
+
+    if (openCartAfter) {
+      openCartPage(product.name);
+    }
+
+    showToast(`Added to Cart`, {
       subtitle: `${product.name}${variantNote ? ` · ${variantNote}` : ''}`,
       image: product.image,
-      actionLabel: 'View',
-      onAction: () => setIsCartOpen(true),
+      actionLabel: 'Checkout',
+      onAction: () => {
+        setOpenToCheckoutSignal((n) => n + 1);
+        setIsCartOpen(true);
+      },
     });
 
     if (wcStoreActiveRef.current && product.wcProductId) {
@@ -1698,7 +1715,7 @@ export default function App() {
     },
     sourceRect?: FlightSourceRect
   ) => {
-    handleAddToCart(product, qty, variantNote, sourceRect, wcVariation);
+    handleAddToCart(product, qty, variantNote, sourceRect, wcVariation, false);
     setOpenToCheckoutSignal((n) => n + 1);
     setIsCartOpen(true);
   };
@@ -1727,11 +1744,15 @@ export default function App() {
         },
       ];
     });
+    openCartPage(basket.name);
     showToast(`Custom 3-piece basket added`, {
       subtitle: `${basket.name} (30% savings applied!)`,
       image: basket.image,
-      actionLabel: 'View',
-      onAction: () => setIsCartOpen(true),
+      actionLabel: 'Checkout',
+      onAction: () => {
+        setOpenToCheckoutSignal((n) => n + 1);
+        setIsCartOpen(true);
+      },
     });
   };
 
@@ -2231,12 +2252,23 @@ export default function App() {
         setActiveProductPage(null);
         setActiveSearchPageQuery(null);
         setActiveSitePage('affiliate-store');
+      } else if (hash === '#cart' || hash === '#page/cart' || path === '/cart' || path.endsWith('/cart')) {
+        setActivePaymentPage(false);
+        setActiveCategoryPage(null);
+        setActiveSitePage(null);
+        setActiveAdminPage(false);
+        setActiveCustomerPage(false);
+        setActiveUpdatesPage(false);
+        setActiveProductPage(null);
+        setActiveSearchPageQuery(null);
+        setActiveCartPage(true);
       } else if (hash.startsWith('#page/')) {
         const id = hash.replace('#page/', '') as SitePageId;
         setActivePaymentPage(false);
         setActiveCategoryPage(null);
         setActiveAdminPage(false);
         setActiveCustomerPage(false);
+        setActiveCartPage(false);
         setActiveProductPage(null);
         setActiveSearchPageQuery(null);
         setActiveSitePage(VALID_SITE_PAGES.includes(id) ? id : null);
@@ -2248,6 +2280,7 @@ export default function App() {
         setActiveSitePage(null);
         setActiveAdminPage(false);
         setActiveCustomerPage(false);
+        setActiveCartPage(false);
         setActiveSearchPageQuery(null);
         setActiveProductPage(found);
       } else if (hash.startsWith('#search/')) {
@@ -2257,6 +2290,7 @@ export default function App() {
         setActiveSitePage(null);
         setActiveAdminPage(false);
         setActiveCustomerPage(false);
+        setActiveCartPage(false);
         setActiveProductPage(null);
         setActiveSearchPageQuery(q.trim() ? q : null);
       } else {
@@ -2265,6 +2299,7 @@ export default function App() {
         setActiveSitePage(null);
         setActiveAdminPage(false);
         setActiveCustomerPage(false);
+        setActiveCartPage(false);
         setActiveUpdatesPage(false);
         setActiveProductPage(null);
         setActiveSearchPageQuery(null);
@@ -2283,6 +2318,8 @@ export default function App() {
       ? 'Admin Portal | Karar Matab'
       : activeUpdatesPage
       ? 'App Updates & Releases | Karar Matab'
+      : activeCartPage
+      ? 'Shopping Cart | Karar Matab'
       : activeSitePage === 'affiliate-store' || activeSitePage === 'affiliate-products'
       ? 'Affiliate Store | Karar Matab'
       : activeSitePage === 'signup'
@@ -2290,7 +2327,7 @@ export default function App() {
       : activeSitePage === 'login'
       ? 'Login | Karar Matab'
       : 'Karar Matab | Authentic Unani & Herbal Remedies Online';
-  }, [activeAdminPage, activeUpdatesPage, activeSitePage]);
+  }, [activeAdminPage, activeUpdatesPage, activeCartPage, activeSitePage]);
 
   // Sync active Web Push subscription status on load
   useEffect(() => {
@@ -2347,8 +2384,23 @@ export default function App() {
     setActiveAdminPage(false);
     setActiveCustomerPage(false);
     setActiveUpdatesPage(false);
+    setActiveCartPage(false);
     setActiveProductPage(null);
     setActiveSearchPageQuery(null);
+  };
+
+  const openCartPage = (justAddedName?: string) => {
+    setSearchQuery('');
+    clearRouteFlags();
+    setQuickViewProduct(null);
+    setCustomizeBasket(null);
+    setIsCartOpen(false);
+    setLastAddedCartItemName(justAddedName || null);
+    setActiveCartPage(true);
+    if (window.location.hash !== '#page/cart') {
+      window.history.pushState(null, '', '#page/cart');
+    }
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   const openPaymentPage = (draft: OnlinePaymentDraft) => {
@@ -2730,6 +2782,10 @@ export default function App() {
     ? 'payment-page'
     : activeAdminPage
     ? 'admin-page'
+    : activeUpdatesPage
+    ? 'updates-page'
+    : activeCartPage
+    ? 'cart-page'
     : activeCustomerPage
     ? 'customer-page'
     : activeCategoryPage
@@ -3517,8 +3573,8 @@ export default function App() {
                 ref={cartBtnRef}
                 whileHover={{ scale: 1.08 }}
                 whileTap={{ scale: 0.92 }}
-                onClick={() => setIsCartOpen(true)}
-                aria-label="Open shopping cart"
+                onClick={() => openCartPage()}
+                aria-label="Open shopping cart page"
                 className="relative w-10 h-10 rounded-full flex items-center justify-center cursor-pointer group"
               >
                 {/* Rotating Emerald Conic-Gradient Comet Ring */}
@@ -3797,10 +3853,7 @@ export default function App() {
           wcActive={wcActive}
           wcPaymentMethods={wcPaymentMethods}
           onBackToStore={() => goHome()}
-          onBackToCart={() => {
-            goHome();
-            setIsCartOpen(true);
-          }}
+          onBackToCart={() => openCartPage()}
           onPlaceOrder={handlePlaceOrder}
           onTrackOrder={() => openSitePage('track')}
           onNotify={showToast}
@@ -3907,6 +3960,42 @@ export default function App() {
           }}
           onRefreshOrders={wcActive || authToken || wcCustomerProfile ? () => refreshWcCustomerOrders() : undefined}
           wcOrdersNote={wcActive ? wcOrdersNote : null}
+          onNotify={showToast}
+        />
+      ) : activeCartPage ? (
+        <CartPage
+          items={cart}
+          orders={orders}
+          savedItems={savedProducts}
+          catalog={catalogWithReviews}
+          currency={storeConfig.currency}
+          taxRatePercent={storeConfig.taxRatePercent}
+          freeDeliveryThreshold={storeConfig.freeDeliveryThreshold}
+          standardShippingFee={storeConfig.standardShippingFee}
+          justAddedProductName={lastAddedCartItemName}
+          onDismissJustAdded={() => setLastAddedCartItemName(null)}
+          wcActive={wcActive}
+          wcCartTotals={wcCartTotals}
+          wcAppliedCoupons={wcAppliedCoupons}
+          onApplyWcCoupon={wcActive ? handleApplyWcCoupon : undefined}
+          onRemoveWcCoupon={wcActive ? handleRemoveWcCoupon : undefined}
+          onUpdateQty={handleUpdateQty}
+          onRemove={handleRemoveFromCart}
+          onAddToCart={(p, sourceRect) => handleAddToCart(p, 1, undefined, sourceRect)}
+          onToggleSaveProduct={handleToggleSaveProduct}
+          onMoveSavedToCart={handleMoveSavedToCart}
+          onOpenProduct={(p) => openProductPage(p)}
+          onBackHome={() => goHome()}
+          onProceedToCheckout={(promo) => {
+            setSyncedPromoCode(promo || null);
+            setOpenToCheckoutSignal((n) => n + 1);
+            setIsCartOpen(true);
+          }}
+          onOpenOnlineSend={(ctx) => setOnlineModalContext(ctx)}
+          onTrackOrder={(oid) => {
+            setPreselectedTrackOrderId(oid || null);
+            openSitePage('track');
+          }}
           onNotify={showToast}
         />
       ) : activeCategoryPage ? (
@@ -5366,6 +5455,8 @@ export default function App() {
         onApplyWcCoupon={wcActive ? handleApplyWcCoupon : undefined}
         onRemoveWcCoupon={wcActive ? handleRemoveWcCoupon : undefined}
         onSelectWcShippingRate={wcActive ? handleSelectWcShippingRate : undefined}
+        initialPromoCode={syncedPromoCode}
+        onReturnToCartPage={() => openCartPage()}
       />
 
       <OnlineOrderModal

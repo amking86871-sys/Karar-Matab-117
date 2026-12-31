@@ -71,7 +71,14 @@ export function StoreProductCard({
           ? { scale: [1, 0.96, 1.03, 1] }
           : { scale: 1 }
       }
-      transition={{ type: 'spring', stiffness: 420, damping: 22 }}
+      transition={
+        justAdded && !prefersReduced
+          ? {
+              scale: { duration: 0.38, ease: 'easeOut' },
+              y: { type: 'spring', stiffness: 420, damping: 22 },
+            }
+          : { type: 'spring', stiffness: 420, damping: 22 }
+      }
       className={`herbal-card-hover group w-full rounded-2xl bg-white dark:bg-[#0D2112] border transition-all flex flex-col h-full ${
         justAdded
           ? 'border-[#19b34a] ring-2 ring-[#19b34a]/35 shadow-[0_12px_28px_rgba(25,179,74,0.22)]'
