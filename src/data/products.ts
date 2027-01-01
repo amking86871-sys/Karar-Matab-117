@@ -971,6 +971,7 @@ export const DEFAULT_STORE_CONFIG: StoreConfig = {
   standardShippingFee: 200,
   expressShippingFee: 350,
   flashSaleEndsAt: new Date(Date.now() + 1000 * 60 * 60 * 36).toISOString(),
+  whatsappNumber: '+92 309 7668510',
   sections: DEFAULT_HOMEPAGE_SECTIONS,
   customSections: [],
   dealMediaItems: DEFAULT_DEAL_MEDIA_ITEMS,

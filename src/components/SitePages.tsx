@@ -1561,7 +1561,7 @@ export function SitePages({
                 </div>
               </div>
               <div className="space-y-2 text-xs text-gray-700 pt-2 border-t border-gray-100">
-                <p className="flex items-center gap-2"><Phone className="w-4 h-4 text-[#074d1b]" /> WhatsApp Desk: +92 300 1234567 (24/7)</p>
+                <p className="flex items-center gap-2"><Phone className="w-4 h-4 text-[#074d1b]" /> WhatsApp Desk: +92 309 7668510 (24/7)</p>
                 <p className="flex items-center gap-2"><Mail className="w-4 h-4 text-[#074d1b]" /> Email: care@kararmatab.pk</p>
                 <p className="flex items-center gap-2"><MapPin className="w-4 h-4 text-[#074d1b]" /> Dispensary: Lahore, Pakistan — Nationwide Delivery</p>
               </div>

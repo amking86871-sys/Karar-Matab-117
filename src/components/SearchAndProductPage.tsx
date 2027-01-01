@@ -869,7 +869,7 @@ export function ProductDetailPage({
                   7-Day Sealed Integrity Guarantee
                 </p>
                 <p>
-                  If your jar seal arrives damaged, leaked, or mismatched during transit, share a quick photo on our 24/7 WhatsApp desk (+92 300 1234567) within 7 days of delivery for a zero-cost replacement or full refund.
+                  If your jar seal arrives damaged, leaked, or mismatched during transit, share a quick photo on our 24/7 WhatsApp desk (+92 309 7668510) within 7 days of delivery for a zero-cost replacement or full refund.
                 </p>
               </div>
             )}

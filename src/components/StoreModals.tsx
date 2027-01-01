@@ -130,7 +130,7 @@ export interface OnlineOrderContext {
   clearCartOnPlace?: boolean;
 }
 
-export function normalizeWhatsAppDigits(raw: string, fallback = '923001234567') {
+export function normalizeWhatsAppDigits(raw: string, fallback = '923097668510') {
   const digits = raw.replace(/[^0-9]/g, '');
   if (!digits) return fallback;
   if (digits.startsWith('0') && digits.length === 11) {
@@ -139,7 +139,7 @@ export function normalizeWhatsAppDigits(raw: string, fallback = '923001234567') 
   return digits;
 }
 
-export function buildWhatsAppOrderUrl(text: string, recipientPhone = '923001234567') {
+export function buildWhatsAppOrderUrl(text: string, recipientPhone = '923097668510') {
   const phoneDigits = normalizeWhatsAppDigits(recipientPhone);
   return `https://wa.me/${phoneDigits}?text=${encodeURIComponent(text)}`;
 }
@@ -190,7 +190,7 @@ export function OnlineOrderModal({
   const [customerPhone, setCustomerPhone] = useState('');
   const [customerName, setCustomerName] = useState('');
   const [city, setCity] = useState('');
-  const [recipientPhone, setRecipientPhone] = useState('+92 300 1234567');
+  const [recipientPhone, setRecipientPhone] = useState('+92 309 7668510');
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
   const [isSending, setIsSending] = useState(false);
@@ -207,7 +207,7 @@ export function OnlineOrderModal({
     setIsSending(false);
     setSentResult(null);
     setMessage(context.defaultMessage);
-    setRecipientPhone('+92 300 1234567');
+    setRecipientPhone('+92 309 7668510');
     try {
       const raw = localStorage.getItem('karar_matab_checkout_info');
       if (raw) {
@@ -306,7 +306,7 @@ export function OnlineOrderModal({
       waUrl,
       orderId: placedOrderId,
       phone: cleanPhone,
-      recipient: recipientPhone.trim() || '+92 300 1234567',
+      recipient: recipientPhone.trim() || '+92 309 7668510',
     });
     onNotify(
       placedOrderId
@@ -472,7 +472,7 @@ export function OnlineOrderModal({
                     type="tel"
                     value={recipientPhone}
                     onChange={(e) => setRecipientPhone(e.target.value)}
-                    placeholder="+92 300 1234567"
+                    placeholder="+92 309 7668510"
                     className="w-full px-3 py-2 text-xs border border-gray-300 rounded-lg bg-[#fafafa] focus:bg-white focus:outline-none focus:border-[#074d1b]"
                   />
                 </div>
@@ -3620,7 +3620,7 @@ export function UtilityModal({
 
           {type === 'contact' && (
             <div className="space-y-2">
-              <p><strong>WhatsApp & Order Desk:</strong> +92 300 1234567 (24/7 Support)</p>
+              <p><strong>WhatsApp & Order Desk:</strong> +92 309 7668510 (24/7 Support)</p>
               <p><strong>Email:</strong> care@kararmatab.pk</p>
               <p><strong>Matab Dispensary:</strong> Lahore, Pakistan — Nationwide Cash on Delivery</p>
             </div>

@@ -979,7 +979,7 @@ VALUES (
     "standardShippingFee": 200,
     "expressShippingFee": 350,
     "taxRatePercent": 0,
-    "whatsappNumber": "+923001234567",
+    "whatsappNumber": "+923097668510",
     "supportEmail": "info@kararmatab.com",
     "announcementText": "Free Delivery Across Pakistan on Orders Over PKR 2,000 | 100% Pure Unani Herbs",
     "sections": {

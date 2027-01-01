@@ -4708,8 +4708,9 @@ export function AdminDashboardPage({
                 <div>
                   <label className="block font-bold mb-1">Support WhatsApp Number</label>
                   <input
-                    value={configDraft.whatsappNumber}
+                    value={configDraft.whatsappNumber ?? '+92 309 7668510'}
                     onChange={(e) => setConfigDraft({ ...configDraft, whatsappNumber: e.target.value })}
+                    placeholder="03097668510"
                     className="w-full px-3 py-2 border rounded-lg dark:bg-[#0c1811] dark:border-emerald-800"
                   />
                 </div>
