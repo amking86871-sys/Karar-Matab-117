@@ -9,7 +9,7 @@
 -- 1. Open Supabase Dashboard -> SQL Editor -> "+ New query".
 -- 2. Paste this ENTIRE file and click "Run".
 -- 3. Safe & idempotent: can be re-run without destroying existing data.
--- 4. Includes ALL 25 tables, hardened RLS policies, triggers, RPC functions,
+-- 4. Includes ALL 26 tables, hardened RLS policies, triggers, RPC functions,
 --    Storage bucket (`product-images`), Realtime publications, and seed data.
 -- ==============================================================================
 
@@ -283,19 +283,93 @@ CREATE TABLE IF NOT EXISTS public.site_settings (
 );
 
 -- ==============================================================================
--- 13. BLOGS (Unani Wellness Journal)
+-- 13. BLOGS (Unani Wellness Journal & Full CMS Management)
 -- ==============================================================================
 CREATE TABLE IF NOT EXISTS public.blogs (
   id TEXT PRIMARY KEY,
   title TEXT NOT NULL,
+  slug TEXT DEFAULT '',
+  excerpt TEXT DEFAULT '',
+  author TEXT DEFAULT 'Karar Matab Editorial',
   read_time TEXT DEFAULT '4 min read',
   category TEXT NOT NULL DEFAULT 'Men''s Vitality',
-  summary TEXT NOT NULL,
+  summary TEXT NOT NULL DEFAULT '',
   content JSONB NOT NULL DEFAULT '[]'::jsonb,
+  content_html TEXT DEFAULT '',
   related_product_id TEXT DEFAULT '',
-  is_published BOOLEAN DEFAULT true,
+  status TEXT NOT NULL DEFAULT 'published' CHECK (status IN ('draft', 'published', 'scheduled')),
+  scheduled_at TIMESTAMPTZ,
+  cover_image TEXT DEFAULT '',
+  seo_keywords TEXT DEFAULT '',
+  tags TEXT DEFAULT '',
+  meta_title TEXT DEFAULT '',
+  meta_description TEXT DEFAULT '',
+  canonical_url TEXT DEFAULT '',
+  robots_meta TEXT DEFAULT 'index, follow',
+  og_image TEXT DEFAULT '',
+  display_page TEXT DEFAULT 'everywhere',
+  display_section TEXT DEFAULT 'any',
+  feature_on JSONB NOT NULL DEFAULT '[]'::jsonb,
+  show_in_related BOOLEAN NOT NULL DEFAULT true,
+  is_featured BOOLEAN NOT NULL DEFAULT false,
+  views_count INTEGER NOT NULL DEFAULT 0,
+  is_published BOOLEAN NOT NULL DEFAULT true,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- Safe migrations for existing blogs tables
+ALTER TABLE public.blogs ADD COLUMN IF NOT EXISTS slug TEXT DEFAULT '';
+ALTER TABLE public.blogs ADD COLUMN IF NOT EXISTS excerpt TEXT DEFAULT '';
+ALTER TABLE public.blogs ADD COLUMN IF NOT EXISTS author TEXT DEFAULT 'Karar Matab Editorial';
+ALTER TABLE public.blogs ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'published';
+ALTER TABLE public.blogs ADD COLUMN IF NOT EXISTS scheduled_at TIMESTAMPTZ;
+ALTER TABLE public.blogs ADD COLUMN IF NOT EXISTS cover_image TEXT DEFAULT '';
+ALTER TABLE public.blogs ADD COLUMN IF NOT EXISTS content_html TEXT DEFAULT '';
+ALTER TABLE public.blogs ADD COLUMN IF NOT EXISTS seo_keywords TEXT DEFAULT '';
+ALTER TABLE public.blogs ADD COLUMN IF NOT EXISTS tags TEXT DEFAULT '';
+ALTER TABLE public.blogs ADD COLUMN IF NOT EXISTS meta_title TEXT DEFAULT '';
+ALTER TABLE public.blogs ADD COLUMN IF NOT EXISTS meta_description TEXT DEFAULT '';
+ALTER TABLE public.blogs ADD COLUMN IF NOT EXISTS canonical_url TEXT DEFAULT '';
+ALTER TABLE public.blogs ADD COLUMN IF NOT EXISTS robots_meta TEXT DEFAULT 'index, follow';
+ALTER TABLE public.blogs ADD COLUMN IF NOT EXISTS og_image TEXT DEFAULT '';
+ALTER TABLE public.blogs ADD COLUMN IF NOT EXISTS display_page TEXT DEFAULT 'everywhere';
+ALTER TABLE public.blogs ADD COLUMN IF NOT EXISTS display_section TEXT DEFAULT 'any';
+ALTER TABLE public.blogs ADD COLUMN IF NOT EXISTS feature_on JSONB NOT NULL DEFAULT '[]'::jsonb;
+ALTER TABLE public.blogs ADD COLUMN IF NOT EXISTS show_in_related BOOLEAN NOT NULL DEFAULT true;
+ALTER TABLE public.blogs ADD COLUMN IF NOT EXISTS is_featured BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE public.blogs ADD COLUMN IF NOT EXISTS views_count INTEGER NOT NULL DEFAULT 0;
+
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint WHERE conname = 'blogs_status_check'
+  ) THEN
+    ALTER TABLE public.blogs
+      ADD CONSTRAINT blogs_status_check
+      CHECK (status IN ('draft', 'published', 'scheduled'));
+  END IF;
+EXCEPTION
+  WHEN others THEN
+    RAISE NOTICE 'Skipped blogs_status_check update: %', SQLERRM;
+END $$;
+
+-- ==============================================================================
+-- 13B. BLOG_COMMENTS (Moderated Blog Comments & Admin Replies)
+-- ==============================================================================
+CREATE TABLE IF NOT EXISTS public.blog_comments (
+  id TEXT PRIMARY KEY,
+  blog_id TEXT NOT NULL REFERENCES public.blogs(id) ON DELETE CASCADE,
+  parent_id TEXT DEFAULT '',
+  author_name TEXT NOT NULL,
+  author_email TEXT DEFAULT '',
+  is_admin_reply BOOLEAN NOT NULL DEFAULT false,
+  content TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'approved', 'rejected', 'spam')),
+  likes INTEGER NOT NULL DEFAULT 0,
+  dislikes INTEGER NOT NULL DEFAULT 0,
+  ip_hash TEXT DEFAULT '',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
 -- ==============================================================================
@@ -483,6 +557,13 @@ CREATE INDEX IF NOT EXISTS idx_orders_user_id ON public.orders (user_id);
 CREATE INDEX IF NOT EXISTS idx_orders_order_code ON public.orders (order_code);
 CREATE INDEX IF NOT EXISTS idx_reviews_product_id ON public.reviews (product_id);
 CREATE INDEX IF NOT EXISTS idx_blogs_created_at ON public.blogs (created_at DESC);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_blogs_unique_slug
+  ON public.blogs (lower(slug))
+  WHERE slug IS NOT NULL AND slug <> '';
+CREATE INDEX IF NOT EXISTS idx_blogs_status_scheduled
+  ON public.blogs (status, scheduled_at DESC);
+CREATE INDEX IF NOT EXISTS idx_blog_comments_blog_id
+  ON public.blog_comments (blog_id, status);
 CREATE INDEX IF NOT EXISTS idx_app_updates_published_at ON public.app_updates (published_at DESC);
 CREATE INDEX IF NOT EXISTS idx_app_updates_version ON public.app_updates (version);
 CREATE INDEX IF NOT EXISTS idx_push_subscriptions_active
@@ -604,7 +685,7 @@ BEGIN
       AND tablename IN (
         'profiles', 'categories', 'products', 'orders', 'order_items',
         'payments', 'cart_items', 'wishlists', 'reviews', 'coupons',
-        'contact_messages', 'site_settings', 'blogs', 'app_updates',
+        'contact_messages', 'site_settings', 'blogs', 'blog_comments', 'app_updates',
         'push_subscriptions', 'order_notes', 'woocommerce_sync_log',
         'woocommerce_entity_map', 'woocommerce_webhook_events',
         'affiliate_products', 'affiliate_clicks', 'subscribers',
@@ -708,10 +789,24 @@ CREATE POLICY "site_settings_read" ON public.site_settings FOR SELECT USING (tru
 CREATE POLICY "site_settings_admin" ON public.site_settings
   FOR ALL USING (public.is_admin()) WITH CHECK (public.is_admin());
 
--- 13. blogs
+-- 13. blogs (Public reads published or due scheduled posts; admin manages all)
 ALTER TABLE public.blogs ENABLE ROW LEVEL SECURITY;
-CREATE POLICY "blogs_read_public" ON public.blogs FOR SELECT USING (is_published = true OR public.is_admin());
+CREATE POLICY "blogs_read_public" ON public.blogs
+  FOR SELECT USING (
+    status = 'published'
+    OR (status = 'scheduled' AND scheduled_at IS NOT NULL AND scheduled_at <= NOW())
+    OR public.is_admin()
+  );
 CREATE POLICY "blogs_admin_all" ON public.blogs
+  FOR ALL USING (public.is_admin()) WITH CHECK (public.is_admin());
+
+-- 13B. blog_comments (Public reads approved & submits pending; admin moderates all)
+ALTER TABLE public.blog_comments ENABLE ROW LEVEL SECURITY;
+CREATE POLICY "blog_comments_read_approved" ON public.blog_comments
+  FOR SELECT USING (status = 'approved' OR public.is_admin());
+CREATE POLICY "blog_comments_insert_public" ON public.blog_comments
+  FOR INSERT WITH CHECK (status = 'pending' AND is_admin_reply = false);
+CREATE POLICY "blog_comments_admin_all" ON public.blog_comments
   FOR ALL USING (public.is_admin()) WITH CHECK (public.is_admin());
 
 -- 14. app_updates
@@ -929,7 +1024,7 @@ DECLARE
   t TEXT;
 BEGIN
   FOREACH t IN ARRAY ARRAY[
-    'products', 'categories', 'orders', 'site_settings', 'reviews', 'blogs', 'app_updates', 'affiliate_products'
+    'products', 'categories', 'orders', 'site_settings', 'reviews', 'blogs', 'blog_comments', 'app_updates', 'affiliate_products'
   ]
   LOOP
     IF NOT EXISTS (

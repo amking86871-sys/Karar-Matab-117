@@ -37,6 +37,7 @@ ALTER TABLE public.blogs ADD COLUMN IF NOT EXISTS display_section TEXT DEFAULT '
 ALTER TABLE public.blogs ADD COLUMN IF NOT EXISTS feature_on JSONB NOT NULL DEFAULT '[]'::jsonb;
 ALTER TABLE public.blogs ADD COLUMN IF NOT EXISTS show_in_related BOOLEAN NOT NULL DEFAULT true;
 ALTER TABLE public.blogs ADD COLUMN IF NOT EXISTS is_featured BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE public.blogs ADD COLUMN IF NOT EXISTS views_count INTEGER NOT NULL DEFAULT 0;
 
 -- 3. Enforce status check and unique slug (ignores empty legacy slugs)
 DO $$
