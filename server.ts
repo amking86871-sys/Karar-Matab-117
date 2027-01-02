@@ -281,6 +281,63 @@ db.exec(`
   }
 })();
 
+// Safely migrate existing blogs table columns for full Blog Post Management
+(() => {
+  const cols = db.prepare('PRAGMA table_info(blogs)').all() as Array<{ name: string }>;
+  const existing = new Set(cols.map((c) => c.name));
+  const migrations: Array<[string, string]> = [
+    ['slug', "ALTER TABLE blogs ADD COLUMN slug TEXT DEFAULT ''"],
+    ['excerpt', "ALTER TABLE blogs ADD COLUMN excerpt TEXT DEFAULT ''"],
+    ['author', "ALTER TABLE blogs ADD COLUMN author TEXT DEFAULT 'Karar Matab Editorial'"],
+    ['status', "ALTER TABLE blogs ADD COLUMN status TEXT NOT NULL DEFAULT 'published'"],
+    ['scheduled_at', "ALTER TABLE blogs ADD COLUMN scheduled_at TEXT DEFAULT ''"],
+    ['cover_image', "ALTER TABLE blogs ADD COLUMN cover_image TEXT DEFAULT ''"],
+    ['content_html', "ALTER TABLE blogs ADD COLUMN content_html TEXT DEFAULT ''"],
+    ['seo_keywords', "ALTER TABLE blogs ADD COLUMN seo_keywords TEXT DEFAULT ''"],
+    ['tags', "ALTER TABLE blogs ADD COLUMN tags TEXT DEFAULT ''"],
+    ['meta_title', "ALTER TABLE blogs ADD COLUMN meta_title TEXT DEFAULT ''"],
+    ['meta_description', "ALTER TABLE blogs ADD COLUMN meta_description TEXT DEFAULT ''"],
+    ['canonical_url', "ALTER TABLE blogs ADD COLUMN canonical_url TEXT DEFAULT ''"],
+    ['robots_meta', "ALTER TABLE blogs ADD COLUMN robots_meta TEXT DEFAULT 'index, follow'"],
+    ['og_image', "ALTER TABLE blogs ADD COLUMN og_image TEXT DEFAULT ''"],
+    ['display_page', "ALTER TABLE blogs ADD COLUMN display_page TEXT DEFAULT 'everywhere'"],
+    ['display_section', "ALTER TABLE blogs ADD COLUMN display_section TEXT DEFAULT 'any'"],
+    ['feature_on_json', "ALTER TABLE blogs ADD COLUMN feature_on_json TEXT DEFAULT '[]'"],
+    ['show_in_related', 'ALTER TABLE blogs ADD COLUMN show_in_related INTEGER NOT NULL DEFAULT 1'],
+    ['is_featured', 'ALTER TABLE blogs ADD COLUMN is_featured INTEGER NOT NULL DEFAULT 0'],
+    ['views_count', 'ALTER TABLE blogs ADD COLUMN views_count INTEGER NOT NULL DEFAULT 0'],
+    ['updated_at', "ALTER TABLE blogs ADD COLUMN updated_at TEXT DEFAULT ''"],
+  ];
+  for (const [colName, ddl] of migrations) {
+    if (!existing.has(colName)) {
+      db.exec(ddl);
+    }
+  }
+  try {
+    db.exec('CREATE INDEX IF NOT EXISTS idx_blogs_status ON blogs(status)');
+    db.exec('CREATE INDEX IF NOT EXISTS idx_blogs_slug ON blogs(slug)');
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS blog_comments (
+        id TEXT PRIMARY KEY,
+        blog_id TEXT NOT NULL,
+        parent_id TEXT DEFAULT '',
+        author_name TEXT NOT NULL,
+        author_email TEXT DEFAULT '',
+        is_admin_reply INTEGER NOT NULL DEFAULT 0,
+        content TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'pending',
+        likes INTEGER NOT NULL DEFAULT 0,
+        dislikes INTEGER NOT NULL DEFAULT 0,
+        ip_hash TEXT DEFAULT '',
+        created_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_blog_comments_blog_id ON blog_comments(blog_id, status);
+    `);
+  } catch {
+    // ignore index creation issues on older sqlite builds
+  }
+})();
+
 // Seed baseline release v1.0.0 if app_updates is empty
 (() => {
   const cnt = db.prepare('SELECT COUNT(*) as cnt FROM app_updates').get() as { cnt: number };
@@ -3316,69 +3373,691 @@ async function startServer() {
     return res.json({ settings: merged });
   });
 
-  app.get('/api/blogs', (_req: Request, res: Response) => {
-    const rows = db.prepare('SELECT * FROM blogs ORDER BY created_at DESC').all() as Record<
-      string,
-      unknown
-    >[];
-    return res.json({
-      blogs: rows.map((r) => ({
-        id: String(r.id),
-        title: String(r.title),
-        readTime: String(r.read_time || '4 min read'),
-        category: String(r.category || "Men's Vitality"),
-        summary: String(r.summary || ''),
-        content: safeJsonParse<string[]>(r.content_json, []),
-        relatedProductId: String(r.related_product_id || ''),
-      })),
-    });
-  });
+  function slugifyServerBlog(input: string): string {
+    return String(input || '')
+      .toLowerCase()
+      .trim()
+      .replace(/['"`’‘]/g, '')
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 90);
+  }
 
-  app.post('/api/blogs', requireAdmin, (req: Request, res: Response) => {
-    const body = req.body as {
-      id?: string;
-      title?: string;
-      readTime?: string;
-      category?: string;
-      summary?: string;
-      content?: string[];
-      relatedProductId?: string;
-    };
-    const title = typeof body.title === 'string' ? body.title.trim() : '';
-    const summary = typeof body.summary === 'string' ? body.summary.trim() : '';
-    if (!title || !summary) {
-      return res.status(400).json({ error: 'Blog title and summary are required.' });
+  function normalizePktSchedule(raw?: string): string {
+    const trimmed = String(raw || '').trim();
+    if (!trimmed) return '';
+    if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(trimmed)) return `${trimmed}:00+05:00`;
+    if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}$/.test(trimmed)) return `${trimmed}+05:00`;
+    const ms = Date.parse(trimmed);
+    return Number.isNaN(ms) ? '' : new Date(ms).toISOString();
+  }
+
+  function sanitizeBlogHtmlServer(rawHtml: string): string {
+    const input = String(rawHtml || '').trim();
+    if (!input) return '';
+    const allowedTags = new Set([
+      'h1', 'h2', 'h3', 'h4', 'p', 'br', 'hr',
+      'strong', 'b', 'em', 'i', 'u', 's',
+      'ul', 'ol', 'li', 'a', 'img', 'blockquote',
+      'div', 'span', 'table', 'thead', 'tbody', 'tr', 'th', 'td',
+      'details', 'summary', 'pre', 'code', 'figure', 'figcaption',
+    ]);
+    // 1. Strip dangerous tags AND their inner contents
+    let cleaned = input.replace(
+      /<\s*(script|style|iframe|object|embed|svg|math|form|input|textarea|select|button|noscript|template)[^>]*>[\s\S]*?<\s*\/\s*\1\s*>/gi,
+      ''
+    );
+    cleaned = cleaned.replace(
+      /<\s*(script|style|iframe|object|embed|input|link|meta|base|svg|math|form|button)[^>]*\/?\s*>/gi,
+      ''
+    );
+    // 2. Allowlist tags and safe attributes only
+    cleaned = cleaned.replace(/<\s*(\/?)\s*([a-zA-Z0-9-]+)([^>]*)>/g, (_m, slash, tagRaw, attrsRaw) => {
+      const tag = String(tagRaw).toLowerCase();
+      if (!allowedTags.has(tag)) return '';
+      if (slash) return `</${tag}>`;
+      const isSelfClose = tag === 'br' || tag === 'hr' || tag === 'img';
+      const safeAttrs: string[] = [];
+      const attrRegex = /([a-zA-Z0-9-:]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/g;
+      let match: RegExpExecArray | null;
+      while ((match = attrRegex.exec(String(attrsRaw || ''))) !== null) {
+        const attrName = match[1].toLowerCase();
+        const attrVal = (match[2] ?? match[3] ?? match[4] ?? '').trim();
+        if (attrName.startsWith('on') || attrName === 'style' || attrName === 'srcdoc') continue;
+        if (attrName === 'class') {
+          const safeClass = attrVal.replace(/[^a-zA-Z0-9_\-:\/\[\]#.\s]/g, '').slice(0, 320);
+          if (safeClass) safeAttrs.push(`class="${safeClass}"`);
+        } else if (tag === 'a' && attrName === 'href') {
+          const ok =
+            attrVal.startsWith('/') ||
+            attrVal.startsWith('#') ||
+            /^https?:\/\//i.test(attrVal) ||
+            /^mailto:/i.test(attrVal) ||
+            /^tel:/i.test(attrVal);
+          if (ok) {
+            const escaped = attrVal.replace(/"/g, '&quot;');
+            safeAttrs.push(`href="${escaped}"`);
+            if (/^https?:\/\//i.test(attrVal)) safeAttrs.push('rel="noopener noreferrer"');
+          }
+        } else if (tag === 'a' && attrName === 'target' && (attrVal === '_blank' || attrVal === '_self')) {
+          safeAttrs.push(`target="${attrVal}"`);
+        } else if (tag === 'img' && attrName === 'src') {
+          const ok =
+            attrVal.startsWith('/') ||
+            /^https?:\/\//i.test(attrVal) ||
+            /^data:image\/(png|jpe?g|webp|gif);base64,[a-zA-Z0-9+/=]+$/i.test(attrVal);
+          if (ok) safeAttrs.push(`src="${attrVal.replace(/"/g, '&quot;')}"`);
+        } else if (
+          (tag === 'img' && ['alt', 'title', 'width', 'height', 'loading'].includes(attrName)) ||
+          (tag === 'div' && ['data-block', 'data-product-id'].includes(attrName)) ||
+          ((tag === 'td' || tag === 'th') && ['colspan', 'rowspan'].includes(attrName)) ||
+          (tag === 'a' && attrName === 'title')
+        ) {
+          safeAttrs.push(`${attrName}="${attrVal.replace(/"/g, '&quot;').slice(0, 300)}"`);
+        }
+      }
+      return `<${tag}${safeAttrs.length ? ' ' + safeAttrs.join(' ') : ''}${isSelfClose ? ' /' : ''}>`;
+    });
+    return cleaned.slice(0, 120000);
+  }
+
+  function isServerBlogPublic(row: Record<string, unknown>): boolean {
+    const status = String(row.status || 'published').toLowerCase();
+    if (status === 'draft') return false;
+    if (status === 'scheduled') {
+      const sched = String(row.scheduled_at || '').trim();
+      if (!sched) return false;
+      const ms = Date.parse(sched);
+      if (Number.isNaN(ms)) return false;
+      return ms <= Date.now();
     }
-    const id = typeof body.id === 'string' && body.id.trim() ? body.id.trim() : `blog-${Date.now()}`;
-    const readTime = typeof body.readTime === 'string' && body.readTime.trim() ? body.readTime.trim() : '4 min read';
-    const category = typeof body.category === 'string' && body.category.trim() ? body.category.trim() : "Men's Vitality";
-    const content = Array.isArray(body.content)
-      ? body.content.map((p) => String(p)).filter(Boolean)
-      : [summary];
-    const relatedProductId = typeof body.relatedProductId === 'string' ? body.relatedProductId.trim() : '';
-    const createdAt = new Date().toISOString();
+    return true;
+  }
+
+  function mapServerBlogRow(r: Record<string, unknown>) {
+    const summary = String(r.excerpt || r.summary || '');
+    const statusRaw = String(r.status || 'published').toLowerCase();
+    const status = statusRaw === 'draft' || statusRaw === 'scheduled' ? statusRaw : 'published';
+    const rawContent = safeJsonParse<string[]>(r.content_json, []);
+    const slug = String(r.slug || '').trim() || slugifyServerBlog(String(r.title || r.id || ''));
+    return {
+      id: String(r.id),
+      title: String(r.title),
+      slug,
+      excerpt: summary,
+      summary,
+      author: String(r.author || 'Karar Matab Editorial'),
+      readTime: String(r.read_time || '4 min read'),
+      category: String(r.category || "Men's Vitality"),
+      content: rawContent,
+      contentHtml: String(r.content_html || ''),
+      relatedProductId: String(r.related_product_id || ''),
+      status,
+      scheduledAt: String(r.scheduled_at || ''),
+      coverImage: String(r.cover_image || ''),
+      seoKeywords: String(r.seo_keywords || ''),
+      tags: String(r.tags || ''),
+      metaTitle: String(r.meta_title || ''),
+      metaDescription: String(r.meta_description || ''),
+      canonicalUrl: String(r.canonical_url || ''),
+      robotsMeta: String(r.robots_meta || 'index, follow'),
+      ogImage: String(r.og_image || ''),
+      displayPage: String(r.display_page || 'everywhere'),
+      displaySection: String(r.display_section || 'any'),
+      featureOn: safeJsonParse<string[]>(r.feature_on_json, []),
+      showInRelated: r.show_in_related === undefined ? true : Boolean(r.show_in_related),
+      isFeatured: Boolean(r.is_featured),
+      viewsCount: Number(r.views_count || 0),
+      commentsCount: (() => {
+        try {
+          const row = db
+            .prepare("SELECT COUNT(*) as cnt FROM blog_comments WHERE blog_id = ? AND status = 'approved'")
+            .get(String(r.id)) as { cnt: number } | undefined;
+          return Number(row?.cnt || 0);
+        } catch {
+          return 0;
+        }
+      })(),
+      createdAt: String(r.created_at || ''),
+      updatedAt: String(r.updated_at || r.created_at || ''),
+    };
+  }
+
+  function extractServerParagraphs(html: string): string[] {
+    return String(html || '')
+      .replace(/<\/(p|h1|h2|h3|h4|li|blockquote|div|summary)>/gi, '\n')
+      .replace(/<br\s*\/?>/gi, '\n')
+      .replace(/<[^>]+>/g, '')
+      .split(/\n+/)
+      .map((line) => line.replace(/&nbsp;/g, ' ').replace(/\s+/g, ' ').trim())
+      .filter(Boolean)
+      .slice(0, 40);
+  }
+
+  function upsertServerBlog(req: Request, res: Response, forcedId?: string) {
+    const body = (req.body || {}) as Record<string, unknown>;
+    const title = typeof body.title === 'string' ? body.title.trim() : '';
+    const excerptRaw =
+      typeof body.excerpt === 'string' && body.excerpt.trim()
+        ? body.excerpt.trim()
+        : typeof body.summary === 'string'
+        ? body.summary.trim()
+        : '';
+    const author =
+      typeof body.author === 'string' && body.author.trim()
+        ? body.author.trim()
+        : 'Karar Matab Editorial';
+    const category =
+      typeof body.category === 'string' && body.category.trim()
+        ? body.category.trim()
+        : "Men's Vitality";
+
+    if (!title) {
+      return res.status(400).json({ error: 'Post title is required.' });
+    }
+    if (!excerptRaw) {
+      return res.status(400).json({ error: 'Excerpt (short summary) is required.' });
+    }
+
+    const id =
+      forcedId ||
+      (typeof body.id === 'string' && body.id.trim()
+        ? body.id.trim().replace(/[^a-zA-Z0-9_-]/g, '')
+        : `blog-${Date.now()}`);
+
+    const rawSlug = typeof body.slug === 'string' && body.slug.trim() ? body.slug.trim() : title;
+    const slug = slugifyServerBlog(rawSlug) || slugifyServerBlog(id);
+
+    const existingSlug = db
+      .prepare('SELECT id FROM blogs WHERE LOWER(slug) = LOWER(?) AND id != ? LIMIT 1')
+      .get(slug, id) as { id: string } | undefined;
+    if (existingSlug) {
+      return res.status(409).json({
+        error: `Slug "${slug}" is already used by another post. Please choose a unique slug.`,
+      });
+    }
+
+    const statusInput = String(body.status || 'draft').toLowerCase();
+    const status: 'draft' | 'published' | 'scheduled' =
+      statusInput === 'published' || statusInput === 'scheduled' ? statusInput : 'draft';
+    const scheduledAt = normalizePktSchedule(
+      typeof body.scheduledAt === 'string' ? body.scheduledAt : ''
+    );
+    if (status === 'scheduled' && !scheduledAt) {
+      return res.status(400).json({ error: 'Please select a valid schedule date & time (PKT).' });
+    }
+
+    const rawHtml = typeof body.contentHtml === 'string' ? body.contentHtml : '';
+    const contentHtml = sanitizeBlogHtmlServer(rawHtml);
+    const bodyContent = Array.isArray(body.content)
+      ? body.content.map((p) => String(p).trim()).filter(Boolean)
+      : [];
+    const content =
+      bodyContent.length > 0
+        ? bodyContent
+        : contentHtml
+        ? extractServerParagraphs(contentHtml)
+        : [excerptRaw];
+
+    const plainLen = (contentHtml || content.join(' '))
+      .replace(/<[^>]+>/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .split(' ')
+      .filter(Boolean).length;
+    const computedReadTime = `${Math.max(1, Math.round(plainLen / 180))} min read`;
+    const readTime =
+      typeof body.readTime === 'string' && body.readTime.trim()
+        ? body.readTime.trim()
+        : computedReadTime;
+
+    const coverImageRaw = typeof body.coverImage === 'string' ? body.coverImage.trim() : '';
+    const coverImage =
+      !coverImageRaw ||
+      coverImageRaw.startsWith('/') ||
+      /^https?:\/\//i.test(coverImageRaw) ||
+      /^data:image\/(png|jpe?g|webp|gif);base64,/i.test(coverImageRaw)
+        ? coverImageRaw
+        : '';
+
+    const ogImageRaw = typeof body.ogImage === 'string' ? body.ogImage.trim() : '';
+    const ogImage =
+      !ogImageRaw ||
+      ogImageRaw.startsWith('/') ||
+      /^https?:\/\//i.test(ogImageRaw) ||
+      /^data:image\/(png|jpe?g|webp|gif);base64,/i.test(ogImageRaw)
+        ? ogImageRaw
+        : '';
+
+    const relatedProductId =
+      typeof body.relatedProductId === 'string' ? body.relatedProductId.trim().slice(0, 100) : '';
+    const seoKeywords =
+      typeof body.seoKeywords === 'string' ? body.seoKeywords.trim().slice(0, 400) : '';
+    const tags = typeof body.tags === 'string' ? body.tags.trim().slice(0, 400) : '';
+    const metaTitle =
+      typeof body.metaTitle === 'string' ? body.metaTitle.trim().slice(0, 100) : '';
+    const metaDescription =
+      typeof body.metaDescription === 'string' ? body.metaDescription.trim().slice(0, 220) : '';
+    const canonicalUrl =
+      typeof body.canonicalUrl === 'string' ? body.canonicalUrl.trim().slice(0, 300) : '';
+    const robotsMeta =
+      typeof body.robotsMeta === 'string' && body.robotsMeta.trim()
+        ? body.robotsMeta.trim().slice(0, 60)
+        : 'index, follow';
+    const displayPage =
+      typeof body.displayPage === 'string' && body.displayPage.trim()
+        ? body.displayPage.trim().slice(0, 60)
+        : 'everywhere';
+    const displaySection =
+      typeof body.displaySection === 'string' && body.displaySection.trim()
+        ? body.displaySection.trim().slice(0, 60)
+        : 'any';
+    const featureOn = Array.isArray(body.featureOn)
+      ? body.featureOn.map((f) => String(f).trim()).filter(Boolean).slice(0, 12)
+      : [];
+    const showInRelated = body.showInRelated === undefined ? 1 : body.showInRelated ? 1 : 0;
+    const isFeatured = body.isFeatured ? 1 : 0;
+
+    const existingRow = db.prepare('SELECT created_at FROM blogs WHERE id = ?').get(id) as
+      | { created_at: string }
+      | undefined;
+    const nowIso = new Date().toISOString();
+    const createdAt = existingRow?.created_at || nowIso;
 
     db.prepare(`
-      INSERT INTO blogs (id, title, read_time, category, summary, content_json, related_product_id, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO blogs (
+        id, title, slug, excerpt, author, read_time, category, summary,
+        content_json, content_html, related_product_id, status, scheduled_at,
+        cover_image, seo_keywords, tags, meta_title, meta_description,
+        canonical_url, robots_meta, og_image, display_page, display_section,
+        feature_on_json, show_in_related, is_featured, created_at, updated_at
+      )
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(id) DO UPDATE SET
         title = excluded.title,
+        slug = excluded.slug,
+        excerpt = excluded.excerpt,
+        author = excluded.author,
         read_time = excluded.read_time,
         category = excluded.category,
         summary = excluded.summary,
         content_json = excluded.content_json,
-        related_product_id = excluded.related_product_id
-    `).run(id, title, readTime, category, summary, JSON.stringify(content), relatedProductId, createdAt);
+        content_html = excluded.content_html,
+        related_product_id = excluded.related_product_id,
+        status = excluded.status,
+        scheduled_at = excluded.scheduled_at,
+        cover_image = excluded.cover_image,
+        seo_keywords = excluded.seo_keywords,
+        tags = excluded.tags,
+        meta_title = excluded.meta_title,
+        meta_description = excluded.meta_description,
+        canonical_url = excluded.canonical_url,
+        robots_meta = excluded.robots_meta,
+        og_image = excluded.og_image,
+        display_page = excluded.display_page,
+        display_section = excluded.display_section,
+        feature_on_json = excluded.feature_on_json,
+        show_in_related = excluded.show_in_related,
+        is_featured = excluded.is_featured,
+        updated_at = excluded.updated_at
+    `).run(
+      id,
+      title,
+      slug,
+      excerptRaw,
+      author,
+      readTime,
+      category,
+      excerptRaw,
+      JSON.stringify(content),
+      contentHtml,
+      relatedProductId,
+      status,
+      scheduledAt,
+      coverImage,
+      seoKeywords,
+      tags,
+      metaTitle,
+      metaDescription,
+      canonicalUrl,
+      robotsMeta,
+      ogImage,
+      displayPage,
+      displaySection,
+      JSON.stringify(featureOn),
+      showInRelated,
+      isFeatured,
+      createdAt,
+      nowIso
+    );
 
-    return res.status(201).json({
-      blog: { id, title, readTime, category, summary, content, relatedProductId },
+    const saved = db.prepare('SELECT * FROM blogs WHERE id = ?').get(id) as Record<string, unknown>;
+    return res.status(forcedId ? 200 : 201).json({ blog: mapServerBlogRow(saved) });
+  }
+
+  app.get('/api/blogs', async (req: Request, res: Response) => {
+    const scope = String(req.query.scope || '').toLowerCase();
+    const isAdminScope = scope === 'admin';
+    if (isAdminScope) {
+      const admin = await verifyAdminBearer(req);
+      if (!admin) {
+        return res.status(401).json({ error: 'Admin authentication required to view drafts and scheduled posts.' });
+      }
+    }
+
+    const rows = db
+      .prepare('SELECT * FROM blogs ORDER BY is_featured DESC, created_at DESC')
+      .all() as Record<string, unknown>[];
+
+    const filtered = isAdminScope ? rows : rows.filter(isServerBlogPublic);
+    return res.json({
+      blogs: filtered.map(mapServerBlogRow),
     });
   });
 
-  app.delete('/api/blogs/:id', requireAdmin, (req: Request, res: Response) => {
+  app.post('/api/blogs', requireAdminStrict, (req: Request, res: Response) => {
+    try {
+      return upsertServerBlog(req, res);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to create blog post.';
+      return res.status(500).json({ error: msg });
+    }
+  });
+
+  app.put('/api/blogs/:id', requireAdminStrict, (req: Request, res: Response) => {
     const id = String(req.params.id || '').trim();
     if (!id) return res.status(400).json({ error: 'Blog ID required.' });
+    try {
+      return upsertServerBlog(req, res, id);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to update blog post.';
+      return res.status(500).json({ error: msg });
+    }
+  });
+
+  app.delete('/api/blogs/:id', requireAdminStrict, (req: Request, res: Response) => {
+    const id = String(req.params.id || '').trim();
+    if (!id) return res.status(400).json({ error: 'Blog ID required.' });
+    const existing = db.prepare('SELECT id FROM blogs WHERE id = ?').get(id);
+    if (!existing) return res.status(404).json({ error: 'Blog post not found.' });
+    db.prepare('DELETE FROM blog_comments WHERE blog_id = ?').run(id);
     db.prepare('DELETE FROM blogs WHERE id = ?').run(id);
+    return res.json({ ok: true });
+  });
+
+  // In-memory rate limits & helpers for blog views, comments & reactions
+  const blogViewThrottle = new Map<string, number>();
+  const blogCommentRate = new Map<string, { timestamps: number[] }>();
+  const blogReactionThrottle = new Map<string, number>();
+
+  function getClientIp(req: Request): string {
+    const xf = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim();
+    return xf || req.socket.remoteAddress || 'unknown';
+  }
+
+  function hashIp(ip: string): string {
+    return crypto.createHash('sha256').update(`km-blog:${ip}`).digest('hex').slice(0, 16);
+  }
+
+  function sanitizeCommentPlainText(raw: string, maxLen: number): string {
+    return String(raw || '')
+      .replace(/<[^>]*>/g, '')
+      .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, maxLen);
+  }
+
+  function mapPublicCommentRow(r: Record<string, unknown>) {
+    return {
+      id: String(r.id),
+      blogId: String(r.blog_id),
+      parentId: String(r.parent_id || ''),
+      authorName: String(r.author_name || 'Reader'),
+      isAdminReply: Boolean(r.is_admin_reply),
+      content: String(r.content || ''),
+      status: String(r.status || 'pending') as 'pending' | 'approved',
+      likes: Number(r.likes || 0),
+      dislikes: Number(r.dislikes || 0),
+      createdAt: String(r.created_at || ''),
+    };
+  }
+
+  // Real view increment (rate-limited: 1 count per IP per post per 10 minutes)
+  app.post('/api/blogs/:id/view', (req: Request, res: Response) => {
+    const id = String(req.params.id || '').trim();
+    if (!id) return res.status(400).json({ error: 'Blog ID required.' });
+    const post = db.prepare('SELECT id, status, scheduled_at, views_count FROM blogs WHERE id = ?').get(id) as
+      | Record<string, unknown>
+      | undefined;
+    if (!post || !isServerBlogPublic(post)) {
+      return res.status(404).json({ error: 'Post not found.' });
+    }
+    const key = `${hashIp(getClientIp(req))}:${id}`;
+    const now = Date.now();
+    const last = blogViewThrottle.get(key) || 0;
+    if (now - last > 10 * 60 * 1000) {
+      db.prepare('UPDATE blogs SET views_count = COALESCE(views_count, 0) + 1 WHERE id = ?').run(id);
+      blogViewThrottle.set(key, now);
+    }
+    const updated = db.prepare('SELECT views_count FROM blogs WHERE id = ?').get(id) as
+      | { views_count: number }
+      | undefined;
+    return res.json({ viewsCount: Number(updated?.views_count || 0) });
+  });
+
+  // Public approved comments for a post
+  app.get('/api/blogs/:id/comments', (req: Request, res: Response) => {
+    const id = String(req.params.id || '').trim();
+    if (!id) return res.status(400).json({ error: 'Blog ID required.' });
+    const post = db.prepare('SELECT id, status, scheduled_at FROM blogs WHERE id = ?').get(id) as
+      | Record<string, unknown>
+      | undefined;
+    if (!post || !isServerBlogPublic(post)) {
+      return res.status(404).json({ error: 'Post not found.' });
+    }
+    const rows = db
+      .prepare(
+        "SELECT id, blog_id, parent_id, author_name, is_admin_reply, content, status, likes, dislikes, created_at FROM blog_comments WHERE blog_id = ? AND status = 'approved' ORDER BY created_at ASC"
+      )
+      .all(id) as Record<string, unknown>[];
+    return res.json({
+      comments: rows.map(mapPublicCommentRow),
+      total: rows.length,
+    });
+  });
+
+  // Public submit comment or reply (saved as Pending until admin approves; spam + rate limited)
+  app.post('/api/blogs/:id/comments', (req: Request, res: Response) => {
+    const blogId = String(req.params.id || '').trim();
+    if (!blogId) return res.status(400).json({ error: 'Blog ID required.' });
+    const post = db.prepare('SELECT id, status, scheduled_at FROM blogs WHERE id = ?').get(blogId) as
+      | Record<string, unknown>
+      | undefined;
+    if (!post || !isServerBlogPublic(post)) {
+      return res.status(404).json({ error: 'Post not found.' });
+    }
+
+    const body = (req.body || {}) as Record<string, unknown>;
+    // Honeypot anti-spam trap
+    if (typeof body.website === 'string' && body.website.trim().length > 0) {
+      return res.status(400).json({ error: 'Comment rejected by spam protection.' });
+    }
+
+    const ipKey = hashIp(getClientIp(req));
+    const now = Date.now();
+    const record = blogCommentRate.get(ipKey) || { timestamps: [] };
+    record.timestamps = record.timestamps.filter((t) => now - t < 10 * 60 * 1000);
+    if (record.timestamps.length >= 5) {
+      return res.status(429).json({ error: 'Too many comments submitted recently. Please wait a few minutes.' });
+    }
+    const lastTs = record.timestamps[record.timestamps.length - 1] || 0;
+    if (now - lastTs < 8 * 1000) {
+      return res.status(429).json({ error: 'Please wait a few seconds before posting another comment.' });
+    }
+
+    const authorName = sanitizeCommentPlainText(String(body.authorName || ''), 60);
+    const authorEmail = sanitizeCommentPlainText(String(body.authorEmail || ''), 120);
+    const content = sanitizeCommentPlainText(String(body.content || ''), 1200);
+    const parentId = sanitizeCommentPlainText(String(body.parentId || ''), 80);
+
+    if (authorName.length < 2) {
+      return res.status(400).json({ error: 'Please enter your name (at least 2 characters).' });
+    }
+    if (content.length < 3) {
+      return res.status(400).json({ error: 'Please write a comment (at least 3 characters).' });
+    }
+    if (authorEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(authorEmail)) {
+      return res.status(400).json({ error: 'Please enter a valid email address or leave it blank.' });
+    }
+    const urlCount = (content.match(/https?:\/\/|www\./gi) || []).length;
+    if (urlCount > 2) {
+      return res.status(400).json({ error: 'For spam protection, comments may include at most 2 links.' });
+    }
+    if (parentId) {
+      const parent = db
+        .prepare("SELECT id FROM blog_comments WHERE id = ? AND blog_id = ? AND status = 'approved'")
+        .get(parentId, blogId);
+      if (!parent) {
+        return res.status(400).json({ error: 'Parent comment not found.' });
+      }
+    }
+
+    const dup = db
+      .prepare(
+        'SELECT id FROM blog_comments WHERE blog_id = ? AND ip_hash = ? AND lower(content) = lower(?) AND created_at > ? LIMIT 1'
+      )
+      .get(blogId, ipKey, content, new Date(now - 2 * 60 * 1000).toISOString());
+    if (dup) {
+      return res.status(409).json({ error: 'Duplicate comment detected.' });
+    }
+
+    const commentId = `cmt-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    const createdAt = new Date().toISOString();
+    db.prepare(`
+      INSERT INTO blog_comments (
+        id, blog_id, parent_id, author_name, author_email, is_admin_reply,
+        content, status, likes, dislikes, ip_hash, created_at
+      ) VALUES (?, ?, ?, ?, ?, 0, ?, 'pending', 0, 0, ?, ?)
+    `).run(commentId, blogId, parentId, authorName, authorEmail, content, ipKey, createdAt);
+
+    record.timestamps.push(now);
+    blogCommentRate.set(ipKey, record);
+
+    return res.status(201).json({
+      ok: true,
+      pending: true,
+      message: 'Thank you! Your comment has been submitted and is awaiting admin approval.',
+    });
+  });
+
+  // Public like / dislike reaction on an approved comment (rate-limited per IP per comment)
+  app.post('/api/blog-comments/:commentId/react', (req: Request, res: Response) => {
+    const commentId = String(req.params.commentId || '').trim();
+    const reaction = String((req.body as { reaction?: string })?.reaction || '').toLowerCase();
+    if (!commentId || (reaction !== 'like' && reaction !== 'dislike')) {
+      return res.status(400).json({ error: 'Valid comment ID and reaction ("like" or "dislike") required.' });
+    }
+    const existing = db
+      .prepare("SELECT id, likes, dislikes FROM blog_comments WHERE id = ? AND status = 'approved'")
+      .get(commentId) as { id: string; likes: number; dislikes: number } | undefined;
+    if (!existing) {
+      return res.status(404).json({ error: 'Comment not found.' });
+    }
+    const throttleKey = `${hashIp(getClientIp(req))}:${commentId}:${reaction}`;
+    const now = Date.now();
+    const last = blogReactionThrottle.get(throttleKey) || 0;
+    if (now - last < 60 * 60 * 1000) {
+      return res.json({ id: existing.id, likes: Number(existing.likes || 0), dislikes: Number(existing.dislikes || 0), alreadyReacted: true });
+    }
+    const col = reaction === 'like' ? 'likes' : 'dislikes';
+    db.prepare(`UPDATE blog_comments SET ${col} = COALESCE(${col}, 0) + 1 WHERE id = ?`).run(commentId);
+    blogReactionThrottle.set(throttleKey, now);
+    const updated = db
+      .prepare('SELECT id, likes, dislikes FROM blog_comments WHERE id = ?')
+      .get(commentId) as { id: string; likes: number; dislikes: number };
+    return res.json({ id: updated.id, likes: Number(updated.likes || 0), dislikes: Number(updated.dislikes || 0) });
+  });
+
+  // Admin: fetch all comments (pending + approved) for a post
+  app.get('/api/admin/blogs/:id/comments', requireAdminStrict, (req: Request, res: Response) => {
+    const blogId = String(req.params.id || '').trim();
+    if (!blogId) return res.status(400).json({ error: 'Blog ID required.' });
+    const rows = db
+      .prepare(
+        'SELECT id, blog_id, parent_id, author_name, author_email, is_admin_reply, content, status, likes, dislikes, created_at FROM blog_comments WHERE blog_id = ? ORDER BY created_at DESC'
+      )
+      .all(blogId) as Record<string, unknown>[];
+    const mapped = rows.map((r) => ({
+      ...mapPublicCommentRow(r),
+      authorEmail: String(r.author_email || ''),
+    }));
+    const pending = mapped.filter((c) => c.status === 'pending').length;
+    const approved = mapped.filter((c) => c.status === 'approved').length;
+    return res.json({
+      comments: mapped,
+      counts: { total: mapped.length, pending, approved },
+    });
+  });
+
+  // Admin: approve or revert a comment to pending
+  app.patch('/api/admin/blog-comments/:commentId', requireAdminStrict, (req: Request, res: Response) => {
+    const commentId = String(req.params.commentId || '').trim();
+    const statusRaw = String((req.body as { status?: string })?.status || '').toLowerCase();
+    if (!commentId || (statusRaw !== 'approved' && statusRaw !== 'pending')) {
+      return res.status(400).json({ error: 'Valid status ("approved" or "pending") required.' });
+    }
+    const existing = db.prepare('SELECT id FROM blog_comments WHERE id = ?').get(commentId);
+    if (!existing) return res.status(404).json({ error: 'Comment not found.' });
+    db.prepare('UPDATE blog_comments SET status = ? WHERE id = ?').run(statusRaw, commentId);
+    const updated = db
+      .prepare('SELECT * FROM blog_comments WHERE id = ?')
+      .get(commentId) as Record<string, unknown>;
+    return res.json({ comment: { ...mapPublicCommentRow(updated), authorEmail: String(updated.author_email || '') } });
+  });
+
+  // Admin: post an official reply (automatically approved)
+  app.post('/api/admin/blogs/:id/comments/reply', requireAdminStrict, (req: Request, res: Response) => {
+    const blogId = String(req.params.id || '').trim();
+    const body = (req.body || {}) as { parentId?: string; content?: string; authorName?: string };
+    const parentId = sanitizeCommentPlainText(String(body.parentId || ''), 80);
+    const content = sanitizeCommentPlainText(String(body.content || ''), 1200);
+    const adminUser = (req as Request & { adminUser?: { name: string; email: string } }).adminUser;
+    const authorName = sanitizeCommentPlainText(
+      String(body.authorName || adminUser?.name || 'Karar Matab Admin'),
+      60
+    );
+    if (!blogId || !content) {
+      return res.status(400).json({ error: 'Reply text is required.' });
+    }
+    const post = db.prepare('SELECT id FROM blogs WHERE id = ?').get(blogId);
+    if (!post) return res.status(404).json({ error: 'Blog post not found.' });
+    if (parentId) {
+      // Ensure parent comment is approved if admin replies directly to it
+      db.prepare("UPDATE blog_comments SET status = 'approved' WHERE id = ? AND blog_id = ?").run(parentId, blogId);
+    }
+    const replyId = `cmt-adm-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    const createdAt = new Date().toISOString();
+    db.prepare(`
+      INSERT INTO blog_comments (
+        id, blog_id, parent_id, author_name, author_email, is_admin_reply,
+        content, status, likes, dislikes, ip_hash, created_at
+      ) VALUES (?, ?, ?, ?, ?, 1, ?, 'approved', 0, 0, 'admin', ?)
+    `).run(replyId, blogId, parentId, authorName, adminUser?.email || '', content, createdAt);
+    const saved = db.prepare('SELECT * FROM blog_comments WHERE id = ?').get(replyId) as Record<string, unknown>;
+    return res.status(201).json({
+      comment: { ...mapPublicCommentRow(saved), authorEmail: String(saved.author_email || '') },
+    });
+  });
+
+  // Admin: delete a comment and its nested replies
+  app.delete('/api/admin/blog-comments/:commentId', requireAdminStrict, (req: Request, res: Response) => {
+    const commentId = String(req.params.commentId || '').trim();
+    if (!commentId) return res.status(400).json({ error: 'Comment ID required.' });
+    const existing = db.prepare('SELECT id FROM blog_comments WHERE id = ?').get(commentId);
+    if (!existing) return res.status(404).json({ error: 'Comment not found.' });
+    db.prepare('DELETE FROM blog_comments WHERE parent_id = ?').run(commentId);
+    db.prepare('DELETE FROM blog_comments WHERE id = ?').run(commentId);
     return res.json({ ok: true });
   });
 

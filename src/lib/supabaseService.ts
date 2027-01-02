@@ -1620,11 +1620,34 @@ export function subscribeToReviews(onReviewChange: () => void) {
 export interface BlogItem {
   id: string;
   title: string;
+  slug?: string;
+  excerpt?: string;
+  author?: string;
   readTime: string;
   category: string;
   summary: string;
   content: string[];
+  contentHtml?: string;
   relatedProductId: string;
+  status?: 'draft' | 'published' | 'scheduled';
+  scheduledAt?: string;
+  coverImage?: string;
+  seoKeywords?: string;
+  tags?: string;
+  metaTitle?: string;
+  metaDescription?: string;
+  canonicalUrl?: string;
+  robotsMeta?: string;
+  ogImage?: string;
+  displayPage?: string;
+  displaySection?: string;
+  featureOn?: string[];
+  showInRelated?: boolean;
+  isFeatured?: boolean;
+  viewsCount?: number;
+  commentsCount?: number;
+  createdAt?: string;
+  updatedAt?: string;
 }
 
 function mapBlogRow(r: Record<string, unknown>): BlogItem {
@@ -1639,28 +1662,75 @@ function mapBlogRow(r: Record<string, unknown>): BlogItem {
       contentArr = [r.content];
     }
   }
+  let featureOnArr: string[] = [];
+  if (Array.isArray(r.feature_on)) {
+    featureOnArr = r.feature_on.map((v) => String(v));
+  } else if (typeof r.feature_on_json === 'string') {
+    try {
+      const parsed = JSON.parse(r.feature_on_json);
+      if (Array.isArray(parsed)) featureOnArr = parsed.map((v) => String(v));
+    } catch {}
+  }
+  const rawStatus = String(
+    r.status || (r.is_published === false ? 'draft' : 'published')
+  ).toLowerCase();
+  const status: 'draft' | 'published' | 'scheduled' =
+    rawStatus === 'draft' || rawStatus === 'scheduled' ? rawStatus : 'published';
+  const summary = String(r.excerpt || r.summary || '');
   return {
     id: String(r.id || ''),
     title: String(r.title || ''),
+    slug: r.slug ? String(r.slug) : undefined,
+    excerpt: summary,
+    author: r.author ? String(r.author) : 'Karar Matab Editorial',
     readTime: String(r.read_time || '4 min read'),
     category: String(r.category || "Men's Vitality"),
-    summary: String(r.summary || ''),
+    summary,
     content: contentArr,
+    contentHtml: r.content_html ? String(r.content_html) : undefined,
     relatedProductId: String(r.related_product_id || ''),
+    status,
+    scheduledAt: r.scheduled_at ? String(r.scheduled_at) : undefined,
+    coverImage: r.cover_image ? String(r.cover_image) : undefined,
+    seoKeywords: r.seo_keywords ? String(r.seo_keywords) : undefined,
+    tags: r.tags ? String(r.tags) : undefined,
+    metaTitle: r.meta_title ? String(r.meta_title) : undefined,
+    metaDescription: r.meta_description ? String(r.meta_description) : undefined,
+    canonicalUrl: r.canonical_url ? String(r.canonical_url) : undefined,
+    robotsMeta: r.robots_meta ? String(r.robots_meta) : 'index, follow',
+    ogImage: r.og_image ? String(r.og_image) : undefined,
+    displayPage: r.display_page ? String(r.display_page) : 'everywhere',
+    displaySection: r.display_section ? String(r.display_section) : 'any',
+    featureOn: featureOnArr,
+    showInRelated: r.show_in_related === undefined ? true : Boolean(r.show_in_related),
+    isFeatured: Boolean(r.is_featured),
+    viewsCount: Number(r.views_count || 0),
+    createdAt: r.created_at ? String(r.created_at) : undefined,
+    updatedAt: r.updated_at ? String(r.updated_at) : undefined,
   };
 }
 
-export async function fetchSupabaseBlogs(): Promise<BlogItem[] | null> {
+export async function fetchSupabaseBlogs(includeDrafts = false): Promise<BlogItem[] | null> {
   if (!supabase) return null;
   try {
-    const { data, error } = await supabase
-      .from('blogs')
-      .select('*')
-      .eq('is_published', true)
-      .order('created_at', { ascending: false });
+    let query = supabase.from('blogs').select('*');
+    if (!includeDrafts) {
+      query = query.eq('is_published', true);
+    }
+    const { data, error } = await query.order('created_at', { ascending: false });
 
-    if (error || !data || data.length === 0) return null;
-    return data.map((row) => mapBlogRow(row as Record<string, unknown>));
+    if (error || !data) return null;
+    const mapped = data.map((row) => mapBlogRow(row as Record<string, unknown>));
+    if (includeDrafts) return mapped;
+    return mapped.filter((b) => {
+      if (b.status === 'draft') return false;
+      if (b.status === 'scheduled') {
+        if (!b.scheduledAt) return false;
+        const ms = Date.parse(b.scheduledAt);
+        return !Number.isNaN(ms) && ms <= Date.now();
+      }
+      return true;
+    });
   } catch {
     return null;
   }
@@ -1669,26 +1739,74 @@ export async function fetchSupabaseBlogs(): Promise<BlogItem[] | null> {
 export async function saveSupabaseBlog(blog: BlogItem): Promise<ActionResult<BlogItem>> {
   if (!supabase) return { ok: false, error: 'Supabase client is not configured.' };
   try {
+    const isPub = blog.status === 'published' || blog.status === 'scheduled';
+    const fullPayload = {
+      id: blog.id,
+      title: blog.title,
+      slug: blog.slug || '',
+      excerpt: blog.excerpt || blog.summary,
+      author: blog.author || 'Karar Matab Editorial',
+      read_time: blog.readTime || '4 min read',
+      category: blog.category || "Men's Vitality",
+      summary: blog.summary || blog.excerpt || '',
+      content: blog.content,
+      content_html: blog.contentHtml || '',
+      related_product_id: blog.relatedProductId || '',
+      status: blog.status || 'draft',
+      scheduled_at: blog.scheduledAt || null,
+      cover_image: blog.coverImage || '',
+      seo_keywords: blog.seoKeywords || '',
+      tags: blog.tags || '',
+      meta_title: blog.metaTitle || '',
+      meta_description: blog.metaDescription || '',
+      canonical_url: blog.canonicalUrl || '',
+      robots_meta: blog.robotsMeta || 'index, follow',
+      og_image: blog.ogImage || '',
+      display_page: blog.displayPage || 'everywhere',
+      display_section: blog.displaySection || 'any',
+      feature_on: blog.featureOn || [],
+      show_in_related: blog.showInRelated !== false,
+      is_featured: Boolean(blog.isFeatured),
+      is_published: isPub,
+      updated_at: new Date().toISOString(),
+    };
+
     const { data, error } = await supabase
       .from('blogs')
-      .upsert(
-        {
-          id: blog.id,
-          title: blog.title,
-          read_time: blog.readTime || '4 min read',
-          category: blog.category || "Men's Vitality",
-          summary: blog.summary,
-          content: blog.content,
-          related_product_id: blog.relatedProductId || '',
-          is_published: true,
-          updated_at: new Date().toISOString(),
-        },
-        { onConflict: 'id' }
-      )
+      .upsert(fullPayload, { onConflict: 'id' })
       .select('*')
       .single();
 
     if (error) {
+      // Fallback for legacy Supabase blogs table before SQL migration is applied
+      if (/column .* does not exist/i.test(error.message)) {
+        const legacyRes = await supabase
+          .from('blogs')
+          .upsert(
+            {
+              id: blog.id,
+              title: blog.title,
+              read_time: blog.readTime || '4 min read',
+              category: blog.category || "Men's Vitality",
+              summary: blog.summary || blog.excerpt || '',
+              content: blog.content,
+              related_product_id: blog.relatedProductId || '',
+              is_published: blog.status === 'published',
+              updated_at: new Date().toISOString(),
+            },
+            { onConflict: 'id' }
+          )
+          .select('*')
+          .single();
+        if (legacyRes.error) {
+          return { ok: false, error: legacyRes.error.message };
+        }
+        return {
+          ok: true,
+          data: blog,
+          error: 'Saved basic fields. Run supabase/blog_management_schema.sql in Supabase to sync SEO, HTML & scheduling columns.',
+        };
+      }
       console.error('Supabase blog save error:', error.message);
       return { ok: false, error: error.message };
     }

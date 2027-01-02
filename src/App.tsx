@@ -483,48 +483,107 @@ export default function App() {
     } catch {}
   }, [blogs]);
 
+  const handleSaveBlog = async (
+    blogInput: BlogArticle,
+    isEditing: boolean
+  ): Promise<{ ok: boolean; error?: string; warning?: string; blog?: BlogArticle }> => {
+    const token = authTokenRef.current;
+    if (!token) {
+      return { ok: false, error: 'Admin sign-in is required to save blog posts.' };
+    }
+
+    const endpoint = isEditing
+      ? `/api/blogs/${encodeURIComponent(blogInput.id)}`
+      : '/api/blogs';
+    const method = isEditing ? 'PUT' : 'POST';
+
+    let savedBlog: BlogArticle | null = null;
+    let serverError: string | undefined;
+    try {
+      const apiRes = await fetch(endpoint, {
+        method,
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify(blogInput),
+      });
+      const json = (await apiRes.json().catch(() => ({}))) as {
+        blog?: BlogArticle;
+        error?: string;
+      };
+      if (!apiRes.ok || !json.blog) {
+        serverError = json.error || `Server rejected request (${apiRes.status}).`;
+      } else {
+        savedBlog = json.blog;
+      }
+    } catch (err) {
+      serverError = err instanceof Error ? err.message : 'Network error saving blog post.';
+    }
+
+    if (!savedBlog) {
+      return { ok: false, error: serverError || 'Failed to save blog post.' };
+    }
+
+    // Best-effort sync to Supabase if configured
+    let warning: string | undefined;
+    if (supabase) {
+      const supaRes = await saveSupabaseBlog(savedBlog);
+      if (!supaRes.ok && supaRes.error) {
+        warning = `Saved to server database · Supabase note: ${supaRes.error}`;
+      } else if (supaRes.error) {
+        warning = supaRes.error;
+      }
+    }
+
+    await refreshBlogs();
+    showToast(
+      savedBlog.status === 'draft'
+        ? `Draft saved: "${savedBlog.title}"`
+        : savedBlog.status === 'scheduled'
+        ? `Scheduled post saved: "${savedBlog.title}"`
+        : `Blog Published: "${savedBlog.title}"`
+    );
+    return { ok: true, blog: savedBlog, warning };
+  };
+
   const handleAddBlog = async (newBlog: Omit<BlogArticle, 'id'>) => {
     const item: BlogArticle = {
       ...newBlog,
       id: 'blog-' + Date.now(),
+      status: newBlog.status || 'published',
     };
-    setBlogs((prev) => [item, ...prev]);
-
-    const [res] = await Promise.all([
-      saveSupabaseBlog(item),
-      fetch('/api/blogs', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(item),
-      }).catch(() => null),
-    ]);
-    if (res.ok && res.data) {
-      setBlogs((prev) => prev.map((b) => (b.id === item.id ? res.data! : b)));
-      showToast(`Blog Published live for all visitors: "${item.title}"`);
-    } else {
-      showToast(
-        res.error
-          ? `Blog Published on server · Supabase note: ${res.error}`
-          : `Blog Published: "${item.title}"`
-      );
-    }
+    await handleSaveBlog(item, false);
   };
 
-  const handleDeleteBlog = async (id: string) => {
-    setBlogs((prev) => prev.filter((b) => b.id !== id));
-    const [res] = await Promise.all([
-      deleteSupabaseBlog(id),
-      fetch(`/api/blogs/${encodeURIComponent(id)}`, { method: 'DELETE' }).catch(() => null),
-    ]);
-    if (res.ok) {
-      showToast('Blog Article Deleted.');
-    } else {
-      showToast(
-        res.error
-          ? `Deleted on server · Supabase note: ${res.error}`
-          : 'Blog Article Deleted.'
-      );
+  const handleDeleteBlog = async (id: string): Promise<{ ok: boolean; error?: string }> => {
+    const token = authTokenRef.current;
+    if (!token) {
+      return { ok: false, error: 'Admin sign-in is required to delete blog posts.' };
     }
+
+    try {
+      const apiRes = await fetch(`/api/blogs/${encodeURIComponent(id)}`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!apiRes.ok) {
+        const json = (await apiRes.json().catch(() => ({}))) as { error?: string };
+        return { ok: false, error: json.error || `Delete failed (${apiRes.status}).` };
+      }
+    } catch (err) {
+      return {
+        ok: false,
+        error: err instanceof Error ? err.message : 'Network error deleting post.',
+      };
+    }
+
+    if (supabase) {
+      await deleteSupabaseBlog(id).catch(() => null);
+    }
+    setBlogs((prev) => prev.filter((b) => b.id !== id));
+    showToast('Blog Article Deleted.');
+    return { ok: true };
   };
 
   // Newsletter, Toast & Animorio Flying Product State
@@ -1136,20 +1195,20 @@ export default function App() {
 
   const refreshBlogs = useCallback(async () => {
     try {
-      const supaBlogs = await fetchSupabaseBlogs();
-      if (supaBlogs && supaBlogs.length > 0) {
-        setBlogs(supaBlogs);
-        return;
-      }
       const res = await fetch('/api/blogs', { cache: 'no-store' });
       if (res.ok) {
         const data = (await res.json()) as { blogs?: BlogArticle[] };
-        if (Array.isArray(data.blogs) && data.blogs.length > 0) {
+        if (Array.isArray(data.blogs)) {
           setBlogs(data.blogs);
+          return;
         }
       }
+      const supaBlogs = await fetchSupabaseBlogs(false);
+      if (supaBlogs) {
+        setBlogs(supaBlogs);
+      }
     } catch {
-      // Keep local / seed blogs
+      // Keep last known blogs on transient network error
     }
   }, []);
 
@@ -3987,6 +4046,7 @@ export default function App() {
           onUpdateConfig={(nextCfg) => setStoreConfig(nextCfg)}
           blogs={blogs}
           onAddBlog={handleAddBlog}
+          onSaveBlog={handleSaveBlog}
           onDeleteBlog={handleDeleteBlog}
           onBackHome={() => goHome()}
           onNotify={showToast}

@@ -97,11 +97,34 @@ export type SitePageId =
 export interface BlogArticle {
   id: string;
   title: string;
+  slug?: string;
+  excerpt?: string;
+  author?: string;
   readTime: string;
   category: string;
   summary: string;
   content: string[];
+  contentHtml?: string;
   relatedProductId: string;
+  status?: 'draft' | 'published' | 'scheduled';
+  scheduledAt?: string;
+  coverImage?: string;
+  seoKeywords?: string;
+  tags?: string;
+  metaTitle?: string;
+  metaDescription?: string;
+  canonicalUrl?: string;
+  robotsMeta?: string;
+  ogImage?: string;
+  displayPage?: string;
+  displaySection?: string;
+  featureOn?: string[];
+  showInRelated?: boolean;
+  isFeatured?: boolean;
+  viewsCount?: number;
+  commentsCount?: number;
+  createdAt?: string;
+  updatedAt?: string;
 }
 
 export const INITIAL_BLOG_ARTICLES: BlogArticle[] = [
@@ -1161,7 +1184,7 @@ export function SitePages({
       <main className="flex-1 bg-[#F1E5DA] dark:bg-[#0b1610]">
         <PageBreadcrumb title="Karar Matab Blog & Herbal Journal" onBackHome={onBackHome} />
         <HomeArticlesSection
-          articles={blogs || INITIAL_BLOG_ARTICLES}
+          articles={blogs ?? []}
           standalonePage={true}
         />
       </main>

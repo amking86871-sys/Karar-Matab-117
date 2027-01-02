@@ -23,6 +23,11 @@ import type { StoreLanguage } from '../i18n/translations';
 import { formatStorePrice, type HakeemProfileConfig } from '../data/products';
 import { buildWhatsAppOrderUrl } from './StoreModals';
 import { EASE_PREMIUM } from './MotionPrimitives';
+import {
+  formatPublicPostDate,
+  isBlogPubliclyVisible,
+  sanitizeBlogHtml,
+} from '../lib/blogSanitize';
 import herbHeroImg from '../assets/images/hero_herbs_clean_1798270209169.jpg';
 import herbImmunityImg from '../assets/images/hero_slide_immunity_jars_1795867639411.jpg';
 import herbOilsImg from '../assets/images/hero_slide_unani_oils_1795867640787.jpg';
@@ -588,11 +593,24 @@ export function HomeFaqSection({
 export interface HomeArticlePreview {
   id: string;
   title: string;
+  slug?: string;
+  author?: string;
   readTime: string;
   category: string;
   summary: string;
+  excerpt?: string;
   content?: string[];
+  contentHtml?: string;
   image?: string;
+  coverImage?: string;
+  status?: 'draft' | 'published' | 'scheduled';
+  scheduledAt?: string;
+  tags?: string;
+  metaTitle?: string;
+  metaDescription?: string;
+  showInRelated?: boolean;
+  isFeatured?: boolean;
+  createdAt?: string;
 }
 
 export function HomeArticlesSection({
@@ -614,16 +632,25 @@ export function HomeArticlesSection({
   const [cornerOffset, setCornerOffset] = useState<number>(0);
   const [activeArticleId, setActiveArticleId] = useState<string | null>(null);
 
-  const enrichedArticles = useMemo(
-    () =>
-      (articles || []).map((a, idx) => ({
-        ...a,
-        resolvedImage:
-          (a.image && a.image.trim()) ||
-          BLOG_FALLBACK_IMAGES[idx % BLOG_FALLBACK_IMAGES.length],
-      })),
-    [articles]
-  );
+  const enrichedArticles = useMemo(() => {
+    const publicOnly = (articles || []).filter((a) => isBlogPubliclyVisible(a));
+    const sorted = [...publicOnly].sort((a, b) => {
+      const featDiff = Number(Boolean(b.isFeatured)) - Number(Boolean(a.isFeatured));
+      if (featDiff !== 0) return featDiff;
+      const aTime = Date.parse(a.scheduledAt || a.createdAt || '') || 0;
+      const bTime = Date.parse(b.scheduledAt || b.createdAt || '') || 0;
+      return bTime - aTime;
+    });
+    return sorted.map((a, idx) => ({
+      ...a,
+      resolvedSummary: a.excerpt || a.summary || '',
+      resolvedDate: formatPublicPostDate(a.scheduledAt || a.createdAt),
+      resolvedImage:
+        (a.coverImage && a.coverImage.trim()) ||
+        (a.image && a.image.trim()) ||
+        BLOG_FALLBACK_IMAGES[idx % BLOG_FALLBACK_IMAGES.length],
+    }));
+  }, [articles]);
 
   const categories = useMemo(() => {
     const uniq = Array.from(
@@ -791,8 +818,12 @@ export function HomeArticlesSection({
               <h3 className="font-display text-2xl sm:text-3xl font-extrabold text-[#1A1A1A] dark:text-white leading-tight">
                 {activeArticle.title}
               </h3>
-              <p className="text-xs text-[#7D766F] dark:text-emerald-200/70">
-                {activeArticle.readTime}
+              <p className="text-xs text-[#7D766F] dark:text-emerald-200/70 flex flex-wrap items-center gap-2">
+                {activeArticle.author && <span className="font-semibold text-[#054223] dark:text-[#dcb555]">{activeArticle.author}</span>}
+                {activeArticle.author && <span aria-hidden="true">•</span>}
+                {activeArticle.resolvedDate && <span>{activeArticle.resolvedDate}</span>}
+                {activeArticle.resolvedDate && <span aria-hidden="true">•</span>}
+                <span>{activeArticle.readTime}</span>
               </p>
             </div>
 
@@ -804,12 +835,75 @@ export function HomeArticlesSection({
               />
             </div>
 
-            <div className="max-w-[720px] space-y-4 text-sm sm:text-[15.5px] leading-[1.8] text-[#2F2B28] dark:text-gray-200">
-              <p className="font-medium text-[#054223] dark:text-[#f2df9e]">{activeArticle.summary}</p>
-              {(activeArticle.content || []).map((para, idx) => (
-                <p key={idx}>{para}</p>
-              ))}
+            <div className="max-w-[760px] space-y-4 text-sm sm:text-[15.5px] leading-[1.8] text-[#2F2B28] dark:text-gray-200">
+              <p className="font-medium text-[#054223] dark:text-[#f2df9e]">
+                {activeArticle.resolvedSummary}
+              </p>
+              {activeArticle.contentHtml && activeArticle.contentHtml.trim() ? (
+                <div
+                  className="blog-rich-content space-y-4 [&_h1]:text-2xl [&_h1]:font-extrabold [&_h1]:text-[#054223] dark:[&_h1]:text-[#f2df9e] [&_h2]:text-xl [&_h2]:font-bold [&_h2]:text-[#054223] dark:[&_h2]:text-[#f2df9e] [&_h3]:text-lg [&_h3]:font-bold [&_ul]:list-disc [&_ul]:ps-6 [&_ol]:list-decimal [&_ol]:ps-6 [&_a]:text-[#054223] dark:[&_a]:text-[#dcb555] [&_a]:underline [&_img]:rounded-xl [&_img]:max-w-full [&_blockquote]:border-s-4 [&_blockquote]:border-[#dcb555] [&_blockquote]:ps-4 [&_blockquote]:italic [&_blockquote]:bg-[#FAF7F2] dark:[&_blockquote]:bg-[#0e1b14] [&_blockquote]:py-3 [&_blockquote]:rounded-e-xl [&_table]:w-full [&_table]:border-collapse [&_th]:border [&_th]:border-gray-200 [&_th]:p-2 [&_th]:bg-[#FAF7F2] dark:[&_th]:bg-[#0e1b14] [&_td]:border [&_td]:border-gray-200 [&_td]:p-2"
+                  dangerouslySetInnerHTML={{
+                    __html: sanitizeBlogHtml(activeArticle.contentHtml),
+                  }}
+                />
+              ) : (
+                (activeArticle.content || []).map((para, idx) => (
+                  <p key={idx}>{para}</p>
+                ))
+              )}
+
+              {activeArticle.tags && activeArticle.tags.trim() && (
+                <div className="pt-4 flex flex-wrap items-center gap-2 border-t border-[#ECE6DF] dark:border-emerald-900/70">
+                  {activeArticle.tags
+                    .split(',')
+                    .map((t) => t.trim())
+                    .filter(Boolean)
+                    .slice(0, 8)
+                    .map((tag) => (
+                      <span
+                        key={tag}
+                        className="px-2.5 py-1 rounded-full bg-[#F6F2EC] dark:bg-[#0e1b14] text-[11px] font-semibold text-[#5C5650] dark:text-emerald-200"
+                      >
+                        #{tag}
+                      </span>
+                    ))}
+                </div>
+              )}
             </div>
+
+            {enrichedArticles.filter((a) => a.id !== activeArticle.id && a.showInRelated !== false).length > 0 && (
+              <div className="pt-6 border-t border-[#ECE6DF] dark:border-emerald-900/70 space-y-4">
+                <h4 className="font-display font-bold text-base text-[#1A1A1A] dark:text-white">
+                  {isUr ? 'متعلقہ مضامین' : 'Related Posts'}
+                </h4>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                  {enrichedArticles
+                    .filter((a) => a.id !== activeArticle.id && a.showInRelated !== false)
+                    .slice(0, 3)
+                    .map((rel) => (
+                      <button
+                        key={rel.id}
+                        type="button"
+                        onClick={() => openArticle(rel.id)}
+                        className="group text-start rounded-2xl bg-[#FAF7F4] dark:bg-[#0e1b14] border border-[#ECE6DF] dark:border-emerald-900/70 p-3 flex items-start gap-3 hover:border-[#dcb555] transition-colors cursor-pointer"
+                      >
+                        <img
+                          src={rel.resolvedImage}
+                          alt={rel.title}
+                          loading="lazy"
+                          className="w-16 h-16 rounded-xl object-cover shrink-0"
+                        />
+                        <div className="min-w-0">
+                          <p className="text-xs font-bold text-[#1A1A1A] dark:text-white line-clamp-2 group-hover:text-[#054223] dark:group-hover:text-[#dcb555]">
+                            {rel.title}
+                          </p>
+                          <p className="text-[11px] text-[#7D766F] mt-1">{rel.readTime}</p>
+                        </div>
+                      </button>
+                    ))}
+                </div>
+              </div>
+            )}
           </article>
         ) : (
           <>
@@ -839,7 +933,7 @@ export function HomeArticlesSection({
                             {featured.title}
                           </h3>
                           <p className="mt-2 text-[12px] text-white/85 flex items-center gap-2">
-                            <span>{featured.category}</span>
+                            <span>{featured.resolvedDate || featured.category}</span>
                             <span aria-hidden="true">•</span>
                             <span>{featured.readTime}</span>
                           </p>
@@ -875,7 +969,7 @@ export function HomeArticlesSection({
                                 {item.title}
                               </h4>
                               <p className="text-[11px] text-[#837C75] dark:text-emerald-200/70 flex items-center gap-1.5">
-                                <span className="truncate">{item.category}</span>
+                                <span className="truncate">{item.resolvedDate || item.category}</span>
                                 <span aria-hidden="true">•</span>
                                 <span className="shrink-0">{item.readTime}</span>
                               </p>
@@ -950,10 +1044,10 @@ export function HomeArticlesSection({
                             {article.title}
                           </h4>
                           <p className="text-[12.5px] leading-[1.55] text-[#6E6862] dark:text-gray-300 mt-2 line-clamp-3 flex-1">
-                            {article.summary}
+                            {article.resolvedSummary}
                           </p>
                           <div className="pt-4 mt-auto text-[11px] text-[#8D8780] dark:text-emerald-200/70 flex items-center gap-1.5">
-                            <span>{article.category}</span>
+                            <span>{article.resolvedDate || article.category}</span>
                             <span aria-hidden="true">•</span>
                             <span>{article.readTime}</span>
                           </div>
@@ -998,10 +1092,10 @@ export function HomeArticlesSection({
                         {article.title}
                       </h4>
                       <p className="text-[12.5px] leading-[1.55] text-[#6E6862] dark:text-gray-300 mt-2 line-clamp-3 flex-1">
-                        {article.summary}
+                        {article.resolvedSummary}
                       </p>
                       <div className="pt-4 mt-auto text-[11px] text-[#8D8780] dark:text-emerald-200/70 flex items-center gap-1.5">
-                        <span>{article.category}</span>
+                        <span>{article.resolvedDate || article.category}</span>
                         <span aria-hidden="true">•</span>
                         <span>{article.readTime}</span>
                       </div>
