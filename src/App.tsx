@@ -79,6 +79,7 @@ import {
   ConcernsQuickStrip,
   HakeemProfileSection,
   HowOrderingWorksSection,
+  HomeArticlesSection,
   HomeFaqSection,
 } from './components/TrustAndGuideSections';
 import {
@@ -2221,6 +2222,20 @@ export default function App() {
         setActiveProductPage(null);
         setActiveSearchPageQuery(null);
         setActivePaymentPage(true);
+      } else if (
+        hash === '#blog' ||
+        path === '/blog' ||
+        path.endsWith('/blog')
+      ) {
+        setActivePaymentPage(false);
+        setActiveCategoryPage(null);
+        setActiveAdminPage(false);
+        setActiveCustomerPage(false);
+        setActiveUpdatesPage(false);
+        setActiveCartPage(false);
+        setActiveProductPage(null);
+        setActiveSearchPageQuery(null);
+        setActiveSitePage('blog');
       } else if (
         hash === '#updates' ||
         hash === '#page/updates' ||
@@ -5243,6 +5258,13 @@ export default function App() {
         whatsappNumber={storeConfig.whatsappNumber || '+92 309 7668510'}
         profile={storeConfig.hakeemProfile}
         onBookConsult={() => openSitePage('consult')}
+      />
+
+      {/* WELLNESS JOURNAL ARTICLES (ABOVE FAQ) */}
+      <HomeArticlesSection
+        lang={language}
+        articles={blogs}
+        onViewAllArticles={() => openSitePage('blog')}
       />
 
       {/* FAQ SECTION */}

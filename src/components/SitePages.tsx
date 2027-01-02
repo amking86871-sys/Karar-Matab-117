@@ -72,7 +72,7 @@ import {
 import { LivePackageTrackerCard } from './LivePackageTrackerCard';
 import { ThermalReceiptPrinter } from './ThermalReceiptPrinter';
 import { DealMediaShowcase } from './DealMediaShowcase';
-import { PractitionerDisclaimer } from './TrustAndGuideSections';
+import { PractitionerDisclaimer, HomeArticlesSection } from './TrustAndGuideSections';
 
 export type SitePageId =
   | 'remedies'
@@ -1158,90 +1158,12 @@ export function SitePages({
   /* -------------------------------- 5. BLOG PAGE ----------------------------- */
   if (page === 'blog') {
     return (
-      <main className="flex-1 bg-[#f7f9f7]">
-        <PageBreadcrumb title="Unani Hikmat Wellness Blog" onBackHome={onBackHome} />
-        <section className="relative overflow-hidden bg-gradient-to-r from-[#043c22] via-[#074d1b] to-[#043c22] text-white py-6">
-          <AmbientBotanicalBackdrop variant="hero" />
-          <div className="max-w-[980px] mx-auto px-4 relative z-10">
-            <h1 className="font-display font-extrabold text-2xl sm:text-3xl">
-              <MaskedTextReveal>Karar Matab Hikmat &amp; Herbal Journal</MaskedTextReveal>
-            </h1>
-            <p className="text-xs sm:text-sm text-green-100 mt-1">
-              Practical guides on Unani herbs, daily nutrition, joint comfort, and natural family immunity.
-            </p>
-          </div>
-        </section>
-
-        <ScrollRevealSection className="py-7">
-          <StaggerGrid className="max-w-[980px] mx-auto px-4 grid md:grid-cols-2 gap-5" stagger={0.07}>
-            {(blogs || INITIAL_BLOG_ARTICLES).map((post) => {
-              const related = catalog.find((p) => p.id === post.relatedProductId) || ALL_PRODUCTS.find((p) => p.id === post.relatedProductId);
-              const isExpanded = expandedBlogId === post.id;
-              return (
-                <StaggerItem key={post.id}>
-                  <article className="herbal-card-hover bg-white rounded-2xl border border-gray-200 hover:border-[#074d1b]/50 p-5 flex flex-col justify-between shadow-xs h-full">
-                    <div>
-                      <div className="flex items-center gap-2 text-xs text-gray-500 mb-2">
-                        <button
-                          onClick={() => onOpenCategory(post.category)}
-                          className="font-bold text-[#074d1b] hover:underline cursor-pointer"
-                        >
-                          {post.category}
-                        </button>
-                        <span>·</span>
-                        <span className="inline-flex items-center gap-1">
-                          <Clock className="w-3.5 h-3.5" />
-                          {post.readTime}
-                        </span>
-                      </div>
-                      <h2 className="font-display font-extrabold text-base text-gray-900 leading-snug">
-                        {post.title}
-                      </h2>
-                      <p className="text-xs text-gray-600 mt-2 leading-relaxed">{post.summary}</p>
-
-                      <AnimatePresence initial={false}>
-                        {isExpanded && (
-                          <motion.div
-                            initial={{ opacity: 0, height: 0 }}
-                            animate={{ opacity: 1, height: 'auto' }}
-                            exit={{ opacity: 0, height: 0 }}
-                            transition={{ duration: 0.28, ease: EASE_PREMIUM }}
-                            className="overflow-hidden"
-                          >
-                            <div className="mt-3 pt-3 border-t border-gray-100 space-y-2 text-xs text-gray-700 leading-relaxed">
-                              {post.content.map((para, idx) => (
-                                <p key={idx}>{para}</p>
-                              ))}
-                            </div>
-                          </motion.div>
-                        )}
-                      </AnimatePresence>
-                    </div>
-
-                    <div className="mt-4 pt-3 border-t border-gray-100 flex flex-wrap items-center justify-between gap-2">
-                      <button
-                        onClick={() => setExpandedBlogId(isExpanded ? null : post.id)}
-                        className="text-xs font-bold text-[#074d1b] hover:underline cursor-pointer"
-                      >
-                        {isExpanded ? 'Show Less' : 'Read Full Article →'}
-                      </button>
-                      {related && (
-                        <motion.button
-                          whileHover={{ scale: 1.03 }}
-                          whileTap={{ scale: 0.96 }}
-                          onClick={() => onOpenProduct(related)}
-                          className="text-xs font-semibold bg-[#eef8eb] text-[#054223] px-3 py-1 rounded-md hover:bg-[#d8f1d2] cursor-pointer"
-                        >
-                          Shop {related.name}
-                        </motion.button>
-                      )}
-                    </div>
-                  </article>
-                </StaggerItem>
-              );
-            })}
-          </StaggerGrid>
-        </ScrollRevealSection>
+      <main className="flex-1 bg-[#F1E5DA] dark:bg-[#0b1610]">
+        <PageBreadcrumb title="Karar Matab Blog & Herbal Journal" onBackHome={onBackHome} />
+        <HomeArticlesSection
+          articles={blogs || INITIAL_BLOG_ARTICLES}
+          standalonePage={true}
+        />
       </main>
     );
   }

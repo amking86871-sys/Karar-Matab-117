@@ -1,7 +1,10 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { motion } from 'motion/react';
 import {
+  ArrowLeft,
+  ArrowRight,
   BadgeCheck,
+  BookOpen,
   Calendar,
   Camera,
   ChevronDown,
@@ -20,6 +23,25 @@ import type { StoreLanguage } from '../i18n/translations';
 import { formatStorePrice, type HakeemProfileConfig } from '../data/products';
 import { buildWhatsAppOrderUrl } from './StoreModals';
 import { EASE_PREMIUM } from './MotionPrimitives';
+import herbHeroImg from '../assets/images/hero_herbs_clean_1798270209169.jpg';
+import herbImmunityImg from '../assets/images/hero_slide_immunity_jars_1795867639411.jpg';
+import herbOilsImg from '../assets/images/hero_slide_unani_oils_1795867640787.jpg';
+import herbRawImg from '../assets/images/cat_pure_raw_herbs_1795874986147.jpg';
+import herbHaldiImg from '../assets/images/super_haldi_mortar_1798115698635.jpg';
+import herbSaffronImg from '../assets/images/super_khamira_saffron_1798115698866.jpg';
+import herbShilajitImg from '../assets/images/best_pure_shilajit_1798115738409.jpg';
+import herbBundleImg from '../assets/images/bundle_unani_trio_1798115695489.jpg';
+
+const BLOG_FALLBACK_IMAGES = [
+  herbHeroImg,
+  herbImmunityImg,
+  herbOilsImg,
+  herbRawImg,
+  herbHaldiImg,
+  herbSaffronImg,
+  herbShilajitImg,
+  herbBundleImg,
+];
 
 export function PractitionerDisclaimer({
   lang = 'en',
@@ -558,6 +580,484 @@ export function HomeFaqSection({
             );
           })}
         </div>
+      </div>
+    </section>
+  );
+}
+
+export interface HomeArticlePreview {
+  id: string;
+  title: string;
+  readTime: string;
+  category: string;
+  summary: string;
+  content?: string[];
+  image?: string;
+}
+
+export function HomeArticlesSection({
+  lang = 'en',
+  articles,
+  onViewAllArticles,
+  onSelectArticle,
+  standalonePage = false,
+}: {
+  lang?: StoreLanguage;
+  articles: HomeArticlePreview[];
+  onViewAllArticles?: () => void;
+  onSelectArticle?: (articleId: string) => void;
+  standalonePage?: boolean;
+}) {
+  const isUr = lang === 'ur';
+  const [selectedCategory, setSelectedCategory] = useState<string>('All');
+  const [currentPage, setCurrentPage] = useState<number>(1);
+  const [cornerOffset, setCornerOffset] = useState<number>(0);
+  const [activeArticleId, setActiveArticleId] = useState<string | null>(null);
+
+  const enrichedArticles = useMemo(
+    () =>
+      (articles || []).map((a, idx) => ({
+        ...a,
+        resolvedImage:
+          (a.image && a.image.trim()) ||
+          BLOG_FALLBACK_IMAGES[idx % BLOG_FALLBACK_IMAGES.length],
+      })),
+    [articles]
+  );
+
+  const categories = useMemo(() => {
+    const uniq = Array.from(
+      new Set(
+        enrichedArticles
+          .map((a) => (a.category || '').trim())
+          .filter(Boolean)
+      )
+    );
+    return ['All', ...uniq];
+  }, [enrichedArticles]);
+
+  const categoryCounts = useMemo(() => {
+    const counts: Record<string, number> = { All: enrichedArticles.length };
+    for (const a of enrichedArticles) {
+      const cat = (a.category || '').trim();
+      if (cat) counts[cat] = (counts[cat] || 0) + 1;
+    }
+    return counts;
+  }, [enrichedArticles]);
+
+  const filtered = useMemo(() => {
+    if (selectedCategory === 'All') return enrichedArticles;
+    return enrichedArticles.filter((a) => a.category === selectedCategory);
+  }, [enrichedArticles, selectedCategory]);
+
+  const featured = enrichedArticles[0];
+  const latestFour = enrichedArticles.slice(1, 5);
+  const cornerPool = enrichedArticles.length >= 4 ? enrichedArticles : enrichedArticles;
+  const maxCornerOffset = Math.max(0, cornerPool.length - 3);
+  const visibleCorner = cornerPool.slice(cornerOffset, cornerOffset + 3);
+
+  const gridPageSize = 6;
+  const totalPages = useMemo(() => {
+    if (selectedCategory === 'All') {
+      const rest = Math.max(0, filtered.length - 5);
+      return rest > 0 ? 1 + Math.ceil(rest / gridPageSize) : 1;
+    }
+    return Math.max(1, Math.ceil(filtered.length / gridPageSize));
+  }, [filtered.length, selectedCategory]);
+
+  const safePage = Math.min(currentPage, totalPages);
+
+  const gridItems = useMemo(() => {
+    if (selectedCategory === 'All') {
+      if (safePage === 1) return [];
+      const start = 5 + (safePage - 2) * gridPageSize;
+      return filtered.slice(start, start + gridPageSize);
+    }
+    const start = (safePage - 1) * gridPageSize;
+    return filtered.slice(start, start + gridPageSize);
+  }, [filtered, selectedCategory, safePage]);
+
+  const activeArticle = useMemo(
+    () =>
+      activeArticleId
+        ? enrichedArticles.find((a) => a.id === activeArticleId) || null
+        : null,
+    [activeArticleId, enrichedArticles]
+  );
+
+  if (enrichedArticles.length === 0) return null;
+
+  const openArticle = (articleId: string) => {
+    if (standalonePage || !onSelectArticle) {
+      setActiveArticleId(articleId);
+      document.getElementById('wellness-articles')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    } else {
+      onSelectArticle(articleId);
+    }
+  };
+
+  return (
+    <section
+      id="wellness-articles"
+      className="bg-[#F1E5DA] dark:bg-[#0b1610] py-8 sm:py-12 px-3 sm:px-6 border-b border-[#e5d8ca] dark:border-emerald-950"
+    >
+      <div className="max-w-[1140px] mx-auto bg-white dark:bg-[#13241b] rounded-[28px] sm:rounded-[36px] shadow-[0_22px_60px_-28px_rgba(5,66,35,0.16)] px-5 sm:px-9 lg:px-12 py-6 sm:py-9 space-y-7 sm:space-y-9">
+        {/* Top Editorial Bar */}
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <span className="w-8 h-8 rounded-full bg-[#054223] text-[#dcb555] flex items-center justify-center shrink-0">
+              <Leaf className="w-4 h-4" />
+            </span>
+            <div>
+              <p className="text-[11px] font-bold tracking-wider uppercase text-[#8f6d19] dark:text-[#dcb555]">
+                {isUr ? 'قرار مطب بلاگ' : 'Karar Matab Journal'}
+              </p>
+              <h2 className="font-display font-extrabold text-lg sm:text-[22px] text-[#1A1A1A] dark:text-white leading-tight">
+                {isUr ? 'صحت اور یونانی مضامین' : 'Wellness Articles & Guides'}
+              </h2>
+            </div>
+          </div>
+
+          {onViewAllArticles && !standalonePage && (
+            <button
+              type="button"
+              onClick={onViewAllArticles}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#054223] hover:bg-[#074d1b] text-white text-[11px] font-bold tracking-wide uppercase transition-colors cursor-pointer"
+            >
+              <span>{isUr ? 'تمام مضامین' : 'All Articles'}</span>
+              <ArrowRight className={`w-3.5 h-3.5 ${isUr ? 'rotate-180' : ''}`} />
+            </button>
+          )}
+        </div>
+
+        {/* Category Filter Pills */}
+        {categories.length > 1 && (
+          <div className="-mx-1 px-1 overflow-x-auto no-scrollbar">
+            <div className="flex items-center gap-2 min-w-max pb-1" role="tablist" aria-label="Blog categories">
+              {categories.map((cat) => {
+                const isActive = !activeArticle && selectedCategory === cat;
+                const label = cat === 'All' ? (isUr ? 'سب' : 'All') : cat;
+                return (
+                  <button
+                    key={cat}
+                    type="button"
+                    role="tab"
+                    aria-selected={isActive}
+                    onClick={() => {
+                      setSelectedCategory(cat);
+                      setCurrentPage(1);
+                      setActiveArticleId(null);
+                    }}
+                    className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-[12px] font-semibold transition-all whitespace-nowrap cursor-pointer ${
+                      isActive
+                        ? 'bg-[#054223] text-white shadow-xs'
+                        : 'bg-[#F6F2EC] dark:bg-[#0e1b14] text-[#2F2B28] dark:text-emerald-100 hover:bg-[#ece4da] dark:hover:bg-emerald-950'
+                    }`}
+                  >
+                    <span>{label}</span>
+                    <span
+                      className={`text-[10.5px] px-1.5 py-0.5 rounded-full tabular-nums ${
+                        isActive
+                          ? 'bg-white/20 text-white'
+                          : 'bg-white dark:bg-[#162a1f] text-[#6d665f] dark:text-[#dcb555]'
+                      }`}
+                    >
+                      {categoryCounts[cat] || 0}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {/* Inline Article Reader */}
+        {activeArticle ? (
+          <article className="space-y-6">
+            <button
+              type="button"
+              onClick={() => setActiveArticleId(null)}
+              className="inline-flex items-center gap-1.5 text-xs font-bold text-[#054223] dark:text-[#dcb555] hover:underline cursor-pointer"
+            >
+              <ArrowLeft className={`w-4 h-4 ${isUr ? 'rotate-180' : ''}`} />
+              <span>{isUr ? 'واپس مضامین پر جائیں' : 'Back to Articles'}</span>
+            </button>
+
+            <div className="max-w-3xl space-y-3">
+              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#F7F1E8] dark:bg-emerald-950 text-[11px] font-semibold text-[#1A1A1A] dark:text-emerald-100">
+                <span className="w-2 h-2 rounded-full bg-[#c59b38]" />
+                <span>{activeArticle.category}</span>
+              </span>
+              <h3 className="font-display text-2xl sm:text-3xl font-extrabold text-[#1A1A1A] dark:text-white leading-tight">
+                {activeArticle.title}
+              </h3>
+              <p className="text-xs text-[#7D766F] dark:text-emerald-200/70">
+                {activeArticle.readTime}
+              </p>
+            </div>
+
+            <div className="rounded-[22px] overflow-hidden aspect-[16/9] max-h-[440px] w-full bg-[#F5EFEA]">
+              <img
+                src={activeArticle.resolvedImage}
+                alt={activeArticle.title}
+                className="w-full h-full object-cover"
+              />
+            </div>
+
+            <div className="max-w-[720px] space-y-4 text-sm sm:text-[15.5px] leading-[1.8] text-[#2F2B28] dark:text-gray-200">
+              <p className="font-medium text-[#054223] dark:text-[#f2df9e]">{activeArticle.summary}</p>
+              {(activeArticle.content || []).map((para, idx) => (
+                <p key={idx}>{para}</p>
+              ))}
+            </div>
+          </article>
+        ) : (
+          <>
+            {/* HERO 65/35 SPLIT (All + Page 1) */}
+            {selectedCategory === 'All' && safePage === 1 ? (
+              <>
+                <div className="grid grid-cols-1 lg:grid-cols-12 gap-7 lg:gap-8 items-start">
+                  {/* Left: Large Featured Post (~65%) */}
+                  {featured && (
+                    <div className="lg:col-span-8">
+                      <button
+                        type="button"
+                        onClick={() => openArticle(featured.id)}
+                        className="group relative block w-full h-[340px] sm:h-[400px] lg:h-[430px] rounded-[20px] overflow-hidden text-start bg-[#042414] cursor-pointer shadow-xs"
+                      >
+                        <img
+                          src={featured.resolvedImage}
+                          alt={featured.title}
+                          className="w-full h-full object-cover transition-transform duration-500 ease-out group-hover:scale-105"
+                        />
+                        <div className="absolute inset-x-0 bottom-0 pt-24 pb-6 px-5 sm:px-7 bg-gradient-to-t from-[#032614]/90 via-[#054223]/55 to-transparent">
+                          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#FAF7F2]/95 text-[11px] font-semibold text-[#1A1A1A] mb-3 shadow-2xs">
+                            <span className="w-2 h-2 rounded-full bg-[#c59b38]" />
+                            <span>{featured.category}</span>
+                          </span>
+                          <h3 className="text-xl sm:text-[26px] font-bold leading-[1.22] tracking-[-0.02em] text-white max-w-[580px] line-clamp-2">
+                            {featured.title}
+                          </h3>
+                          <p className="mt-2 text-[12px] text-white/85 flex items-center gap-2">
+                            <span>{featured.category}</span>
+                            <span aria-hidden="true">•</span>
+                            <span>{featured.readTime}</span>
+                          </p>
+                        </div>
+                      </button>
+                    </div>
+                  )}
+
+                  {/* Right: Latest Articles (~35%) */}
+                  <aside className="lg:col-span-4 space-y-4">
+                    <h3 className="font-display font-bold text-[19px] sm:text-[21px] text-[#1A1A1A] dark:text-white tracking-[-0.02em]">
+                      {isUr ? 'تازہ ترین مضامین' : 'Latest post'}
+                    </h3>
+                    <div className="space-y-4">
+                      {latestFour.length > 0 ? (
+                        latestFour.map((item) => (
+                          <button
+                            key={item.id}
+                            type="button"
+                            onClick={() => openArticle(item.id)}
+                            className="group w-full flex items-start gap-3.5 text-start rounded-2xl p-1 -m-1 hover:bg-[#FAF7F2] dark:hover:bg-emerald-950/40 transition-colors cursor-pointer"
+                          >
+                            <div className="w-[68px] h-[68px] shrink-0 rounded-[14px] overflow-hidden bg-[#F2ECE4]">
+                              <img
+                                src={item.resolvedImage}
+                                alt={item.title}
+                                loading="lazy"
+                                className="w-full h-full object-cover transition-transform duration-300 ease-out group-hover:scale-105"
+                              />
+                            </div>
+                            <div className="min-w-0 pt-0.5 space-y-1">
+                              <h4 className="text-[13.5px] font-semibold leading-[1.35] text-[#1A1A1A] dark:text-white group-hover:text-[#054223] dark:group-hover:text-[#dcb555] transition-colors line-clamp-2">
+                                {item.title}
+                              </h4>
+                              <p className="text-[11px] text-[#837C75] dark:text-emerald-200/70 flex items-center gap-1.5">
+                                <span className="truncate">{item.category}</span>
+                                <span aria-hidden="true">•</span>
+                                <span className="shrink-0">{item.readTime}</span>
+                              </p>
+                            </div>
+                          </button>
+                        ))
+                      ) : (
+                        <p className="text-xs text-[#7D766F] dark:text-emerald-200/70 py-4 leading-relaxed">
+                          {isUr
+                            ? 'مزید مضامین شامل کرنے کے لیے ایڈمن پینل → Blogs استعمال کریں۔'
+                            : 'Add more articles in Admin → Blogs to fill this Latest Posts feed.'}
+                        </p>
+                      )}
+                    </div>
+                  </aside>
+                </div>
+
+                {/* Thin Divider */}
+                <div className="h-px bg-[#ECE6DF] dark:bg-emerald-900/70" />
+
+                {/* 3-CARD SLIDER (Hakeem's Corner) */}
+                <div className="space-y-5">
+                  <div className="flex items-center justify-between gap-4">
+                    <h3 className="font-display font-bold text-[19px] sm:text-[21px] text-[#1A1A1A] dark:text-white tracking-[-0.02em]">
+                      {isUr ? 'حکیم کارنر' : "Hakeem's corner"}
+                    </h3>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        aria-label="Previous articles"
+                        disabled={cornerOffset === 0}
+                        onClick={() => setCornerOffset((v) => Math.max(0, v - 1))}
+                        className="w-9 h-9 rounded-full border border-[#DFD8D0] dark:border-emerald-800 flex items-center justify-center text-[#1A1A1A] dark:text-white hover:border-[#054223] hover:text-[#054223] dark:hover:border-[#dcb555] dark:hover:text-[#dcb555] disabled:opacity-35 disabled:cursor-not-allowed transition-colors cursor-pointer"
+                      >
+                        <ArrowLeft className={`w-4 h-4 ${isUr ? 'rotate-180' : ''}`} />
+                      </button>
+                      <button
+                        type="button"
+                        aria-label="Next articles"
+                        disabled={cornerOffset >= maxCornerOffset}
+                        onClick={() => setCornerOffset((v) => Math.min(maxCornerOffset, v + 1))}
+                        className="w-9 h-9 rounded-full border border-[#DFD8D0] dark:border-emerald-800 flex items-center justify-center text-[#1A1A1A] dark:text-white hover:border-[#054223] hover:text-[#054223] dark:hover:border-[#dcb555] dark:hover:text-[#dcb555] disabled:opacity-35 disabled:cursor-not-allowed transition-colors cursor-pointer"
+                      >
+                        <ArrowRight className={`w-4 h-4 ${isUr ? 'rotate-180' : ''}`} />
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+                    {visibleCorner.map((article) => (
+                      <motion.article
+                        key={article.id}
+                        whileHover={{ y: -4 }}
+                        transition={{ duration: 0.24, ease: EASE_PREMIUM }}
+                        onClick={() => openArticle(article.id)}
+                        className="group rounded-[20px] bg-[#FAF7F4] dark:bg-[#0e1b14] border border-[#F0EAE4] dark:border-emerald-900/70 hover:border-[#dcb555] p-3.5 sm:p-4 flex flex-col h-full cursor-pointer shadow-2xs hover:shadow-[0_14px_30px_-20px_rgba(5,66,35,0.2)] transition-all"
+                      >
+                        <div className="w-full aspect-[16/10] rounded-[14px] overflow-hidden bg-[#EDE6DE] mb-4">
+                          <img
+                            src={article.resolvedImage}
+                            alt={article.title}
+                            loading="lazy"
+                            className="w-full h-full object-cover transition-transform duration-500 ease-out group-hover:scale-105"
+                          />
+                        </div>
+                        <div className="flex flex-col flex-1 px-1 pb-1">
+                          <span className="self-start inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white dark:bg-[#162a1f] text-[10.5px] font-semibold text-[#3C3732] dark:text-emerald-100 mb-3 border border-[#EFE9E2] dark:border-emerald-800">
+                            <span className="w-1.5 h-1.5 rounded-full bg-[#c59b38]" />
+                            <span>{article.category}</span>
+                          </span>
+                          <h4 className="text-[15.5px] font-bold leading-[1.3] text-[#1A1A1A] dark:text-white group-hover:text-[#054223] dark:group-hover:text-[#dcb555] transition-colors line-clamp-2">
+                            {article.title}
+                          </h4>
+                          <p className="text-[12.5px] leading-[1.55] text-[#6E6862] dark:text-gray-300 mt-2 line-clamp-3 flex-1">
+                            {article.summary}
+                          </p>
+                          <div className="pt-4 mt-auto text-[11px] text-[#8D8780] dark:text-emerald-200/70 flex items-center gap-1.5">
+                            <span>{article.category}</span>
+                            <span aria-hidden="true">•</span>
+                            <span>{article.readTime}</span>
+                          </div>
+                        </div>
+                      </motion.article>
+                    ))}
+                  </div>
+                </div>
+              </>
+            ) : (
+              /* FILTERED 3-COLUMN GRID */
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+                {gridItems.length === 0 ? (
+                  <div className="col-span-full rounded-2xl bg-[#FAF7F4] dark:bg-[#0e1b14] border border-[#ECE6DF] dark:border-emerald-900 py-10 px-6 text-center space-y-2">
+                    <BookOpen className="w-6 h-6 text-[#054223] dark:text-[#dcb555] mx-auto" />
+                    <p className="text-sm font-bold text-[#1A1A1A] dark:text-white">
+                      {isUr ? 'اس کیٹیگری میں کوئی مضمون نہیں ملا' : 'No articles found in this category yet'}
+                    </p>
+                  </div>
+                ) : (
+                  gridItems.map((article) => (
+                    <motion.article
+                      key={article.id}
+                      whileHover={{ y: -4 }}
+                      transition={{ duration: 0.24, ease: EASE_PREMIUM }}
+                      onClick={() => openArticle(article.id)}
+                      className="group rounded-[20px] bg-[#FAF7F4] dark:bg-[#0e1b14] border border-[#F0EAE4] dark:border-emerald-900/70 hover:border-[#dcb555] p-3.5 sm:p-4 flex flex-col h-full cursor-pointer"
+                    >
+                      <div className="w-full aspect-[16/10] rounded-[14px] overflow-hidden bg-[#EDE6DE] mb-4">
+                        <img
+                          src={article.resolvedImage}
+                          alt={article.title}
+                          loading="lazy"
+                          className="w-full h-full object-cover transition-transform duration-500 ease-out group-hover:scale-105"
+                        />
+                      </div>
+                      <span className="self-start inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white dark:bg-[#162a1f] text-[10.5px] font-semibold text-[#3C3732] dark:text-emerald-100 mb-3 border border-[#EFE9E2] dark:border-emerald-800">
+                        <span className="w-1.5 h-1.5 rounded-full bg-[#c59b38]" />
+                        <span>{article.category}</span>
+                      </span>
+                      <h4 className="text-[15.5px] font-bold leading-[1.3] text-[#1A1A1A] dark:text-white group-hover:text-[#054223] dark:group-hover:text-[#dcb555] transition-colors line-clamp-2">
+                        {article.title}
+                      </h4>
+                      <p className="text-[12.5px] leading-[1.55] text-[#6E6862] dark:text-gray-300 mt-2 line-clamp-3 flex-1">
+                        {article.summary}
+                      </p>
+                      <div className="pt-4 mt-auto text-[11px] text-[#8D8780] dark:text-emerald-200/70 flex items-center gap-1.5">
+                        <span>{article.category}</span>
+                        <span aria-hidden="true">•</span>
+                        <span>{article.readTime}</span>
+                      </div>
+                    </motion.article>
+                  ))
+                )}
+              </div>
+            )}
+
+            {/* Thin Divider & Pagination */}
+            <div className="h-px bg-[#ECE6DF] dark:bg-emerald-900/70" />
+            <nav aria-label="Blog pagination" className="flex items-center justify-between gap-4">
+              <button
+                type="button"
+                aria-label="Previous page"
+                disabled={safePage === 1}
+                onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                className="w-9 h-9 rounded-full flex items-center justify-center text-[#1A1A1A] dark:text-white hover:bg-[#F6F2EC] dark:hover:bg-emerald-950 disabled:opacity-30 disabled:cursor-not-allowed transition-colors cursor-pointer"
+              >
+                <ArrowLeft className={`w-4 h-4 ${isUr ? 'rotate-180' : ''}`} />
+              </button>
+
+              <div className="flex items-center gap-2 sm:gap-3">
+                {Array.from({ length: totalPages }, (_, idx) => {
+                  const num = idx + 1;
+                  const active = safePage === num;
+                  return (
+                    <button
+                      key={num}
+                      type="button"
+                      aria-current={active ? 'page' : undefined}
+                      onClick={() => setCurrentPage(num)}
+                      className={`w-8 h-8 rounded-full text-[12px] font-bold transition-all cursor-pointer ${
+                        active
+                          ? 'bg-[#054223] text-white shadow-2xs'
+                          : 'text-[#5C5650] dark:text-emerald-200/80 hover:bg-[#F6F2EC] dark:hover:bg-emerald-950'
+                      }`}
+                    >
+                      {num}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <button
+                type="button"
+                aria-label="Next page"
+                disabled={safePage >= totalPages}
+                onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+                className="w-9 h-9 rounded-full flex items-center justify-center text-[#1A1A1A] dark:text-white hover:bg-[#F6F2EC] dark:hover:bg-emerald-950 disabled:opacity-30 disabled:cursor-not-allowed transition-colors cursor-pointer"
+              >
+                <ArrowRight className={`w-4 h-4 ${isUr ? 'rotate-180' : ''}`} />
+              </button>
+            </nav>
+          </>
+        )}
       </div>
     </section>
   );
