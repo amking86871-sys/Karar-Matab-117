@@ -16,10 +16,19 @@
   body {
     font-family: 'DM Sans', system-ui, -apple-system, sans-serif;
     color: #111827;
-    background-color: #ffffff;
+    background-color: #FAF8F2;
     -webkit-font-smoothing: antialiased;
     overflow-x: clip;
     transition: background-color 200ms ease, color 200ms ease;
+  }
+
+  html[dir='rtl'] body,
+  html[dir='rtl'] h1,
+  html[dir='rtl'] h2,
+  html[dir='rtl'] h3,
+  html[dir='rtl'] h4,
+  html[dir='rtl'] .font-display {
+    font-family: 'Noto Naskh Arabic', 'DM Sans', system-ui, sans-serif;
   }
 
   .dark body {

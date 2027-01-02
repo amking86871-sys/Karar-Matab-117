@@ -31,6 +31,7 @@ import {
 } from '../data/products';
 import { StoreLanguage } from '../i18n/translations';
 import { OnlineOrderContext, buildWhatsAppOrderUrl, launchWhatsAppLink } from './StoreModals';
+import { PractitionerDisclaimer } from './TrustAndGuideSections';
 import { CategoryRecord, fetchReviews, submitReview } from '../lib/supabaseService';
 import { isValidPublicReview, validateReviewInput } from '../lib/storefrontSanitize';
 import { WcProductVariation, fetchWcProductVariations } from '../lib/woocommerceStoreApi';
@@ -145,7 +146,7 @@ export function ProductDetailPage({
   const [selectedImage, setSelectedImage] = useState(galleryImages[0]);
   const [selectedSize, setSelectedSize] = useState<string>(product.sizes?.[0] || '');
   const [selectedColor, setSelectedColor] = useState<string>(product.colors?.[0] || '');
-  const [infoTab, setInfoTab] = useState<'specs' | 'delivery' | 'returns' | 'reviews'>('specs');
+  const [infoTab, setInfoTab] = useState<'specs' | 'safety' | 'delivery' | 'returns' | 'reviews'>('specs');
   const [wcVariations, setWcVariations] = useState<WcProductVariation[]>([]);
   const [wcVariationsLoading, setWcVariationsLoading] = useState(false);
   const [selectedVariationId, setSelectedVariationId] = useState<number | null>(null);
@@ -795,6 +796,7 @@ export function ProductDetailPage({
                   <span>Order on WhatsApp</span>
                 </button>
               </div>
+              <PractitionerDisclaimer compact className="mt-3" />
             </div>
           </motion.div>
         </div>
@@ -803,9 +805,10 @@ export function ProductDetailPage({
         <div className="mt-10 rounded-2xl border border-gray-200 dark:border-emerald-900/70 bg-[#fafafa] dark:bg-[#112118] overflow-hidden">
           <div className="flex flex-wrap border-b border-gray-200 dark:border-emerald-900/70 bg-white dark:bg-[#0e1b14]">
             {[
-              { id: 'specs' as const, label: 'Specifications & Purity' },
+              { id: 'specs' as const, label: 'Ingredients & Pack Size' },
+              { id: 'safety' as const, label: 'How to Use & Safety' },
               { id: 'delivery' as const, label: 'Delivery Information' },
-              { id: 'returns' as const, label: 'Return & Replacement Policy' },
+              { id: 'returns' as const, label: 'Return & Refund Policy' },
               { id: 'reviews' as const, label: `Customer Feedback (${mergedReviews.length})` },
             ].map((tab) => (
               <button
@@ -824,31 +827,96 @@ export function ProductDetailPage({
           </div>
 
           <div className="p-5 sm:p-6 text-xs sm:text-sm text-gray-700 dark:text-gray-300">
-            {infoTab === 'specs' && (
-              <div className="grid sm:grid-cols-2 gap-3">
-                <div className="p-3 rounded-xl bg-white dark:bg-[#0b1610] border border-gray-200 dark:border-emerald-900/60 flex justify-between">
-                  <span className="text-gray-500 dark:text-gray-400">SKU / Barcode</span>
-                  <span className="font-bold text-gray-900 dark:text-white font-mono">
-                    {product.sku || product.id} {product.barcode ? `· ${product.barcode}` : ''}
-                  </span>
-                </div>
-                <div className="p-3 rounded-xl bg-white dark:bg-[#0b1610] border border-gray-200 dark:border-emerald-900/60 flex justify-between">
-                  <span className="text-gray-500 dark:text-gray-400">Product Format</span>
-                  <span className="font-bold text-gray-900 dark:text-white capitalize">
-                    {product.productType || 'Physical Herbal Remedy'}
-                  </span>
-                </div>
-                {(product.specifications || []).map((spec) => (
-                  <div
-                    key={spec.label}
-                    className="p-3 rounded-xl bg-white dark:bg-[#0b1610] border border-gray-200 dark:border-emerald-900/60 flex justify-between gap-2"
-                  >
-                    <span className="text-gray-500 dark:text-gray-400">{spec.label}</span>
-                    <span className="font-bold text-gray-900 dark:text-white text-right">{spec.value}</span>
+            {infoTab === 'specs' && (() => {
+              const specs = product.specifications || [];
+              const findSpec = (keywords: string[]) =>
+                specs.find((s) =>
+                  keywords.some((k) => s.label.toLowerCase().includes(k))
+                )?.value;
+              const packSizeVal =
+                selectedVariation?.label ||
+                product.sizes?.[0] ||
+                findSpec(['pack', 'size', 'weight', 'volume', 'net', 'quantity']) ||
+                '[Placeholder — Add exact pack size in Admin]';
+              const ingredientsVal =
+                findSpec(['ingredient', 'herb', 'composition', 'formula', 'content']) ||
+                '[Placeholder — Add verified ingredient list in Admin]';
+
+              return (
+                <div className="space-y-4">
+                  <div className="grid sm:grid-cols-2 gap-3">
+                    <div className="p-3.5 rounded-xl bg-white dark:bg-[#0b1610] border border-gray-200 dark:border-emerald-900/60">
+                      <p className="text-[11px] font-semibold text-gray-500 dark:text-gray-400">
+                        Pack Size / Net Content
+                      </p>
+                      <p className="font-bold text-gray-900 dark:text-white mt-0.5">{packSizeVal}</p>
+                    </div>
+                    <div className="p-3.5 rounded-xl bg-white dark:bg-[#0b1610] border border-gray-200 dark:border-emerald-900/60">
+                      <p className="text-[11px] font-semibold text-gray-500 dark:text-gray-400">
+                        SKU / Product Format
+                      </p>
+                      <p className="font-bold text-gray-900 dark:text-white mt-0.5 font-mono">
+                        {product.sku || product.id} · {product.productType || 'Herbal Remedy'}
+                      </p>
+                    </div>
+                    <div className="sm:col-span-2 p-3.5 rounded-xl bg-white dark:bg-[#0b1610] border border-gray-200 dark:border-emerald-900/60">
+                      <p className="text-[11px] font-semibold text-gray-500 dark:text-gray-400">
+                        Key Ingredients
+                      </p>
+                      <p className="font-semibold text-gray-900 dark:text-white mt-0.5 leading-relaxed">
+                        {ingredientsVal}
+                      </p>
+                    </div>
+                    {specs.map((spec) => (
+                      <div
+                        key={spec.label}
+                        className="p-3 rounded-xl bg-white dark:bg-[#0b1610] border border-gray-200 dark:border-emerald-900/60 flex justify-between gap-2"
+                      >
+                        <span className="text-gray-500 dark:text-gray-400">{spec.label}</span>
+                        <span className="font-bold text-gray-900 dark:text-white text-right">{spec.value}</span>
+                      </div>
+                    ))}
                   </div>
-                ))}
-              </div>
-            )}
+                </div>
+              );
+            })()}
+
+            {infoTab === 'safety' && (() => {
+              const specs = product.specifications || [];
+              const findSpec = (keywords: string[]) =>
+                specs.find((s) =>
+                  keywords.some((k) => s.label.toLowerCase().includes(k))
+                )?.value;
+              const usageVal =
+                findSpec(['usage', 'dosage', 'use', 'direction', 'how']) ||
+                '[Placeholder — Add verified dosage and timing instructions from your Hakeem / product label.]';
+              const sideEffectsVal =
+                findSpec(['side effect', 'caution', 'precaution', 'warning']) ||
+                'Individual herbal sensitivity varies. Stop use and consult a qualified doctor or Hakeem if you experience stomach upset, allergy, or any unusual reaction.';
+              const avoidVal =
+                findSpec(['avoid', 'contra', 'not suitable']) ||
+                'Pregnant or breastfeeding women, young children, individuals with known herbal allergies, or patients taking prescription medication (especially for blood pressure, sugar, or heart conditions) should avoid use unless cleared by a qualified practitioner.';
+
+              return (
+                <div className="space-y-3.5">
+                  <div className="grid sm:grid-cols-3 gap-3">
+                    <div className="p-4 rounded-xl bg-white dark:bg-[#0b1610] border border-gray-200 dark:border-emerald-900/60 space-y-1">
+                      <p className="font-bold text-[#054223] dark:text-[#dcb555]">How to Use</p>
+                      <p className="text-xs text-gray-700 dark:text-gray-300 leading-relaxed">{usageVal}</p>
+                    </div>
+                    <div className="p-4 rounded-xl bg-white dark:bg-[#0b1610] border border-gray-200 dark:border-emerald-900/60 space-y-1">
+                      <p className="font-bold text-amber-800 dark:text-amber-300">Possible Side Effects</p>
+                      <p className="text-xs text-gray-700 dark:text-gray-300 leading-relaxed">{sideEffectsVal}</p>
+                    </div>
+                    <div className="p-4 rounded-xl bg-white dark:bg-[#0b1610] border border-gray-200 dark:border-emerald-900/60 space-y-1">
+                      <p className="font-bold text-red-700 dark:text-red-300">Who Should Avoid It</p>
+                      <p className="text-xs text-gray-700 dark:text-gray-300 leading-relaxed">{avoidVal}</p>
+                    </div>
+                  </div>
+                  <PractitionerDisclaimer />
+                </div>
+              );
+            })()}
 
             {infoTab === 'delivery' && (
               <div className="space-y-2.5 leading-relaxed">

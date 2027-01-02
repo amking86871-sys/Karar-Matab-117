@@ -2,6 +2,8 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import {
   ArrowLeft,
+  BadgeCheck,
+  Calendar,
   CheckCircle2,
   Clock,
   Eye,
@@ -19,6 +21,7 @@ import {
   PackageCheck,
   Phone,
   RefreshCw,
+  RotateCcw,
   Search,
   ShieldCheck,
   ShoppingCart,
@@ -41,6 +44,7 @@ import {
   SUPER_DEALS,
   UPCOMING_FORMULATIONS,
   BasketDeal,
+  HakeemProfileConfig,
   Product,
   formatStorePrice,
 } from '../data/products';
@@ -68,6 +72,7 @@ import {
 import { LivePackageTrackerCard } from './LivePackageTrackerCard';
 import { ThermalReceiptPrinter } from './ThermalReceiptPrinter';
 import { DealMediaShowcase } from './DealMediaShowcase';
+import { PractitionerDisclaimer } from './TrustAndGuideSections';
 
 export type SitePageId =
   | 'remedies'
@@ -83,6 +88,8 @@ export type SitePageId =
   | 'contact'
   | 'faq'
   | 'privacy'
+  | 'delivery'
+  | 'returns'
   | 'terms'
   | 'login'
   | 'signup';
@@ -194,6 +201,8 @@ export function SitePages({
   user,
   initialTrackOrderId,
   blogs = INITIAL_BLOG_ARTICLES,
+  hakeemProfile,
+  whatsappNumber = '+92 309 7668510',
   onLogin,
   onLogout,
   onBackHome,
@@ -213,6 +222,8 @@ export function SitePages({
   user: { name: string; email: string } | null;
   initialTrackOrderId?: string | null;
   blogs?: BlogArticle[];
+  hakeemProfile?: HakeemProfileConfig;
+  whatsappNumber?: string;
   onLogin: (user: { name: string; email: string }, token: string) => void;
   onLogout: () => void;
   onBackHome: () => void;
@@ -237,6 +248,8 @@ export function SitePages({
   // Consult form state
   const [consultName, setConsultName] = useState('');
   const [consultPhone, setConsultPhone] = useState('');
+  const [consultType, setConsultType] = useState<'WhatsApp Online' | 'In-Clinic Matab'>('WhatsApp Online');
+  const [consultPreferredSlot, setConsultPreferredSlot] = useState('');
   const [consultConcern, setConsultConcern] = useState(
     categories[0]?.name || HEALTH_CATEGORIES[0].name
   );
@@ -824,27 +837,42 @@ export function SitePages({
 
   /* --------------------------- 4. HAKEEM CONSULT PAGE ------------------------ */
   if (page === 'consult') {
+    const resolvedPhoto = (hakeemProfile?.photoUrl || '').trim();
+    const resolvedName = (hakeemProfile?.name || '').trim() || '[Practitioner Name Placeholder]';
+    const resolvedQual = (hakeemProfile?.qualifications || '').trim() || '[Qualification Placeholder]';
+    const resolvedReg = (hakeemProfile?.registrationNumber || '').trim() || '[Placeholder]';
+    const resolvedExp = (hakeemProfile?.experience || '').trim() || '[Placeholder]';
+    const resolvedSpec = (hakeemProfile?.specialization || '').trim() || '[Placeholder]';
+    const resolvedAddress = (hakeemProfile?.clinicAddress || '').trim() || '[Clinic Address — City, Pakistan]';
+    const resolvedTimings = (hakeemProfile?.clinicTimings || '').trim() || '[Clinic Timings Placeholder]';
+    const resolvedPhone = (hakeemProfile?.contactPhone || whatsappNumber || '+92 309 7668510').trim();
+    const consultWaMsg =
+      'Assalam-o-Alaikum Hakeem Sahib! I would like to book an online Unani consultation via Karar Matab.';
+    const consultWaUrl = buildWhatsAppOrderUrl(consultWaMsg, resolvedPhone);
+
     return (
-      <main className="flex-1 bg-[#f7f9f7]">
-        <PageBreadcrumb title="Free Hakeem Consultation" onBackHome={onBackHome} />
-        <section className="relative overflow-hidden bg-gradient-to-r from-[#043c22] via-[#074d1b] to-[#043c22] text-white py-7">
+      <main className="flex-1 bg-[#FAF8F2] dark:bg-[#0b1610]">
+        <PageBreadcrumb title="Hakeem Consultation & Booking" onBackHome={onBackHome} />
+        <section className="relative overflow-hidden bg-gradient-to-r from-[#043c22] via-[#054223] to-[#022a16] text-white py-8">
           <AmbientBotanicalBackdrop variant="hero" />
-          <div className="max-w-[980px] mx-auto px-4 relative z-10">
-            <span className="inline-block bg-[#a3cf62] text-[#0b2e13] text-[10px] font-extrabold px-2.5 py-0.5 rounded-full mb-1.5">
-              100% FREE CONSULTATION
+          <div className="max-w-[980px] mx-auto px-4 relative z-10 space-y-2">
+            <span className="inline-flex items-center gap-1.5 bg-[#dcb555]/20 border border-[#dcb555]/50 text-[#f2df9e] text-[10.5px] font-bold tracking-wide px-3 py-1 rounded-full">
+              <Leaf className="w-3.5 h-3.5 text-[#dcb555]" />
+              <span>ONLINE &amp; IN-CLINIC CONSULTATION</span>
             </span>
             <h1 className="font-display font-extrabold text-2xl sm:text-3xl">
-              <MaskedTextReveal>Speak With a Senior Karar Matab Hakeem</MaskedTextReveal>
+              <MaskedTextReveal>Consult With Our Unani Hakeem</MaskedTextReveal>
             </h1>
-            <p className="text-xs sm:text-sm text-green-100 mt-1">
-              Get personalized Unani Mizaj assessment, herbal dosage guidance, and custom remedy plans.
+            <p className="text-xs sm:text-sm text-emerald-100/90 max-w-2xl leading-relaxed">
+              Book an appointment below or message us directly on WhatsApp for personalized guidance based on your wellness concern and current routine.
             </p>
           </div>
         </section>
 
-        <ScrollRevealSection className="py-7">
-          <div className="max-w-[980px] mx-auto px-4 grid md:grid-cols-2 gap-6 items-start">
-            <div className="bg-white rounded-2xl border border-gray-200 p-6 shadow-xs">
+        <ScrollRevealSection className="py-8 sm:py-10">
+          <div className="max-w-[980px] mx-auto px-4 grid md:grid-cols-12 gap-6 items-start">
+            {/* Booking Form */}
+            <div className="md:col-span-7 bg-white dark:bg-[#13241b] rounded-3xl border border-[#e3dac4] dark:border-emerald-900 p-6 sm:p-7 shadow-sm">
               {consultDone ? (
                 <motion.div
                   initial={{ opacity: 0, scale: 0.96 }}
@@ -853,24 +881,39 @@ export function SitePages({
                   className="text-center py-6 space-y-3"
                 >
                   <CheckCircle2 className="w-12 h-12 text-[#19b34a] mx-auto" />
-                  <h2 className="font-bold text-lg text-gray-900">Consultation Booked!</h2>
-                  <p className="text-sm text-gray-600">
-                    Thank you, <strong>{consultName}</strong>. Our Hakeem desk will reach out on{' '}
-                    <strong>{consultPhone}</strong> for <strong>{consultConcern}</strong> within 2 hours.
+                  <h2 className="font-display font-bold text-xl text-[#054223] dark:text-white">
+                    Appointment Request Saved!
+                  </h2>
+                  <p className="text-sm text-gray-600 dark:text-gray-300 max-w-md mx-auto">
+                    Thank you, <strong>{consultName}</strong>. Your <strong>{consultType}</strong> request for{' '}
+                    <strong>{consultConcern}</strong> has been saved. Our matab desk will contact{' '}
+                    <strong>{consultPhone}</strong> to confirm your time slot.
                   </p>
-                  <motion.button
-                    whileHover={{ scale: 1.03 }}
-                    whileTap={{ scale: 0.96 }}
-                    onClick={() => {
-                      setConsultDone(false);
-                      setConsultName('');
-                      setConsultPhone('');
-                      setConsultNotes('');
-                    }}
-                    className="btn-sheen px-5 py-2 rounded-lg bg-[#074d1b] text-white text-xs font-bold cursor-pointer"
-                  >
-                    Book Another Consultation
-                  </motion.button>
+                  <div className="flex flex-wrap items-center justify-center gap-2.5 pt-2">
+                    <a
+                      href={consultWaUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="btn-sheen px-5 py-2.5 rounded-xl bg-[#dcb555] hover:bg-[#c59b38] text-[#142611] text-xs font-extrabold inline-flex items-center gap-1.5"
+                    >
+                      <MessageCircle className="w-4 h-4" />
+                      <span>Message on WhatsApp</span>
+                    </a>
+                    <motion.button
+                      whileHover={{ scale: 1.03 }}
+                      whileTap={{ scale: 0.96 }}
+                      onClick={() => {
+                        setConsultDone(false);
+                        setConsultName('');
+                        setConsultPhone('');
+                        setConsultPreferredSlot('');
+                        setConsultNotes('');
+                      }}
+                      className="px-5 py-2.5 rounded-xl border border-[#054223] text-[#054223] dark:text-white dark:border-emerald-700 text-xs font-bold cursor-pointer"
+                    >
+                      Book Another Appointment
+                    </motion.button>
+                  </div>
                 </motion.div>
               ) : (
                 <form
@@ -879,29 +922,39 @@ export function SitePages({
                     if (!consultName.trim() || !consultPhone.trim()) return;
                     setConsultSubmitting(true);
                     setConsultError(null);
+                    const formattedNotes = [
+                      `Type: ${consultType}`,
+                      consultPreferredSlot.trim() ? `Preferred Time: ${consultPreferredSlot.trim()}` : '',
+                      consultNotes.trim() || `Consultation request regarding ${consultConcern}`,
+                    ]
+                      .filter(Boolean)
+                      .join(' | ');
                     try {
                       const res = await submitContactMessage({
                         name: consultName.trim(),
                         email: `${consultPhone.replace(/[^0-9a-zA-Z]/g, '') || 'guest'}@consultation.kararmatab.com`,
                         phone: consultPhone.trim(),
-                        subject: `Hakeem Consultation: ${consultConcern}`,
-                        message: consultNotes.trim() || `Consultation request regarding ${consultConcern}`,
+                        subject: `Hakeem Appointment (${consultType}): ${consultConcern}`,
+                        message: formattedNotes,
                       });
-                      if (!res.ok) {
-                        setConsultError(res.error || 'Unable to save consultation request.');
-                        return;
-                      }
-                      fetch('/api/consultations', {
+                      const apiSaved = await fetch('/api/consultations', {
                         method: 'POST',
                         headers: { 'Content-Type': 'application/json' },
                         body: JSON.stringify({
                           name: consultName.trim(),
                           phone: consultPhone.trim(),
                           concern: consultConcern,
-                          notes: consultNotes.trim(),
+                          notes: formattedNotes,
                         }),
-                      }).catch(() => {});
-                      await new Promise((resolve) => window.setTimeout(resolve, 860));
+                      })
+                        .then((r) => r.ok)
+                        .catch(() => false);
+                      if (!res.ok && !apiSaved) {
+                        setConsultError(
+                          res.error || 'Unable to save consultation request right now. Please try WhatsApp.'
+                        );
+                        return;
+                      }
                       setConsultDone(true);
                     } finally {
                       setConsultSubmitting(false);
@@ -909,55 +962,94 @@ export function SitePages({
                   }}
                   className="space-y-4"
                 >
-                  <h2 className="font-display font-extrabold text-lg text-[#054223]">
-                    Book Your Free Unani Remedy Session
-                  </h2>
+                  <div className="flex items-center gap-2 text-[#054223] dark:text-white">
+                    <Calendar className="w-5 h-5 text-[#c59b38]" />
+                    <h2 className="font-display font-extrabold text-lg sm:text-xl">
+                      Book Your Consultation Appointment
+                    </h2>
+                  </div>
+                  <PractitionerDisclaimer compact />
                   {consultError && (
-                    <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-xs text-red-700 font-medium">
+                    <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-xs text-red-700 font-medium">
                       {consultError}
                     </div>
                   )}
-                  <div>
-                    <label className="block text-xs font-semibold text-gray-700 mb-1">Full Name</label>
-                    <input
-                      required
-                      value={consultName}
-                      onChange={(e) => setConsultName(e.target.value)}
-                      placeholder="Enter your name"
-                      className="w-full px-3 py-2 text-sm border border-gray-300 rounded-lg focus:outline-none focus:border-[#074d1b]"
-                    />
+                  <div className="grid sm:grid-cols-2 gap-3.5">
+                    <div>
+                      <label className="block text-xs font-bold text-gray-700 dark:text-gray-200 mb-1">Full Name *</label>
+                      <input
+                        required
+                        value={consultName}
+                        onChange={(e) => setConsultName(e.target.value)}
+                        placeholder="Enter your name"
+                        className="w-full px-3.5 py-2.5 text-sm border border-gray-300 dark:border-emerald-800 rounded-xl bg-white dark:bg-[#0e1b14] text-gray-900 dark:text-white focus:outline-none focus:border-[#054223]"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-bold text-gray-700 dark:text-gray-200 mb-1">
+                        WhatsApp / Mobile Number *
+                      </label>
+                      <input
+                        required
+                        value={consultPhone}
+                        onChange={(e) => setConsultPhone(e.target.value)}
+                        placeholder="03XX-XXXXXXX"
+                        className="w-full px-3.5 py-2.5 text-sm border border-gray-300 dark:border-emerald-800 rounded-xl bg-white dark:bg-[#0e1b14] text-gray-900 dark:text-white focus:outline-none focus:border-[#054223]"
+                      />
+                    </div>
+                  </div>
+                  <div className="grid sm:grid-cols-2 gap-3.5">
+                    <div>
+                      <label className="block text-xs font-bold text-gray-700 dark:text-gray-200 mb-1">
+                        Consultation Mode
+                      </label>
+                      <select
+                        value={consultType}
+                        onChange={(e) =>
+                          setConsultType(e.target.value as 'WhatsApp Online' | 'In-Clinic Matab')
+                        }
+                        className="w-full px-3.5 py-2.5 text-sm border border-gray-300 dark:border-emerald-800 rounded-xl bg-white dark:bg-[#0e1b14] text-gray-900 dark:text-white focus:outline-none focus:border-[#054223]"
+                      >
+                        <option value="WhatsApp Online">WhatsApp Online Consultation</option>
+                        <option value="In-Clinic Matab">In-Clinic Matab Visit</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-xs font-bold text-gray-700 dark:text-gray-200 mb-1">
+                        Preferred Day / Time
+                      </label>
+                      <input
+                        value={consultPreferredSlot}
+                        onChange={(e) => setConsultPreferredSlot(e.target.value)}
+                        placeholder="e.g. Tomorrow evening"
+                        className="w-full px-3.5 py-2.5 text-sm border border-gray-300 dark:border-emerald-800 rounded-xl bg-white dark:bg-[#0e1b14] text-gray-900 dark:text-white focus:outline-none focus:border-[#054223]"
+                      />
+                    </div>
                   </div>
                   <div>
-                    <label className="block text-xs font-semibold text-gray-700 mb-1">WhatsApp / Mobile Number</label>
-                    <input
-                      required
-                      value={consultPhone}
-                      onChange={(e) => setConsultPhone(e.target.value)}
-                      placeholder="03XX-XXXXXXX"
-                      className="w-full px-3 py-2 text-sm border border-gray-300 rounded-lg focus:outline-none focus:border-[#074d1b]"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-semibold text-gray-700 mb-1">Health Concern</label>
+                    <label className="block text-xs font-bold text-gray-700 dark:text-gray-200 mb-1">Health Concern</label>
                     <select
                       value={consultConcern}
                       onChange={(e) => setConsultConcern(e.target.value)}
-                      className="w-full px-3 py-2 text-sm border border-gray-300 rounded-lg focus:outline-none focus:border-[#074d1b]"
+                      className="w-full px-3.5 py-2.5 text-sm border border-gray-300 dark:border-emerald-800 rounded-xl bg-white dark:bg-[#0e1b14] text-gray-900 dark:text-white focus:outline-none focus:border-[#054223]"
                     >
                       {categories.map((c) => (
                         <option key={c.id} value={c.name}>{c.name}</option>
                       ))}
                       <option value="Women Care">Women Care</option>
+                      <option value="General Wellness">General Wellness</option>
                     </select>
                   </div>
                   <div>
-                    <label className="block text-xs font-semibold text-gray-700 mb-1">Symptoms &amp; Duration</label>
+                    <label className="block text-xs font-bold text-gray-700 dark:text-gray-200 mb-1">
+                      Symptoms, Duration &amp; Current Medicines
+                    </label>
                     <textarea
                       rows={3}
                       value={consultNotes}
                       onChange={(e) => setConsultNotes(e.target.value)}
-                      placeholder="Describe your symptoms or questions..."
-                      className="w-full px-3 py-2 text-sm border border-gray-300 rounded-lg focus:outline-none focus:border-[#074d1b]"
+                      placeholder="Briefly describe your concern, age group, and any current medications..."
+                      className="w-full px-3.5 py-2.5 text-sm border border-gray-300 dark:border-emerald-800 rounded-xl bg-white dark:bg-[#0e1b14] text-gray-900 dark:text-white focus:outline-none focus:border-[#054223]"
                     />
                   </div>
                   <SendAnimatedButton
@@ -965,8 +1057,8 @@ export function SitePages({
                     fullWidth
                     variant="emerald"
                     size="md"
-                    label="Submit Free Consultation Request"
-                    sentLabel="Sent!"
+                    label="Book Consultation Appointment"
+                    sentLabel="Saved!"
                     isSending={consultSubmitting}
                     hasError={Boolean(consultError)}
                     disabled={consultSubmitting}
@@ -976,54 +1068,85 @@ export function SitePages({
               )}
             </div>
 
-            <div className="space-y-4">
-              <div className="bg-[#fef4d0] border border-amber-200 rounded-2xl p-5 space-y-3">
-                <h3 className="font-display font-bold text-base text-[#054223] flex items-center gap-2">
-                  <Sparkles className="w-5 h-5 text-[#074d1b]" />
-                  <span>Why Consult Karar Matab Hakims?</span>
-                </h3>
-                <ul className="space-y-2 text-xs text-gray-800">
-                  <li className="flex items-start gap-2">
-                    <CheckCircle2 className="w-4 h-4 text-[#19b34a] shrink-0 mt-0.5" />
-                    <span>Tailored to your body temperament (Mizaj) rather than one-size-fits-all pills.</span>
-                  </li>
-                  <li className="flex items-start gap-2">
-                    <CheckCircle2 className="w-4 h-4 text-[#19b34a] shrink-0 mt-0.5" />
-                    <span>Clear morning/evening dosage instructions and dietary Parhez chart.</span>
-                  </li>
-                  <li className="flex items-start gap-2">
-                    <CheckCircle2 className="w-4 h-4 text-[#19b34a] shrink-0 mt-0.5" />
-                    <span>Zero consultation fee — pay only for remedies if you choose to order.</span>
-                  </li>
-                </ul>
-              </div>
+            {/* Live Practitioner Summary Card */}
+            <div className="md:col-span-5 space-y-4">
+              <div className="rounded-3xl bg-white dark:bg-[#13241b] border border-[#e3dac4] dark:border-emerald-900 overflow-hidden shadow-sm">
+                <div className="h-1.5 w-full bg-gradient-to-r from-[#054223] via-[#dcb555] to-[#054223]" />
+                <div className="p-5 sm:p-6 space-y-4">
+                  <div className="flex items-start gap-4">
+                    <div className="w-20 shrink-0 rounded-2xl p-1 bg-[#f5efe0] dark:bg-[#0e1b14] border border-[#dcb555]/75">
+                      <div className="aspect-[4/5] w-full rounded-xl bg-[#054223] overflow-hidden flex items-center justify-center">
+                        {resolvedPhoto ? (
+                          <img
+                            src={resolvedPhoto}
+                            alt={resolvedName}
+                            className="w-full h-full object-cover"
+                            loading="lazy"
+                            decoding="async"
+                          />
+                        ) : (
+                          <span className="text-[9.5px] text-center font-bold text-[#f2df9e] px-1 leading-tight">
+                            Add Photo
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                    <div className="min-w-0 space-y-1">
+                      <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wide text-[#8f6d19] dark:text-[#dcb555]">
+                        <Leaf className="w-3 h-3" />
+                        <span>Matab Practitioner</span>
+                      </span>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <h3 className="font-display font-extrabold text-base text-[#054223] dark:text-white leading-snug">
+                          {resolvedName}
+                        </h3>
+                        {hakeemProfile?.showVerifiedBadge && (
+                          <BadgeCheck className="w-4 h-4 text-[#b58c27] dark:text-[#dcb555]" />
+                        )}
+                      </div>
+                      <p className="text-[11.5px] text-gray-600 dark:text-emerald-100/80">{resolvedQual}</p>
+                      <p className="text-[11px] text-gray-500 dark:text-emerald-200/75">
+                        Reg. No: <strong className="text-[#054223] dark:text-[#f2df9e]">{resolvedReg}</strong>
+                      </p>
+                    </div>
+                  </div>
 
-              <div className="bg-[#043c22] text-white rounded-2xl p-5 flex items-center justify-between gap-4">
-                <div>
-                  <p className="font-bold text-sm">Prefer instant WhatsApp chat?</p>
-                  <p className="text-xs text-green-200 mt-0.5">24/7 Matab Support Desk</p>
+                  <div className="grid grid-cols-2 gap-2 text-xs">
+                    <div className="rounded-xl bg-[#FAF8F2] dark:bg-[#0e1b14] border border-[#e6dec9] dark:border-emerald-900 p-2.5">
+                      <p className="text-[10px] font-bold uppercase text-[#8f6d19] dark:text-[#dcb555]">Experience</p>
+                      <p className="font-semibold text-[#054223] dark:text-white mt-0.5 truncate">{resolvedExp}</p>
+                    </div>
+                    <div className="rounded-xl bg-[#FAF8F2] dark:bg-[#0e1b14] border border-[#e6dec9] dark:border-emerald-900 p-2.5">
+                      <p className="text-[10px] font-bold uppercase text-[#8f6d19] dark:text-[#dcb555]">Focus</p>
+                      <p className="font-semibold text-[#054223] dark:text-white mt-0.5 truncate">{resolvedSpec}</p>
+                    </div>
+                  </div>
+
+                  <div className="space-y-2 pt-3 border-t border-[#ece3cd] dark:border-emerald-900 text-xs text-gray-700 dark:text-emerald-100/85">
+                    <p className="flex items-start gap-2">
+                      <MapPin className="w-4 h-4 text-[#b58c27] dark:text-[#dcb555] shrink-0 mt-0.5" />
+                      <span>{resolvedAddress}</span>
+                    </p>
+                    <p className="flex items-start gap-2">
+                      <Clock className="w-4 h-4 text-[#b58c27] dark:text-[#dcb555] shrink-0 mt-0.5" />
+                      <span>{resolvedTimings}</span>
+                    </p>
+                    <p className="flex items-center gap-2 font-semibold text-[#054223] dark:text-[#f2df9e] tabular-nums">
+                      <Phone className="w-4 h-4 text-[#b58c27] dark:text-[#dcb555] shrink-0" />
+                      <span>{resolvedPhone}</span>
+                    </p>
+                  </div>
+
+                  <a
+                    href={consultWaUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="btn-sheen w-full px-4 py-2.5 rounded-xl bg-[#dcb555] hover:bg-[#c59b38] text-[#142611] text-xs font-extrabold inline-flex items-center justify-center gap-2 transition-colors shadow-sm"
+                  >
+                    <MessageCircle className="w-4 h-4" />
+                    <span>WhatsApp Consultation</span>
+                  </a>
                 </div>
-                <motion.button
-                  whileHover={{ scale: 1.03 }}
-                  whileTap={{ scale: 0.96 }}
-                  type="button"
-                  onClick={() => {
-                    const defaultMsg =
-                      'Assalam-o-Alaikum Hakeem Sahib! I would like a free Unani consultation.';
-                    if (onOpenOnlineSend) {
-                      onOpenOnlineSend({
-                        title: 'Hakeem WhatsApp Consultation',
-                        defaultMessage: defaultMsg,
-                      });
-                    } else {
-                      launchWhatsAppLink(buildWhatsAppOrderUrl(defaultMsg));
-                    }
-                  }}
-                  className="btn-sheen bg-[#1db344] hover:bg-[#189b39] text-white text-xs font-bold px-4 py-2.5 rounded-md inline-flex items-center gap-1.5 shrink-0 cursor-pointer"
-                >
-                  <MessageCircle className="w-4 h-4" />
-                  <span>Chat Now</span>
-                </motion.button>
               </div>
             </div>
           </div>
@@ -2227,33 +2350,37 @@ export function SitePages({
   }
 
   /* ------------------------ 8. SUPPORT / FAQ / POLICIES ---------------------- */
+  const policyTitle =
+    page === 'faq'
+      ? 'Frequently Asked Questions'
+      : page === 'privacy'
+      ? 'Privacy Policy'
+      : page === 'delivery'
+      ? 'Delivery Policy'
+      : page === 'returns'
+      ? 'Return & Refund Policy'
+      : 'Terms & Conditions';
+
   return (
-    <main className="flex-1 bg-[#f7f9f7]">
-      <PageBreadcrumb
-        title={
-          page === 'faq'
-            ? 'Frequently Asked Questions'
-            : page === 'privacy'
-            ? 'Privacy Policy'
-            : 'Terms & Conditions'
-        }
-        onBackHome={onBackHome}
-      />
+    <main className="flex-1 bg-[#FAF8F2] dark:bg-[#0b1610]">
+      <PageBreadcrumb title={policyTitle} onBackHome={onBackHome} />
       <ScrollRevealSection className="py-7">
         <div className="max-w-[820px] mx-auto px-4 space-y-4">
           <div className="flex flex-wrap gap-2">
             {[
-              { id: 'faq' as const, label: 'FAQs & Shipping' },
+              { id: 'faq' as const, label: 'FAQs' },
+              { id: 'delivery' as const, label: 'Delivery Policy' },
+              { id: 'returns' as const, label: 'Return & Refund' },
               { id: 'privacy' as const, label: 'Privacy Policy' },
               { id: 'terms' as const, label: 'Terms & Conditions' },
             ].map((tab) => (
               <button
                 key={tab.id}
                 onClick={() => onNavigatePage(tab.id)}
-                className={`text-xs font-bold px-4 py-2 rounded-lg cursor-pointer ${
+                className={`text-xs font-bold px-4 py-2 rounded-lg cursor-pointer transition-colors ${
                   page === tab.id
-                    ? 'bg-[#074d1b] text-white'
-                    : 'bg-white text-gray-800 border border-gray-200 hover:border-[#074d1b]'
+                    ? 'bg-[#054223] text-white'
+                    : 'bg-white dark:bg-[#13241b] text-gray-800 dark:text-gray-200 border border-[#e3dccb] dark:border-emerald-900 hover:border-[#054223]'
                 }`}
               >
                 {tab.label}
@@ -2261,53 +2388,90 @@ export function SitePages({
             ))}
           </div>
 
-          <div className="bg-white rounded-2xl border border-gray-200 p-6 shadow-xs space-y-4 text-sm text-gray-700 leading-relaxed">
+          <div className="bg-white dark:bg-[#13241b] rounded-2xl border border-[#e3dccb] dark:border-emerald-900 p-6 shadow-xs space-y-4 text-sm text-gray-700 dark:text-gray-300 leading-relaxed">
             {page === 'faq' && (
               <>
-                <h1 className="font-display font-extrabold text-xl text-[#054223] flex items-center gap-2">
+                <h1 className="font-display font-extrabold text-xl text-[#054223] dark:text-[#dcb555] flex items-center gap-2">
                   <HelpCircle className="w-5 h-5" />
                   <span>Frequently Asked Questions</span>
                 </h1>
                 <div className="space-y-3 text-xs sm:text-sm">
-                  <div className="p-3.5 rounded-xl bg-[#f7f9f7] border border-gray-200">
-                    <p className="font-bold text-gray-900">1. How does Free Delivery work?</p>
-                    <p className="text-gray-600 mt-1">All orders of PKR 2,000 or more qualify automatically for Free Delivery anywhere in Pakistan. Orders below Rs. 2,000 have a flat Rs. 200 delivery fee.</p>
+                  <div className="p-3.5 rounded-xl bg-[#FAF8F2] dark:bg-[#0e1b14] border border-[#e7e0d0] dark:border-emerald-900/60">
+                    <p className="font-bold text-gray-900 dark:text-white">1. How does Free Delivery work?</p>
+                    <p className="text-gray-600 dark:text-gray-300 mt-1">All orders of PKR 2,000 or more qualify automatically for Free Delivery across Pakistan. Orders below Rs. 2,000 carry a flat Rs. 200 standard delivery fee shown clearly before you place your order.</p>
                   </div>
-                  <div className="p-3.5 rounded-xl bg-[#f7f9f7] border border-gray-200">
-                    <p className="font-bold text-gray-900">2. Can I pay via Cash on Delivery?</p>
-                    <p className="text-gray-600 mt-1">Yes! Every order is eligible for Cash on Delivery across Pakistan within 2–4 working days.</p>
+                  <div className="p-3.5 rounded-xl bg-[#FAF8F2] dark:bg-[#0e1b14] border border-[#e7e0d0] dark:border-emerald-900/60">
+                    <p className="font-bold text-gray-900 dark:text-white">2. How do Cash on Delivery, JazzCash &amp; Easypaisa work?</p>
+                    <p className="text-gray-600 dark:text-gray-300 mt-1">Cash on Delivery (COD) is available nationwide. JazzCash, Easypaisa, and Bank Transfer are handled as manual payments verified by our team before dispatch.</p>
                   </div>
-                  <div className="p-3.5 rounded-xl bg-[#f7f9f7] border border-gray-200">
-                    <p className="font-bold text-gray-900">3. Are your products 100% pure Unani herbs?</p>
-                    <p className="text-gray-600 mt-1">Yes, Karar Matab formulations are prepared purely from natural herbs, roots, resins, and cold-pressed oils with zero synthetic steroids.</p>
+                  <div className="p-3.5 rounded-xl bg-[#FAF8F2] dark:bg-[#0e1b14] border border-[#e7e0d0] dark:border-emerald-900/60">
+                    <p className="font-bold text-gray-900 dark:text-white">3. Should I consult a practitioner before use?</p>
+                    <p className="text-gray-600 dark:text-gray-300 mt-1">Yes. Karar Matab formulations are traditional Unani wellness products and do not claim guaranteed cures. Consult a qualified Hakeem or physician if you are pregnant, nursing, or taking prescription medication.</p>
                   </div>
+                </div>
+              </>
+            )}
+
+            {page === 'delivery' && (
+              <>
+                <h1 className="font-display font-extrabold text-xl text-[#054223] dark:text-[#dcb555] flex items-center gap-2">
+                  <Truck className="w-5 h-5" />
+                  <span>Delivery Policy (Pakistan)</span>
+                </h1>
+                <div className="space-y-3 text-xs sm:text-sm">
+                  <p>Orders are dispatched from our dispensary at <strong>[Clinic / Matab Street Address — Placeholder, City, Pakistan]</strong> via nationwide courier partners.</p>
+                  <ul className="list-disc ps-5 space-y-1.5">
+                    <li><strong>Standard Delivery:</strong> 2–4 working days across major Pakistani cities (Free over Rs. 2,000; Rs. 200 below Rs. 2,000).</li>
+                    <li><strong>Express Delivery:</strong> Where available, displayed explicitly at checkout before placing your order.</li>
+                    <li><strong>Delivery Charges Shown Upfront:</strong> You always see exact subtotal, shipping fee, and total payable before confirming your order.</li>
+                    <li><strong>Verification:</strong> For manual JazzCash/Easypaisa orders, dispatch begins after our team verifies your transfer.</li>
+                  </ul>
+                </div>
+              </>
+            )}
+
+            {page === 'returns' && (
+              <>
+                <h1 className="font-display font-extrabold text-xl text-[#054223] dark:text-[#dcb555] flex items-center gap-2">
+                  <RotateCcw className="w-5 h-5" />
+                  <span>Return &amp; Refund Policy</span>
+                </h1>
+                <div className="space-y-3 text-xs sm:text-sm">
+                  <p>Because herbal remedies are consumable wellness items, opened or used jars cannot be restocked for hygiene reasons. However, you are protected in the following cases:</p>
+                  <ul className="list-disc ps-5 space-y-1.5">
+                    <li><strong>Damaged, Leaked, or Wrong Item:</strong> Share clear photos on WhatsApp (<strong>+92 309 7668510</strong>) within <strong>7 days</strong> of delivery for a replacement or full refund.</li>
+                    <li><strong>Unopened Returns:</strong> Sealed, unused packs in original condition may be reviewed for return within 7 days (confirm return shipping terms with our support desk).</li>
+                    <li><strong>Refund Processing:</strong> Approved refunds are issued via manual bank transfer / wallet within [Placeholder — e.g. 5–7 business days] after inspecting the returned parcel.</li>
+                  </ul>
                 </div>
               </>
             )}
 
             {page === 'privacy' && (
               <>
-                <h1 className="font-display font-extrabold text-xl text-[#054223] flex items-center gap-2">
+                <h1 className="font-display font-extrabold text-xl text-[#054223] dark:text-[#dcb555] flex items-center gap-2">
                   <ShieldCheck className="w-5 h-5" />
                   <span>Karar Matab Privacy Policy</span>
                 </h1>
-                <p className="text-xs sm:text-sm text-gray-600">
-                  We collect only the information required to process your Cash on Delivery orders and free Hakeem consultations (your name, mobile number, city, and delivery address). Your contact details are never sold, rented, or shared with unrelated third-party marketers.
+                <p className="text-xs sm:text-sm">
+                  We collect only the details required to process your orders and consultation requests (name, mobile number, city, and delivery address). Your contact information is never sold, rented, or shared with unrelated third-party marketers. To request deletion or correction of your saved data, message our WhatsApp support desk (+92 309 7668510).
                 </p>
               </>
             )}
 
             {page === 'terms' && (
               <>
-                <h1 className="font-display font-extrabold text-xl text-[#054223] flex items-center gap-2">
-                  <Truck className="w-5 h-5" />
+                <h1 className="font-display font-extrabold text-xl text-[#054223] dark:text-[#dcb555] flex items-center gap-2">
+                  <ShieldCheck className="w-5 h-5" />
                   <span>Terms &amp; Conditions</span>
                 </h1>
-                <p className="text-xs sm:text-sm text-gray-600">
-                  All Karar Matab products are traditional Unani herbal care remedies prepared for wellness support. Unopened, sealed packages damaged during courier transit may be replaced free of charge within 7 days of delivery by contacting our 24/7 WhatsApp desk.
+                <p className="text-xs sm:text-sm">
+                  All Karar Matab products are traditional Unani herbal care remedies prepared for general wellness support and are not intended to diagnose, treat, cure, or prevent any disease. Always read pack instructions and consult a qualified practitioner before use.
                 </p>
               </>
             )}
+
+            <PractitionerDisclaimer compact />
           </div>
         </div>
       </ScrollRevealSection>

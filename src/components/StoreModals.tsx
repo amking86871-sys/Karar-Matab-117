@@ -1609,14 +1609,14 @@ export function CartDrawer({
                         },
                         {
                           id: 'wallet' as const,
-                          title: 'JazzCash / Easypaisa',
-                          desc: 'Add your number & send order on dedicated online payment page →',
+                          title: 'JazzCash / Easypaisa (Manual Payment)',
+                          desc: 'No live payment gateway connected — submit transfer details for manual verification →',
                           icon: <Smartphone className="w-4 h-4 text-[#074d1b]" />,
                         },
                         {
                           id: 'bank' as const,
-                          title: 'Direct Bank Transfer (IBFT)',
-                          desc: 'Meezan Bank Ltd — open dedicated online payment page →',
+                          title: 'Direct Bank Transfer (Manual IBFT)',
+                          desc: 'Order saved as Pending Verification until our team confirms your transfer →',
                           icon: <CreditCard className="w-4 h-4 text-[#074d1b]" />,
                         },
                       ].map((opt) => {

@@ -259,6 +259,21 @@ export interface CustomHomepageSection {
   showInFooter?: boolean;
 }
 
+export interface HakeemProfileConfig {
+  name?: string;
+  qualifications?: string;
+  registrationNumber?: string;
+  experience?: string;
+  specialization?: string;
+  languages?: string;
+  bio?: string;
+  photoUrl?: string;
+  clinicAddress?: string;
+  clinicTimings?: string;
+  contactPhone?: string;
+  showVerifiedBadge?: boolean;
+}
+
 export interface StoreConfig {
   storeName: string;
   announcementText: string;
@@ -272,6 +287,7 @@ export interface StoreConfig {
   flashSaleEndsAt: string;
   whatsappNumber?: string;
   supportEmail?: string;
+  hakeemProfile?: HakeemProfileConfig;
   sections: HomepageSectionsConfig;
   customSections?: CustomHomepageSection[];
   dealMediaItems?: DealMediaItem[];
@@ -972,6 +988,20 @@ export const DEFAULT_STORE_CONFIG: StoreConfig = {
   expressShippingFee: 350,
   flashSaleEndsAt: new Date(Date.now() + 1000 * 60 * 60 * 36).toISOString(),
   whatsappNumber: '+92 309 7668510',
+  hakeemProfile: {
+    name: '',
+    qualifications: '',
+    registrationNumber: '',
+    experience: '',
+    specialization: '',
+    languages: '',
+    bio: '',
+    photoUrl: '',
+    clinicAddress: '',
+    clinicTimings: '',
+    contactPhone: '+92 309 7668510',
+    showVerifiedBadge: false,
+  },
   sections: DEFAULT_HOMEPAGE_SECTIONS,
   customSections: [],
   dealMediaItems: DEFAULT_DEAL_MEDIA_ITEMS,
@@ -1068,24 +1098,24 @@ export function formatAffiliatePrice(amount: number, currencyCode = 'PKR'): stri
 export const HERO_SLIDES = [
   {
     id: 'slide-1',
-    titleTop: 'Pure Hikmat,',
-    titleHighlight: 'Proven Relief',
-    badgeTop: 'FLAT',
-    badgeMain: '25%',
-    badgeBottom: 'OFF',
-    primaryCta: 'Shop Herbal Deals',
-    secondaryCta: 'Book Your Remedy Today!',
+    titleTop: 'Pure Unani,',
+    titleHighlight: 'Herbal Care',
+    badgeTop: 'PURE',
+    badgeMain: 'HERBS',
+    badgeBottom: 'COD',
+    primaryCta: 'Shop Now',
+    secondaryCta: 'Hakeem se Mashwara',
     image: '/src/assets/images/hero_herbs_clean_1798270209169.jpg',
   },
   {
     id: 'slide-2',
-    titleTop: '100% Pure Unani,',
-    titleHighlight: 'Daily Vitality',
-    badgeTop: 'SAVE',
-    badgeMain: '30%',
-    badgeBottom: 'NOW',
-    primaryCta: 'Shop Herbal Deals',
-    secondaryCta: 'Book Your Remedy Today!',
+    titleTop: 'Natural Oils,',
+    titleHighlight: 'Daily Wellness',
+    badgeTop: 'DEAL',
+    badgeMain: 'SAVE',
+    badgeBottom: 'PACKS',
+    primaryCta: 'Shop Now',
+    secondaryCta: 'Hakeem se Mashwara',
     image: '/src/assets/images/hero_slide_unani_oils_1795867640787.jpg',
   },
   {
@@ -1095,8 +1125,8 @@ export const HERO_SLIDES = [
     badgeTop: 'FREE',
     badgeMain: 'COD',
     badgeBottom: '2000+',
-    primaryCta: 'Shop Herbal Deals',
-    secondaryCta: 'Book Your Remedy Today!',
+    primaryCta: 'Shop Now',
+    secondaryCta: 'Hakeem se Mashwara',
     image: '/src/assets/images/hero_slide_immunity_jars_1795867639411.jpg',
   },
 ];

@@ -76,6 +76,12 @@ import {
   AffiliateStorePage,
 } from './components/AffiliateProducts';
 import {
+  ConcernsQuickStrip,
+  HakeemProfileSection,
+  HowOrderingWorksSection,
+  HomeFaqSection,
+} from './components/TrustAndGuideSections';
+import {
   ProductDetailPage,
   SearchResultsPage,
   rankSearchProducts,
@@ -221,6 +227,8 @@ const VALID_SITE_PAGES: SitePageId[] = [
   'about',
   'contact',
   'faq',
+  'delivery',
+  'returns',
   'privacy',
   'terms',
   'login',
@@ -299,6 +307,11 @@ export default function App() {
       return 'en';
     }
   });
+
+  useEffect(() => {
+    document.documentElement.dir = language === 'ur' ? 'rtl' : 'ltr';
+    document.documentElement.lang = language;
+  }, [language]);
 
   const [heroIndex, setHeroIndex] = useState(0);
   const [isHeroPaused, setIsHeroPaused] = useState(false);
@@ -2352,20 +2365,51 @@ export default function App() {
   }, [catalog, liveCategories]);
 
   useEffect(() => {
-    document.title = activeAdminPage
-      ? 'Admin Portal | Karar Matab'
-      : activeUpdatesPage
-      ? 'App Updates & Releases | Karar Matab'
-      : activeCartPage
-      ? 'Shopping Cart | Karar Matab'
-      : activeSitePage === 'affiliate-store' || activeSitePage === 'affiliate-products'
-      ? 'Affiliate Store | Karar Matab'
-      : activeSitePage === 'signup'
-      ? 'Sign Up | Karar Matab'
-      : activeSitePage === 'login'
-      ? 'Login | Karar Matab'
-      : 'Karar Matab | Authentic Unani & Herbal Remedies Online';
-  }, [activeAdminPage, activeUpdatesPage, activeCartPage, activeSitePage]);
+    let title = 'Karar Matab — Pure Unani Herbal Care in Pakistan';
+    let desc =
+      'Shop traditional Unani herbal formulations across Pakistan with Cash on Delivery, WhatsApp ordering, manual JazzCash/Easypaisa payments, and Hakeem consultation.';
+
+    if (activeAdminPage) {
+      title = 'Admin Portal | Karar Matab';
+    } else if (activeUpdatesPage) {
+      title = 'App Updates & Releases | Karar Matab';
+    } else if (activeCartPage) {
+      title = 'Shopping Cart | Karar Matab';
+      desc = 'Review your Karar Matab herbal cart, delivery charges, and checkout options.';
+    } else if (activeProductPage) {
+      title = `${activeProductPage.name} | Karar Matab`;
+      desc = `${activeProductPage.name} — view ingredients, pack size, usage guidance, precautions, and Cash on Delivery details at Karar Matab.`;
+    } else if (activeCategoryPage) {
+      title = `${activeCategoryPage} | Karar Matab`;
+      desc = `Browse ${activeCategoryPage} Unani herbal products at Karar Matab with nationwide delivery in Pakistan.`;
+    } else if (activeSitePage === 'affiliate-store' || activeSitePage === 'affiliate-products') {
+      title = 'Affiliate Store | Karar Matab';
+      desc = 'Browse curated external partner products via Karar Matab Affiliate Store.';
+    } else if (activeSitePage === 'consult') {
+      title = 'Hakeem se Mashwara — Consultation | Karar Matab';
+      desc = 'Request a Unani wellness consultation or message Karar Matab on WhatsApp before choosing your remedy.';
+    } else if (activeSitePage === 'delivery') {
+      title = 'Delivery Policy | Karar Matab';
+      desc = 'Pakistan-wide shipping timelines, delivery charges, and Cash on Delivery details.';
+    } else if (activeSitePage === 'returns') {
+      title = 'Return & Refund Policy | Karar Matab';
+      desc = 'Learn about Karar Matab return, replacement, and refund eligibility.';
+    } else if (activeSitePage === 'privacy') {
+      title = 'Privacy Policy | Karar Matab';
+    } else if (activeSitePage === 'faq') {
+      title = 'FAQs & Policies | Karar Matab';
+    } else if (activeSitePage === 'terms') {
+      title = 'Terms & Conditions | Karar Matab';
+    } else if (activeSitePage === 'signup') {
+      title = 'Sign Up | Karar Matab';
+    } else if (activeSitePage === 'login') {
+      title = 'Login | Karar Matab';
+    }
+
+    document.title = title;
+    const metaDesc = document.querySelector('meta[name="description"]');
+    if (metaDesc) metaDesc.setAttribute('content', desc);
+  }, [activeAdminPage, activeUpdatesPage, activeCartPage, activeSitePage, activeProductPage, activeCategoryPage]);
 
   // Sync active Web Push subscription status on load
   useEffect(() => {
@@ -4132,6 +4176,8 @@ export default function App() {
           user={user}
           initialTrackOrderId={preselectedTrackOrderId}
           blogs={blogs}
+          hakeemProfile={storeConfig.hakeemProfile}
+          whatsappNumber={storeConfig.whatsappNumber || '+92 309 7668510'}
           onLogin={(loggedUser, token) =>
             handleAuthenticatedUser(loggedUser, token, `Welcome, ${loggedUser.name}!`)
           }
@@ -4275,6 +4321,15 @@ export default function App() {
                 </motion.div>
               </div>
 
+              <motion.p
+                initial={{ opacity: 0, y: 8 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.4, delay: heroInitialDelayMs / 1000 + 0.18, ease: EASE_PREMIUM }}
+                className="mt-3 text-xs sm:text-sm text-emerald-50/90 max-w-[460px] leading-relaxed"
+              >
+                {t.heroSubtitle}
+              </motion.p>
+
               <motion.div
                 initial={{ opacity: 0, scale: 0.85 }}
                 animate={{ opacity: 1, scale: 1 }}
@@ -4289,10 +4344,10 @@ export default function App() {
                   whileHover={{ scale: 1.03 }}
                   whileTap={{ scale: 0.97 }}
                   onClick={() => openSitePage('deals')}
-                  className="btn-sheen bg-[#facc15] hover:bg-[#eab308] text-[#142611] font-extrabold text-[14px] px-5 py-2.5 rounded-md inline-flex items-center gap-1.5 shadow-sm cursor-pointer"
+                  className="btn-sheen bg-[#dcb555] hover:bg-[#c59b38] text-[#142611] font-extrabold text-[14px] px-5 py-2.5 rounded-md inline-flex items-center gap-1.5 shadow-sm cursor-pointer"
                 >
-                  <span>{currentSlide.primaryCta}</span>
-                  <span aria-hidden="true">→</span>
+                  <span>{language === 'ur' ? t.shopNow : currentSlide.primaryCta}</span>
+                  <span aria-hidden="true">{language === 'ur' ? '←' : '→'}</span>
                 </motion.button>
                 <motion.button
                   whileHover={{ scale: 1.03 }}
@@ -4300,7 +4355,7 @@ export default function App() {
                   onClick={() => openSitePage('consult')}
                   className="btn-sheen bg-[#06381a]/90 hover:bg-[#0b5428] text-white border border-white/60 font-semibold text-[14px] px-5 py-2.5 rounded-md cursor-pointer shadow-xs"
                 >
-                  {currentSlide.secondaryCta}
+                  {language === 'ur' ? t.consultHakeemCta : currentSlide.secondaryCta}
                 </motion.button>
               </motion.div>
             </motion.div>
@@ -4325,6 +4380,20 @@ export default function App() {
         </div>
       </section>
       )}
+
+      {/* SHOP BY HEALTH CONCERN QUICK STRIP */}
+      <ConcernsQuickStrip
+        lang={language}
+        onOpenConcern={({ category, searchQuery: q }) => {
+          if (category && liveCategories.some((c) => c.name === category)) {
+            openCategoryPage(category);
+          } else if (q) {
+            openSearchPage(q);
+          } else {
+            openSitePage('deals');
+          }
+        }}
+      />
 
       {/* 5. SHOP BY HEALTH CATEGORY */}
       {storeConfig.sections.categories && (
@@ -5160,6 +5229,31 @@ export default function App() {
         />
       )}
 
+      {/* HOW ORDERING WORKS */}
+      <HowOrderingWorksSection
+        lang={language}
+        freeDeliveryThreshold={storeConfig.freeDeliveryThreshold}
+        standardShippingFee={storeConfig.standardShippingFee}
+        currency={storeConfig.currency}
+      />
+
+      {/* HAKEEM PROFILE & TRUST SECTION */}
+      <HakeemProfileSection
+        lang={language}
+        whatsappNumber={storeConfig.whatsappNumber || '+92 309 7668510'}
+        profile={storeConfig.hakeemProfile}
+        onBookConsult={() => openSitePage('consult')}
+      />
+
+      {/* FAQ SECTION */}
+      <HomeFaqSection
+        lang={language}
+        freeDeliveryThreshold={storeConfig.freeDeliveryThreshold}
+        standardShippingFee={storeConfig.standardShippingFee}
+        currency={storeConfig.currency}
+        onViewFullFaq={() => openSitePage('faq')}
+      />
+
       {/* OPEN KARAR MATAB ON ANY PHONE QR SECTION */}
       <MobileQRSection />
         </>
@@ -5178,11 +5272,19 @@ export default function App() {
       >
         <div className="max-w-[980px] mx-auto px-4 py-7 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-6">
           {/* Brand Column */}
-          <div className="flex items-center gap-2.5 self-center">
-            <img src="/src/assets/images/footer_leaf_hd_1798270173758.jpg" alt="Karar Matab" className="w-12 h-12 object-cover rounded-xl border border-emerald-400/25 shadow-xs" />
-            <div className="flex flex-col leading-[0.95] font-display font-extrabold text-[22px] text-white">
-              <span>Karar</span>
-              <span>Matab</span>
+          <div className="space-y-2.5 self-start">
+            <div className="flex items-center gap-2.5">
+              <img src="/src/assets/images/footer_leaf_hd_1798270173758.jpg" alt="Karar Matab" className="w-11 h-11 object-cover rounded-xl border border-emerald-400/25 shadow-xs" />
+              <div className="flex flex-col leading-[0.95] font-display font-extrabold text-[21px] text-white">
+                <span>Karar</span>
+                <span>Matab</span>
+              </div>
+            </div>
+            <div className="text-[11px] text-green-100/80 space-y-1 leading-snug">
+              <p className="font-semibold text-[#dcb555]">
+                WhatsApp: <span className="tabular-nums">{storeConfig.whatsappNumber || '+92 309 7668510'}</span>
+              </p>
+              <p>[Clinic Address — Placeholder, City, Pakistan]</p>
             </div>
           </div>
 
@@ -5288,6 +5390,16 @@ export default function App() {
                 </button>
               </li>
               <li>
+                <button onClick={() => openSitePage('delivery')} className="hover:text-[#facc15] cursor-pointer">
+                  {t.deliveryPolicy}
+                </button>
+              </li>
+              <li>
+                <button onClick={() => openSitePage('returns')} className="hover:text-[#facc15] cursor-pointer">
+                  {t.returnPolicy}
+                </button>
+              </li>
+              <li>
                 <button onClick={() => openSitePage('privacy')} className="hover:text-[#facc15] cursor-pointer">
                   Privacy Policy
                 </button>
@@ -5364,7 +5476,7 @@ export default function App() {
         <div className="bg-[#022714] border-t border-white/10 py-2.5">
           <div className="max-w-[980px] mx-auto px-4 flex flex-wrap items-center justify-between gap-3 text-[11px] text-green-100/80">
             <div className="flex flex-wrap items-center gap-3">
-              <p>&copy; 2026 Karar Matab. All Rights Reserved.</p>
+              <p>&copy; 2026 Karar Matab. All Rights Reserved. <span className="text-green-100/65">Herbal wellness products — not guaranteed cures; consult a qualified practitioner.</span></p>
               {isAdminSession && (
                 <button
                   type="button"

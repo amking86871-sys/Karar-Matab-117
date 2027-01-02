@@ -53,6 +53,11 @@ export const TRANSLATIONS = {
     healthCategories: 'Health Categories',
     customerSupport: 'Customer Support',
     newsletterHeadline: 'Newsletter',
+    shopNow: 'Shop Now',
+    consultHakeemCta: 'Hakeem se Mashwara',
+    deliveryPolicy: 'Delivery Policy',
+    returnPolicy: 'Return & Refund',
+    heroSubtitle: 'Traditional Unani herbal remedies delivered across Pakistan with Cash on Delivery and practitioner guidance.',
   },
   ur: {
     announcement: 'پاکستان بھر میں 2,000 روپے سے زائد آرڈر پر مفت ڈیلیوری | 100% خالص یونانی علاج',
@@ -106,6 +111,11 @@ export const TRANSLATIONS = {
     healthCategories: 'صحت کی اقسام',
     customerSupport: 'کسٹمر سپورٹ',
     newsletterHeadline: 'نیوز لیٹر',
+    shopNow: 'ابھی خریدیں',
+    consultHakeemCta: 'حکیم سے مشورہ',
+    deliveryPolicy: 'ڈیلیوری پالیسی',
+    returnPolicy: 'واپسی اور ریفنڈ',
+    heroSubtitle: 'پاکستان بھر میں کیش آن ڈیلیوری اور حکیم کی رہنمائی کے ساتھ خالص روایتی یونانی مصنوعات۔',
   },
 } as const;
 

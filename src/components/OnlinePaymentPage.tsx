@@ -425,7 +425,7 @@ export function OnlinePaymentPage({
 
     const waMessage = [
       `Assalam-o-Alaikum Karar Matab!`,
-      `Online Order #${order.orderId} Confirmed`,
+      `Order #${order.orderId} (Pending Manual Payment Verification)`,
       `Payment Method: ${fullMethodLabel}`,
       `Customer Name: ${fullName.trim()}`,
       `Mobile / Account No: ${accountNumber.trim()}`,
@@ -438,7 +438,7 @@ export function OnlinePaymentPage({
       .filter(Boolean)
       .join('\n');
 
-    await new Promise((resolve) => window.setTimeout(resolve, 880));
+    await new Promise((resolve) => window.setTimeout(resolve, 480));
     const waUrl = buildWhatsAppOrderUrl(waMessage);
     if (sendWhatsAppToo) {
       launchWhatsAppLink(waUrl);
@@ -455,13 +455,13 @@ export function OnlinePaymentPage({
       waUrl,
     });
     onNotify(
-      `Order #${order.orderId} confirmed via ${
+      `Order #${order.orderId} saved as pending manual verification (${
         selectedMethod === 'card'
           ? `${detectedCardBrand} Card`
           : selectedMethod === 'bank' && selectedBank
           ? selectedBank.name
           : methodDisplayName
-      }!`
+      }).`
     );
   };
 
@@ -551,12 +551,12 @@ export function OnlinePaymentPage({
               </div>
               <div className="space-y-1.5">
                 <h1 className="font-display text-2xl font-extrabold text-[#054223]">
-                  Order #{confirmed.order.orderId} Confirmed &amp; Sent!
+                  Order #{confirmed.order.orderId} Saved — Pending Verification
                 </h1>
                 <p className="text-xs sm:text-sm text-gray-600 max-w-md mx-auto">
                   JazakAllah Khair, <strong className="text-gray-900">{confirmed.order.customerName}</strong>! Your
-                  online order and number <strong className="text-gray-900">{confirmed.order.phone}</strong> have
-                  been submitted.
+                  order request and phone <strong className="text-gray-900">{confirmed.order.phone}</strong> have
+                  been saved. COD and JazzCash/Easypaisa payments are verified manually by our team before dispatch.
                 </p>
               </div>
 
@@ -1057,6 +1057,12 @@ export function OnlinePaymentPage({
                   onSubmit={handleProceedPayment}
                   className="rounded-2xl bg-[#f6fbf7] dark:bg-[#0e1b14] border border-[#c8dfd0] dark:border-emerald-800/80 p-4 sm:p-5 space-y-3.5 shadow-sm"
                 >
+                  <div
+                    role="note"
+                    className="rounded-xl bg-amber-50 dark:bg-amber-950/35 border border-amber-200 dark:border-amber-800/60 px-3.5 py-2.5 text-[11.5px] text-amber-900 dark:text-amber-100 leading-relaxed"
+                  >
+                    <strong>Manual Payment Notice:</strong> No live payment gateway is connected. Submitting this form saves your order as <strong>Pending Manual Verification</strong> until our team confirms payment. Use Cash on Delivery (COD) if you prefer paying at your doorstep.
+                  </div>
                   {selectedMethod === 'bank' && selectedBank && (
                     <div className="flex items-center justify-between gap-2 rounded-xl bg-white dark:bg-[#13241b] border border-[#c8dfd0] dark:border-emerald-800 px-3 py-2.5">
                       <div className="flex items-center gap-2.5 min-w-0">

@@ -402,6 +402,7 @@ export function AdminDashboardPage({
   const [newCatSlug, setNewCatSlug] = useState('');
   const [editingCategoryId, setEditingCategoryId] = useState<string | null>(null);
   const [uploadingImage, setUploadingImage] = useState(false);
+  const [uploadingHakeemPhoto, setUploadingHakeemPhoto] = useState(false);
   const [adminErrorBanner, setAdminErrorBanner] = useState<string | null>(null);
 
   // Customer profiles
@@ -551,6 +552,10 @@ export function AdminDashboardPage({
     sections: {
       ...DEFAULT_HOMEPAGE_SECTIONS,
       ...(cfg.sections || {}),
+    },
+    hakeemProfile: {
+      ...(DEFAULT_STORE_CONFIG.hakeemProfile || {}),
+      ...(cfg.hakeemProfile || {}),
     },
     customSections: Array.isArray(cfg.customSections) ? cfg.customSections : [],
     dealMediaItems: Array.isArray(cfg.dealMediaItems)
@@ -988,6 +993,33 @@ export function AdminDashboardPage({
       onNotify('Image uploaded to Supabase Storage!');
     } finally {
       setUploadingImage(false);
+      e.target.value = '';
+    }
+  };
+
+  const handleHakeemPhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setUploadingHakeemPhoto(true);
+    setAdminErrorBanner(null);
+    try {
+      const res = await uploadProductImage(file);
+      if (!res.ok || !res.data?.url) {
+        const msg = res.error || 'Hakeem photo upload failed.';
+        setAdminErrorBanner(msg);
+        onNotify(msg);
+        return;
+      }
+      setConfigDraft((prev) => ({
+        ...prev,
+        hakeemProfile: {
+          ...(prev.hakeemProfile || {}),
+          photoUrl: res.data!.url,
+        },
+      }));
+      onNotify('Hakeem photo uploaded! Click "Save Settings" to publish.');
+    } finally {
+      setUploadingHakeemPhoto(false);
       e.target.value = '';
     }
   };
@@ -4828,6 +4860,249 @@ export function AdminDashboardPage({
                 <p className="text-[11px] text-gray-500 dark:text-emerald-300/70 mt-1">
                   Click &ldquo;Save Settings&rdquo; above after picking a preset or custom date/time.
                 </p>
+              </div>
+            </div>
+
+            {/* Editable Hakeem Practitioner Profile */}
+            <div className="bg-white dark:bg-[#13241b] rounded-2xl border border-gray-200 dark:border-emerald-900 p-5 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 className="font-display font-bold text-base text-[#054223] dark:text-white">
+                    Hakeem Practitioner Profile
+                  </h2>
+                  <p className="text-xs text-gray-500 dark:text-gray-400">
+                    Update real practitioner details and upload a portrait photo. Empty fields display clear placeholders.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleSaveConfig}
+                  disabled={savingConfig}
+                  className="px-4 py-2 rounded-lg bg-[#074d1b] text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                >
+                  <Save className="w-3.5 h-3.5" />
+                  <span>{savingConfig ? 'Saving...' : 'Save Profile'}</span>
+                </button>
+              </div>
+
+              <div className="grid md:grid-cols-12 gap-5 items-start">
+                <div className="md:col-span-3 space-y-2.5">
+                  <div className="aspect-[4/5] w-full max-w-[180px] rounded-2xl border border-[#dcb555]/75 bg-[#FAF8F2] dark:bg-[#0c1811] overflow-hidden flex items-center justify-center">
+                    {configDraft.hakeemProfile?.photoUrl ? (
+                      <img
+                        src={configDraft.hakeemProfile.photoUrl}
+                        alt="Hakeem Preview"
+                        className="w-full h-full object-cover"
+                      />
+                    ) : (
+                      <span className="text-[11px] font-bold text-[#8f6d19] dark:text-[#dcb555] text-center px-3">
+                        Add Hakeem Photo (4:5)
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <label className="px-3 py-1.5 rounded-lg bg-[#054223] text-white text-[11px] font-bold inline-flex items-center gap-1.5 cursor-pointer hover:bg-[#074d1b]">
+                      <Upload className="w-3.5 h-3.5" />
+                      <span>{uploadingHakeemPhoto ? 'Uploading...' : 'Upload Photo'}</span>
+                      <input
+                        type="file"
+                        accept="image/*"
+                        onChange={handleHakeemPhotoUpload}
+                        disabled={uploadingHakeemPhoto}
+                        className="hidden"
+                      />
+                    </label>
+                    {configDraft.hakeemProfile?.photoUrl && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setConfigDraft((prev) => ({
+                            ...prev,
+                            hakeemProfile: { ...(prev.hakeemProfile || {}), photoUrl: '' },
+                          }))
+                        }
+                        className="px-2.5 py-1.5 rounded-lg border border-red-200 text-red-600 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer hover:bg-red-50"
+                      >
+                        <Trash2 className="w-3 h-3" />
+                        <span>Remove</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                <div className="md:col-span-9 grid sm:grid-cols-2 gap-3 text-xs">
+                  <div className="sm:col-span-2">
+                    <label className="block font-bold mb-1">Photo URL (optional paste or upload)</label>
+                    <input
+                      value={configDraft.hakeemProfile?.photoUrl || ''}
+                      onChange={(e) =>
+                        setConfigDraft((prev) => ({
+                          ...prev,
+                          hakeemProfile: { ...(prev.hakeemProfile || {}), photoUrl: e.target.value },
+                        }))
+                      }
+                      placeholder="https://..."
+                      className="w-full px-3 py-2 border rounded-lg dark:bg-[#0c1811] dark:border-emerald-800"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-bold mb-1">Practitioner Name</label>
+                    <input
+                      value={configDraft.hakeemProfile?.name || ''}
+                      onChange={(e) =>
+                        setConfigDraft((prev) => ({
+                          ...prev,
+                          hakeemProfile: { ...(prev.hakeemProfile || {}), name: e.target.value },
+                        }))
+                      }
+                      placeholder="Enter real name"
+                      className="w-full px-3 py-2 border rounded-lg dark:bg-[#0c1811] dark:border-emerald-800"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-bold mb-1">Qualifications</label>
+                    <input
+                      value={configDraft.hakeemProfile?.qualifications || ''}
+                      onChange={(e) =>
+                        setConfigDraft((prev) => ({
+                          ...prev,
+                          hakeemProfile: { ...(prev.hakeemProfile || {}), qualifications: e.target.value },
+                        }))
+                      }
+                      placeholder="e.g. Verified Unani degree"
+                      className="w-full px-3 py-2 border rounded-lg dark:bg-[#0c1811] dark:border-emerald-800"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-bold mb-1">Registration Number</label>
+                    <input
+                      value={configDraft.hakeemProfile?.registrationNumber || ''}
+                      onChange={(e) =>
+                        setConfigDraft((prev) => ({
+                          ...prev,
+                          hakeemProfile: { ...(prev.hakeemProfile || {}), registrationNumber: e.target.value },
+                        }))
+                      }
+                      placeholder="Enter verified reg. no."
+                      className="w-full px-3 py-2 border rounded-lg dark:bg-[#0c1811] dark:border-emerald-800"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-bold mb-1">Experience</label>
+                    <input
+                      value={configDraft.hakeemProfile?.experience || ''}
+                      onChange={(e) =>
+                        setConfigDraft((prev) => ({
+                          ...prev,
+                          hakeemProfile: { ...(prev.hakeemProfile || {}), experience: e.target.value },
+                        }))
+                      }
+                      placeholder="e.g. 12 Years"
+                      className="w-full px-3 py-2 border rounded-lg dark:bg-[#0c1811] dark:border-emerald-800"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-bold mb-1">Specialization</label>
+                    <input
+                      value={configDraft.hakeemProfile?.specialization || ''}
+                      onChange={(e) =>
+                        setConfigDraft((prev) => ({
+                          ...prev,
+                          hakeemProfile: { ...(prev.hakeemProfile || {}), specialization: e.target.value },
+                        }))
+                      }
+                      placeholder="e.g. Digestive & Joint Care"
+                      className="w-full px-3 py-2 border rounded-lg dark:bg-[#0c1811] dark:border-emerald-800"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-bold mb-1">Languages</label>
+                    <input
+                      value={configDraft.hakeemProfile?.languages || ''}
+                      onChange={(e) =>
+                        setConfigDraft((prev) => ({
+                          ...prev,
+                          hakeemProfile: { ...(prev.hakeemProfile || {}), languages: e.target.value },
+                        }))
+                      }
+                      placeholder="e.g. Urdu, English, Punjabi"
+                      className="w-full px-3 py-2 border rounded-lg dark:bg-[#0c1811] dark:border-emerald-800"
+                    />
+                  </div>
+                  <div className="sm:col-span-2">
+                    <label className="block font-bold mb-1">Short Bio (2 lines)</label>
+                    <textarea
+                      rows={2}
+                      value={configDraft.hakeemProfile?.bio || ''}
+                      onChange={(e) =>
+                        setConfigDraft((prev) => ({
+                          ...prev,
+                          hakeemProfile: { ...(prev.hakeemProfile || {}), bio: e.target.value },
+                        }))
+                      }
+                      placeholder="Brief overview of practitioner focus and patient consultation approach..."
+                      className="w-full px-3 py-2 border rounded-lg dark:bg-[#0c1811] dark:border-emerald-800"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-bold mb-1">Clinic Address</label>
+                    <input
+                      value={configDraft.hakeemProfile?.clinicAddress || ''}
+                      onChange={(e) =>
+                        setConfigDraft((prev) => ({
+                          ...prev,
+                          hakeemProfile: { ...(prev.hakeemProfile || {}), clinicAddress: e.target.value },
+                        }))
+                      }
+                      placeholder="Street, City, Pakistan"
+                      className="w-full px-3 py-2 border rounded-lg dark:bg-[#0c1811] dark:border-emerald-800"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-bold mb-1">Consultation Timings</label>
+                    <input
+                      value={configDraft.hakeemProfile?.clinicTimings || ''}
+                      onChange={(e) =>
+                        setConfigDraft((prev) => ({
+                          ...prev,
+                          hakeemProfile: { ...(prev.hakeemProfile || {}), clinicTimings: e.target.value },
+                        }))
+                      }
+                      placeholder="e.g. Mon–Sat, 10 AM – 6 PM"
+                      className="w-full px-3 py-2 border rounded-lg dark:bg-[#0c1811] dark:border-emerald-800"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-bold mb-1">Consultation Contact / WhatsApp</label>
+                    <input
+                      value={configDraft.hakeemProfile?.contactPhone ?? (configDraft.whatsappNumber || '+92 309 7668510')}
+                      onChange={(e) =>
+                        setConfigDraft((prev) => ({
+                          ...prev,
+                          hakeemProfile: { ...(prev.hakeemProfile || {}), contactPhone: e.target.value },
+                        }))
+                      }
+                      placeholder="+92 309 7668510"
+                      className="w-full px-3 py-2 border rounded-lg dark:bg-[#0c1811] dark:border-emerald-800"
+                    />
+                  </div>
+                  <div className="flex items-end pb-1.5">
+                    <label className="inline-flex items-center gap-2 font-bold text-[#054223] dark:text-[#f2df9e] cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(configDraft.hakeemProfile?.showVerifiedBadge)}
+                        onChange={(e) =>
+                          setConfigDraft((prev) => ({
+                            ...prev,
+                            hakeemProfile: { ...(prev.hakeemProfile || {}), showVerifiedBadge: e.target.checked },
+                          }))
+                        }
+                        className="rounded text-[#074d1b]"
+                      />
+                      <span>Show &ldquo;Verified&rdquo; Badge</span>
+                    </label>
+                  </div>
+                </div>
               </div>
             </div>
 
